@@ -1,0 +1,140 @@
+---
+// The Privacy Policy and the Terms of Service: a title, the dates, a plain-English
+// summary, a table of contents (a column of its own, sticky, on wide screens) and the
+// full text at a reading measure. Each page passes its sections as `toc`, in order, and
+// numbers its h2s with the same list (see `numbered` below), so the two can't drift.
+import Base from "./Base.astro";
+
+interface Props {
+  title: string;
+  description: string;
+  heading: string;
+  lede: string;
+  /** ISO date the text last changed. */
+  updated: string;
+  /** [id, title] for every h2 in the body, in order. */
+  toc: [string, string][];
+}
+
+const { title, description, heading, lede, updated, toc } = Astro.props;
+const human = (iso: string) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+---
+
+<Base title={title} description={description}>
+  <article class="wrap pt-14 pb-20 sm:pt-20">
+    <header class="max-w-3xl">
+      <h1 class="h-page">{heading}</h1>
+      <p class="lede mt-5">{lede}</p>
+      <dl class="mt-6 flex flex-col gap-1 font-mono text-[0.8125rem] text-text-muted sm:flex-row sm:gap-6">
+        <div class="flex gap-2">
+          <dt>Last updated</dt>
+          <dd class="text-text"><time datetime={updated}>{human(updated)}</time></dd>
+        </div>
+        <div class="flex flex-wrap gap-x-2">
+          <dt>Effective</dt>
+          <dd class="text-text">
+            <time datetime={updated}>{human(updated)}</time> <span class="ph">[Takes effect on publication: confirm date]</span>
+          </dd>
+        </div>
+      </dl>
+    </header>
+
+    <div class="mt-10 grid gap-10 lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-x-16">
+      <section class="card legal-summary p-5 sm:p-7 lg:col-start-2 lg:row-start-1" aria-labelledby="summary">
+        <h2 id="summary" class="text-xl font-bold">The short version</h2>
+        <div class="mt-4">
+          <slot name="summary" />
+        </div>
+        <p class="mt-5 text-sm text-text-muted">This summary is here to help you read what follows. The full text below is what applies.</p>
+      </section>
+
+      <nav aria-labelledby="toc-title" class="lg:col-start-1 lg:row-span-2 lg:row-start-1">
+        <div class="lg:sticky lg:top-24 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto">
+          <p id="toc-title" class="kicker">On this page</p>
+          <ol class="legal-toc mt-3 text-[0.9375rem]">
+            {
+              toc.map(([id, label], i) => (
+                <li>
+                  <a href={`#${id}`}>
+                    <span class="font-mono text-xs text-text-muted">{String(i + 1).padStart(2, "0")}</span>
+                    <span>{label}</span>
+                  </a>
+                </li>
+              ))
+            }
+          </ol>
+        </div>
+      </nav>
+
+      <div class="prose legal lg:col-start-2">
+        <slot />
+      </div>
+    </div>
+  </article>
+</Base>
+
+<style>
+  .legal-summary :global(ul) {
+    list-style: disc;
+    padding-left: 1.25rem;
+  }
+  .legal-summary :global(li + li) {
+    margin-top: 0.5em;
+  }
+  .legal-summary :global(a) {
+    color: var(--raptr-accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .legal-toc {
+    display: grid;
+    gap: 0.125rem;
+  }
+  @media (min-width: 40rem) and (max-width: 63.99rem) {
+    .legal-toc {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 1.5rem;
+    }
+  }
+  .legal-toc a {
+    display: flex;
+    gap: 0.75rem;
+    align-items: baseline;
+    padding: 0.3rem 0;
+    color: var(--raptr-text-muted);
+    text-decoration: none;
+    line-height: 1.35;
+  }
+  .legal-toc a:hover {
+    color: var(--raptr-text);
+  }
+  .legal :global(table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+  .legal :global(.table-scroll) {
+    overflow-x: auto;
+  }
+  .legal :global(th),
+  .legal :global(td) {
+    text-align: left;
+    vertical-align: top;
+    padding: 0.6rem 0.75rem 0.6rem 0;
+    border-bottom: 1px solid var(--raptr-rule);
+  }
+  .legal :global(th) {
+    font-family: var(--raptr-font-mono);
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--raptr-text-muted);
+  }
+  /* Disclaimers the law wants conspicuous: bold, not shouted in capitals. */
+  .legal :global(.conspicuous) {
+    font-weight: 600;
+  }
+</style>

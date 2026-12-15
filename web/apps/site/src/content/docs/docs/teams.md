@@ -50,7 +50,7 @@ that server.
 
 ## Invites
 
-**Invite** makes a link (`https://app.raptr.dev/invite/…`) with a role, and optionally
+**Invite** makes a link (`https://cloud.raptr.dev/invite/…`) with a role, and optionally
 extra access on a machine. Send it to one person: it works once, for 7 days. Opening it
 shows who invited them, to which organisation and as what; they sign in or make an
 account with their email and choose **Join**. Pending invites are listed under **Invites**,

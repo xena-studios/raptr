@@ -1,52 +1,520 @@
 ---
-import Base from "../layouts/Base.astro";
+import Legal from "../layouts/Legal.astro";
+
+// Every h2 below, in order. `n(id)` is a heading's numbered title, `no(id)` its number.
+const toc: [string, string][] = [
+  ["who-we-are", "Who we are"],
+  ["what-this-covers", "What this policy covers"],
+  ["raptr-app", "The Raptr app and command line"],
+  ["website", "This website"],
+  ["cloud-collects", "What Raptr Cloud collects"],
+  ["cloud-cant-see", "What Raptr Cloud can't see"],
+  ["how-we-use", "How we use it, and why we're allowed to"],
+  ["who-sees", "Who else can see it"],
+  ["service-providers", "Service providers"],
+  ["cookies", "Cookies and storage in your browser"],
+  ["retention", "How long we keep it"],
+  ["delete-export", "Deleting your account and getting a copy"],
+  ["your-rights", "Your rights"],
+  ["us-state-rights", "Notice for US residents"],
+  ["transfers", "International transfers"],
+  ["security", "Security"],
+  ["children", "Children"],
+  ["self-hosted", "Self-hosted Raptr Cloud"],
+  ["changes", "Changes to this policy"],
+  ["contact", "Contact us"],
+];
+const no = (id: string) => {
+  const i = toc.findIndex(([x]) => x === id);
+  if (i < 0) throw new Error(`privacy: no section ${id}`);
+  return i + 1;
+};
+const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
 ---
 
-<Base title="Privacy" description="Raptr has no telemetry. What the app and this website do and don't collect, and which other services they talk to.">
-  <article class="wrap pt-14 pb-8 sm:pt-20">
-    <h1 class="h-page">No telemetry. Your servers stay yours.</h1>
-    <div class="prose mt-8">
-      <p class="text-lg text-text-muted">Last updated 7 December 2026.</p>
+<!--
+  PLACEHOLDERS FOR LEGAL REVIEW (each is marked in the page as a dashed [box]):
+  1. [Legal entity name]: the legal entity behind "Xena Studios", the controller.
+  2. [Entity type and registration number]: company type, registry and number, if any.
+  3. [Registered address]: a postal address for the controller.
+  4. [EU representative]: GDPR Art. 27 representative, or confirm none is required.
+  5. [UK representative]: UK GDPR Art. 27 representative, or confirm none is required.
+  6. [Data protection officer]: name and contact, or confirm none is required.
+  7. [Transfer mechanism]: how transfers outside the EEA/UK are covered (SCCs, the EU-US
+     Data Privacy Framework and the UK extension, or both), per service provider.
+  8. [Cloudflare log retention]: how long Workers request logs are kept on our plan.
+  9. [Database backup window]: how long D1 point-in-time recovery (Time Travel) keeps
+     past states of the database on our plan.
+ 10. [Resend log retention]: how long Resend keeps records of sent emails.
+ 11. [Support email retention]: how long we keep support correspondence.
+ 12. [Response time]: the time we commit to for answering rights requests.
+ 13. Effective date: takes effect on publication; confirm the date in the page header.
+-->
 
-      <h2>The Raptr app</h2>
-      <ul>
-        <li><strong>No telemetry, no analytics, no account needed.</strong> Raptr doesn't send us anything about you, your computer or your servers.</li>
-        <li><strong>Your data stays on your computer.</strong> Servers, worlds, backups, settings and logs live in Raptr's data folder and nowhere else.</li>
-        <li><strong>Crash reports are opt-in.</strong> If Raptr ever offers to send one, it asks first and shows you what's in it.</li>
-      </ul>
+<Legal
+  title="Privacy Policy"
+  description="What the Raptr app, raptr.dev and Raptr Cloud collect, why, who sees it, how long it's kept, and your rights. The app has no telemetry; Raptr Cloud is end-to-end encrypted."
+  heading="Privacy Policy"
+  lede="The Raptr app collects nothing about you. Raptr Cloud, which is optional, keeps only what it needs to sign you in and connect you to your machines, and it can't read what you do on them."
+  updated="2026-12-15"
+  toc={toc}
+>
+  <Fragment slot="summary">
+    <ul>
+      <li><strong>The app and the <code>raptr</code> command have no telemetry.</strong> Your servers, worlds, backups and logs stay on your machines.</li>
+      <li>
+        <strong>Raptr Cloud is optional.</strong> If you use it, we keep your email, display name and profile picture,
+        how you sign in, your devices and machines, and a security log. Team audit entries are kept for 90 days.
+      </li>
+      <li>
+        <strong>It's end-to-end encrypted.</strong> Raptr Cloud carries your sessions but can't read your consoles, files or
+        commands.
+      </li>
+      <li><strong>No ads, no tracking, no selling.</strong> We don't sell or share your data for advertising, and this website sets no cookies.</li>
+      <li>
+        <strong>You're in control.</strong> You can delete your account from Settings, or by emailing{" "}
+        <a href="mailto:support@raptr.dev">support@raptr.dev</a>, and ask us for a copy of your data.
+      </li>
+    </ul>
+  </Fragment>
 
-      <h3>Services Raptr talks to, and why</h3>
-      <p>Raptr connects to other services only to do what you asked:</p>
-      <ul>
-        <li><strong>Game and server downloads</strong> (for example PaperMC, Mojang, Fabric, Forge, Modrinth, SteamCMD, Eclipse Temurin for Java, Docker registries) when you make, update or add to a server.</li>
-        <li><strong>playit.gg</strong>, only when you turn on Share online and link your playit.gg account. playit.gg then carries your players' traffic; its own privacy policy applies.</li>
-        <li><strong>mclo.gs</strong>, only when you choose to share a log.</li>
-        <li><strong>Your router</strong> (UPnP), only when you ask Raptr to open a port or test the connection.</li>
-        <li><strong>GitHub</strong>, to check for Raptr updates.</li>
-        <li><strong>Webhooks</strong> you set up yourself, for alerts.</li>
-      </ul>
-      <p>
-        AI tools you connect with <code>raptr mcp</code> (Claude Code, Codex, Gemini CLI, Cursor and others) run under their own terms. Raptr
-        only answers the requests they make on your computer; what they send to their providers is up to them and you.
-      </p>
+  <h2 id="who-we-are">{n("who-we-are")}</h2>
+  <p>
+    Raptr is made by Xena Studios (<span class="ph">[Legal entity name]</span>, <span class="ph">[Entity type and registration number]</span>,{" "}
+    <span class="ph">[Registered address]</span>), called “we” or “us” here. For Raptr Cloud and this website, we are the{" "}
+    <strong>controller</strong> of your personal data: we decide why and how it's used.
+  </p>
+  <p>
+    Questions about privacy go to <a href="mailto:support@raptr.dev">support@raptr.dev</a>. Our representative in the European
+    Union is <span class="ph">[EU representative]</span>, and in the United Kingdom <span class="ph">[UK representative]</span>. Our data
+    protection officer is <span class="ph">[Data protection officer]</span>.
+  </p>
 
-      <h2>This website</h2>
-      <ul>
-        <li>No cookies, no analytics, no trackers, and no third-party scripts or fonts. Everything is served from raptr.dev.</li>
-        <li>Our host, Cloudflare, keeps standard server logs (such as IP addresses) for security and reliability, under its own policy.</li>
-        <li>The download page works out your operating system in your browser and stores nothing. The files themselves come from GitHub Releases, under GitHub's policy.</li>
-      </ul>
+  <h2 id="what-this-covers">{n("what-this-covers")}</h2>
+  <p>This policy covers three things:</p>
+  <ul>
+    <li><strong>The Raptr app and the <code>raptr</code> command line tool</strong> (the “software”), which run on your own computers.</li>
+    <li><strong>This website</strong>, raptr.dev, including the docs and the blog.</li>
+    <li>
+      <strong>Raptr Cloud</strong> at <code>cloud.raptr.dev</code>: the web app, the API and the relay that connects your
+      devices to your machines (the “service”).
+    </li>
+  </ul>
+  <p>
+    It doesn't cover game servers you run, or the people who play on them: you're responsible for those (see{" "}
+    <a href="#who-sees">section {no("who-sees")}</a> and our <a href="/terms/">Terms of Service</a>). It doesn't cover a Raptr Cloud that someone else
+    runs either (see <a href="#self-hosted">section {no("self-hosted")}</a>), or other companies' services that you choose to use with Raptr.
+  </p>
 
-      <h2>Raptr Cloud</h2>
-      <p>
-        Raptr Cloud (reaching your machines from a browser or phone, and teams) comes with Raptr 0.1 and is optional.
-        Everything between your devices and your machines is end-to-end
-        encrypted, so Raptr Cloud can't see your consoles, files or commands; <a href="/docs/raptr-cloud/#what-raptr-cloud-can-and-cant-see">what it can and can't see</a>
-        is in the docs. It will have its own privacy policy before it launches.
-      </p>
+  <h2 id="raptr-app">{n("raptr-app")}</h2>
+  <p>
+    The software has <strong>no telemetry and no analytics</strong>, and it doesn't need an account. It doesn't send us anything
+    about you, your computer or your servers. Servers, worlds, backups, settings and logs stay in Raptr's data folder on your
+    computer. If Raptr crashes, it writes a crash report to that folder and offers to copy it for you; it never sends one
+    anywhere.
+  </p>
+  <p>To do what you ask, the software connects to other services. Each has its own privacy policy, and we don't receive what you send them:</p>
+  <ul>
+    <li>
+      <strong>GitHub</strong>, to check for and download Raptr updates (from GitHub Releases). You can turn update checks off in
+      Settings. Like any web request, this tells GitHub your IP address.
+    </li>
+    <li>
+      <strong>Game and software downloads</strong> when you make, update or add to a server: for example Mojang, PaperMC, Fabric,
+      Forge, NeoForge, Modrinth, Thunderstore, uMod, Steam (SteamCMD, signed in anonymously), Eclipse Temurin (Java) and container
+      registries such as GitHub's.
+    </li>
+    <li>
+      <strong>playit.gg</strong>, only when you turn on Share online and link your own playit.gg account. playit.gg then carries
+      your players' traffic.
+    </li>
+    <li><strong>mclo.gs</strong>, only when you choose to share a server log.</li>
+    <li>
+      <strong>Address lookups</strong> (ipify, icanhazip, ifconfig.me or Cloudflare's 1.1.1.1), when Raptr needs your network's
+      internet address, for example for a connection test. They see only a bare request from your IP address.
+    </li>
+    <li><strong>Your router</strong> (UPnP), only when you ask Raptr to open a port or test the connection.</li>
+    <li><strong>Webhooks</strong> that you set up yourself, for alerts.</li>
+    <li>
+      <strong>Machines you add over SSH</strong>, which Raptr reaches directly with your own SSH keys. Nothing goes through us.
+    </li>
+    <li>
+      <strong>AI tools you connect</strong> with <code>raptr mcp</code> (for example Claude Code, Codex, Gemini CLI or Cursor). They
+      run under their own terms. Raptr answers their requests on your computer; what they send to their providers is between you
+      and them.
+    </li>
+    <li><strong>Raptr Cloud</strong>, only if you sign in to it or link a machine to it. The rest of this policy describes it.</li>
+  </ul>
 
-      <h2>Questions</h2>
-      <p>Email <a href="mailto:hello@raptr.dev">hello@raptr.dev</a>.</p>
-    </div>
-  </article>
-</Base>
+  <h2 id="website">{n("website")}</h2>
+  <ul>
+    <li>
+      raptr.dev sets <strong>no cookies</strong> and uses no analytics, trackers, or third-party scripts or fonts. Everything is
+      served from raptr.dev.
+    </li>
+    <li>
+      Our host, <strong>Cloudflare</strong>, processes your IP address and standard request information (such as your browser's
+      user agent and the page asked for) to deliver the site and protect it from abuse.
+    </li>
+    <li>
+      The download page works out your operating system in your browser and stores nothing. The downloads themselves come from
+      GitHub Releases, under GitHub's privacy policy.
+    </li>
+    <li>The docs' search runs in your browser. What you search for isn't sent anywhere.</li>
+  </ul>
+
+  <h2 id="cloud-collects">{n("cloud-collects")}</h2>
+  <p>Raptr Cloud is optional. If you use it, we collect the following.</p>
+
+  <h3 id="cloud-account">Your account</h3>
+  <ul>
+    <li><strong>Your email address</strong>, which is your account. We check it's yours before we use it.</li>
+    <li>
+      <strong>Your display name</strong>, which you choose (or which we take from GitHub, Google or Discord when you sign up with
+      one of them).
+    </li>
+    <li>
+      <strong>Your profile picture</strong>, if you add one. When you sign up with GitHub, Google or Discord, we copy your picture
+      from there by default; you can change or remove it at any time. We store a copy rather than linking to the provider's.
+    </li>
+    <li>
+      <strong>Connected sign-in accounts</strong> at GitHub, Google or Discord: the provider's id for your account, the verified
+      email address it gave us, and the address of your picture there. We use the access the provider gives us once, to read
+      these, and don't keep it.
+    </li>
+  </ul>
+
+  <h3 id="cloud-security">Sign-in and security</h3>
+  <ul>
+    <li><strong>Passkeys:</strong> the public key and a name for each. The private key never leaves your device.</li>
+    <li><strong>Authenticator app:</strong> the shared secret, encrypted.</li>
+    <li><strong>Recovery codes:</strong> only a keyed hash of each, and whether it's been used.</li>
+    <li>
+      <strong>Sessions and devices:</strong> each browser or Raptr app you sign in with, with its name (such as your computer's
+      name), its public encryption key, and when it was added and last used. Browser sessions last 30 days.
+    </li>
+    <li>
+      <strong>Your IP address and rough location:</strong> to limit repeated attempts, and, when you sign in the Raptr app from
+      your browser, to show where the request came from (the city and country Cloudflare derives from the IP address) so you can
+      spot one that isn't yours.
+    </li>
+  </ul>
+
+  <h3 id="cloud-machines">Machines and teams</h3>
+  <ul>
+    <li>
+      <strong>Machines you link:</strong> each machine's name, operating system, processor type, Raptr version and public key,
+      whether it's online and when it was last seen, and who linked it.
+    </li>
+    <li>
+      <strong>Organisations:</strong> names, members and their roles, access granted to particular servers, invite links (stored
+      as a hash), service accounts, and API tokens (stored as a hash).
+    </li>
+    <li>
+      <strong>The audit log:</strong> security events and team actions, such as signing in, linking or removing a machine,
+      opening a session to a machine, and changing someone's role. Each entry records who, which device, when, and a shortened
+      form of the IP address (the first three parts of an IPv4 address, or the first half of an IPv6 address), never the whole
+      address.
+    </li>
+    <li>
+      <strong>Connection metadata:</strong> which device connects to which machine, when, and how much data passes. This is
+      what's needed to relay a session.
+    </li>
+  </ul>
+
+  <h3 id="cloud-support">When you write to us</h3>
+  <p>If you email us, we keep your message, your email address and our reply, to help you and to keep a record.</p>
+  <p>
+    We don't use any of this for advertising or profiling, and we don't make decisions about you by automated means that have
+    legal or similarly significant effects.
+  </p>
+
+  <h2 id="cloud-cant-see">{n("cloud-cant-see")}</h2>
+  <p>
+    Every session between your device and your machine is <strong>end-to-end encrypted</strong>. Your device and the machine agree
+    on a key that Raptr Cloud never has, and the machine proves who it is with its own key. Raptr Cloud only passes on sealed
+    messages, so it <strong>can't read</strong> your consoles, files, commands, server lists, or anything else you do on a
+    machine.
+  </p>
+  <p>
+    The details, including what you trust Raptr Cloud with, are in{" "}
+    <a href="/docs/raptr-cloud/#what-raptr-cloud-can-and-cant-see">What Raptr Cloud can and can't see</a>. Your players' traffic
+    never goes through Raptr Cloud: they connect to your server directly, or through playit.gg if you use Share online.
+  </p>
+
+  <h2 id="how-we-use">{n("how-we-use")}</h2>
+  <p>
+    We use your data only to run Raptr Cloud and this website. If you're in the European Economic Area or the United Kingdom, the
+    law asks us to say which legal basis we rely on for each use:
+  </p>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Uses and legal bases">
+    <table>
+      <thead>
+        <tr><th scope="col">What we do</th><th scope="col">With</th><th scope="col">Legal basis</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Create your account, sign you in, connect you to your machines, run your teams</td>
+          <td>Account, sign-in, device, machine and team data</td>
+          <td>Performing our contract with you (the <a href="/terms/">Terms</a>)</td>
+        </tr>
+        <tr>
+          <td>Send sign-in links and emails about your account's security</td>
+          <td>Email address</td>
+          <td>Performing our contract with you</td>
+        </tr>
+        <tr>
+          <td>Keep accounts safe: rate limits, sign-in approvals, the audit log, security notices</td>
+          <td>IP address, rough location, audit log</td>
+          <td>Our legitimate interest, and yours, in keeping accounts and machines secure</td>
+        </tr>
+        <tr>
+          <td>Deliver and protect this website and the service</td>
+          <td>IP address and request information</td>
+          <td>Our legitimate interest in running a reliable, secure service</td>
+        </tr>
+        <tr>
+          <td>Answer your questions and requests</td>
+          <td>What you send us</td>
+          <td>Our legitimate interest in helping you, or our contract with you</td>
+        </tr>
+        <tr>
+          <td>Meet legal obligations, and establish or defend legal claims</td>
+          <td>What's needed for that</td>
+          <td>Legal obligation, or our legitimate interest</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    Where we rely on legitimate interests, we've weighed them against your rights, and you can object (see{" "}
+    <a href="#your-rights">section {no("your-rights")}</a>). We don't send marketing email.
+  </p>
+
+  <h2 id="who-sees">{n("who-sees")}</h2>
+  <ul>
+    <li>
+      <strong>People in your organisations.</strong> Members see each other's display names and profile pictures. Owners and admins
+      also see members' email addresses, the audit log and its export, and which devices took which actions.
+    </li>
+    <li>
+      <strong>Anyone with the link to your profile picture.</strong> Pictures are served without sign-in, so teammates' apps can
+      show them, at an address that includes your account's id. Don't use a picture you wouldn't show publicly.
+    </li>
+    <li>
+      <strong>Our service providers</strong>, who process data for us and only on our instructions (see{" "}
+      <a href="#service-providers">section {no("service-providers")}</a>).
+    </li>
+    <li>
+      <strong>GitHub, Google or Discord</strong>, if you sign in with them. They learn that you used your account with them to
+      sign in to Raptr Cloud, under their own privacy policies.
+    </li>
+    <li>
+      <strong>Authorities or others, when the law requires it</strong>, or when it's needed to protect someone's safety, our users,
+      or our rights. We'll tell you first when we're allowed to.
+    </li>
+    <li>
+      <strong>A successor</strong>, if Raptr Cloud is transferred as part of a merger, acquisition or reorganisation. It would
+      remain bound by this policy, and we'd tell you before your data is covered by a different one.
+    </li>
+  </ul>
+  <p>
+    We don't sell your personal data, and we don't share it for targeted advertising. Game servers you run are yours: if you
+    collect data about the people who play on them, you decide what happens to it.
+  </p>
+
+  <h2 id="service-providers">{n("service-providers")}</h2>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Service providers">
+    <table>
+      <thead>
+        <tr><th scope="col">Provider</th><th scope="col">What for</th><th scope="col">Data</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Cloudflare, Inc.</td>
+          <td>Hosting this website and Raptr Cloud (Workers, D1 database, Durable Objects), protection from abuse, request logs</td>
+          <td>Everything Raptr Cloud stores, and request information including IP addresses</td>
+        </tr>
+        <tr>
+          <td>Resend</td>
+          <td>Sending sign-in and account emails</td>
+          <td>Your email address and the email's content</td>
+        </tr>
+        <tr>
+          <td>Google (Google Workspace)</td>
+          <td>Our support and security mailboxes</td>
+          <td>What you send us, and your email address</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p>
+    Each processes data under a contract with us that requires them to protect it. Resend's emails carry no open or click tracking.
+  </p>
+
+  <h2 id="cookies">{n("cookies")}</h2>
+  <p>This website sets no cookies. The Raptr Cloud web app uses only what it needs to work:</p>
+  <ul>
+    <li><strong>A session cookie</strong> (<code>__Host-raptr_session</code>) that keeps you signed in, for up to 30 days.</li>
+    <li>
+      <strong>A sign-in cookie</strong> (<code>__Host-raptr_oauth</code>) that protects a sign-in with GitHub, Google or Discord. It
+      lasts 10 minutes.
+    </li>
+    <li>
+      <strong>Storage in your browser</strong> for this browser's encryption key (which never leaves it) and your preferences, such
+      as a folded sidebar.
+    </li>
+  </ul>
+  <p>These are strictly necessary for the service, so they don't need your consent. There are no analytics or advertising cookies.</p>
+
+  <h2 id="retention">{n("retention")}</h2>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="How long we keep data">
+    <table>
+      <thead>
+        <tr><th scope="col">Data</th><th scope="col">Kept</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Account, profile picture, connected accounts, passkeys, authenticator app</td><td>Until you remove them or delete your account</td></tr>
+        <tr><td>Browser sessions</td><td>30 days, or until you sign out or remove the device</td></tr>
+        <tr><td>Devices</td><td>Until you remove them; a record that a device was removed stays with your account</td></tr>
+        <tr><td>Sign-in links</td><td>15 minutes</td></tr>
+        <tr><td>Codes for linking a machine, and for signing in the app (with the IP address and rough location it came from)</td><td>10 minutes, then deleted within the hour</td></tr>
+        <tr><td>Rate-limit counters, by IP address</td><td>About 2 hours</td></tr>
+        <tr><td>Audit log, with shortened IP addresses</td><td>90 days</td></tr>
+        <tr><td>Invite links</td><td>Until used or revoked, and at most 7 days</td></tr>
+        <tr>
+          <td>Machines</td>
+          <td>
+            While linked. When a machine is unlinked we keep its record, marked unlinked, so that if it comes back it can be told the
+            link is gone.
+          </td>
+        </tr>
+        <tr><td>Cloudflare request logs</td><td><span class="ph">[Cloudflare log retention]</span></td></tr>
+        <tr><td>Database backups (point-in-time recovery)</td><td><span class="ph">[Database backup window]</span></td></tr>
+        <tr><td>Records of sent emails, at Resend</td><td><span class="ph">[Resend log retention]</span></td></tr>
+        <tr><td>Support correspondence</td><td><span class="ph">[Support email retention]</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>We may keep data longer if the law requires it, or to resolve a dispute or deal with abuse, and only for as long as that takes.</p>
+
+  <h2 id="delete-export">{n("delete-export")}</h2>
+  <p>
+    <strong>To delete your account,</strong> use <strong>Delete account</strong> in Raptr Cloud's account settings, or email{" "}
+    <a href="mailto:support@raptr.dev">support@raptr.dev</a> from the address on your account. If you're the only owner of an
+    organisation that has other members, make someone else an owner first.
+  </p>
+  <p>Deleting your account:</p>
+  <ul>
+    <li>signs you out everywhere, and deletes your sessions, devices, passkeys, authenticator app, recovery codes and connected accounts;</li>
+    <li>deletes your profile picture and your memberships of organisations;</li>
+    <li>unlinks the machines in your personal space, which then can't be reached through Raptr Cloud;</li>
+    <li>sends a confirmation to your email address.</li>
+  </ul>
+  <p>
+    Audit log entries about your actions in an organisation stay visible to its owners and admins until they're 90 days old. Data
+    in backups is overwritten within <span class="ph">[Database backup window]</span>. Deleting your account doesn't touch your
+    machines themselves: your servers and files stay on them.
+  </p>
+  <p>
+    <strong>To get a copy of your data,</strong> your account, devices, connected accounts and organisations are shown in Settings,
+    and owners and admins can export their organisation's audit log as CSV. For a complete copy in a machine-readable format,
+    email <a href="mailto:support@raptr.dev">support@raptr.dev</a>.
+  </p>
+
+  <h2 id="your-rights">{n("your-rights")}</h2>
+  <p>Wherever you live, you can ask us to:</p>
+  <ul>
+    <li><strong>access</strong> your personal data and get a copy of it;</li>
+    <li><strong>correct</strong> it (you can change your name, email and picture yourself);</li>
+    <li><strong>delete</strong> it;</li>
+    <li><strong>port</strong> it: receive it in a structured, machine-readable format;</li>
+    <li><strong>restrict</strong> how we use it, or <strong>object</strong> to uses based on our legitimate interests.</li>
+  </ul>
+  <p>
+    If you're in the EEA or the UK, these rights come from the GDPR and the UK GDPR, and you can also complain to your data
+    protection authority (in the UK, the Information Commissioner's Office). We'd appreciate the chance to put things right first.
+  </p>
+  <p>
+    Email <a href="mailto:support@raptr.dev">support@raptr.dev</a>, preferably from the address on your account, which is how we
+    check a request is yours. We answer within <span class="ph">[Response time]</span>, and in any case within the time the law
+    allows (one month under the GDPR, which can be extended in some cases). It's free, unless a request is clearly unfounded or
+    excessive.
+  </p>
+
+  <h2 id="us-state-rights">{n("us-state-rights")}</h2>
+  <p>
+    If you live in California or another US state with a consumer privacy law, this section applies to you as well. In the last
+    12 months we have collected these categories of personal information, from you and from the sign-in providers you choose,
+    for the purposes in <a href="#how-we-use">section {no("how-we-use")}</a>:
+  </p>
+  <ul>
+    <li><strong>Identifiers:</strong> email address, display name, account and device ids, IP address.</li>
+    <li><strong>Customer records:</strong> your profile picture and connected sign-in accounts.</li>
+    <li><strong>Internet or network activity:</strong> sign-ins, sessions, the audit log and connection metadata.</li>
+    <li><strong>Approximate location:</strong> the city and country derived from an IP address. Never precise location.</li>
+    <li>
+      <strong>Sensitive personal information:</strong> account sign-in credentials (passkey public keys, the authenticator secret,
+      hashed recovery codes), used only to sign you in and keep your account secure.
+    </li>
+  </ul>
+  <p>
+    We disclose these to the service providers in <a href="#service-providers">section {no("service-providers")}</a> for business purposes. We{" "}
+    <strong>don't sell</strong> personal information, <strong>don't share</strong> it for cross-context behavioural advertising,
+    and haven't done so in the last 12 months. We don't use sensitive personal information to infer characteristics about you.
+  </p>
+  <p>
+    You have the right to know what we collect and how we use it, to access, correct and delete it, and not to be treated
+    differently for using these rights. You can have an authorised agent ask on your behalf; we'll check the request with you.
+    To use these rights, email <a href="mailto:support@raptr.dev">support@raptr.dev</a>.
+  </p>
+
+  <h2 id="transfers">{n("transfers")}</h2>
+  <p>
+    Cloudflare runs Raptr Cloud on servers around the world, and our providers are based in the United States. Your data may
+    therefore be processed outside your country, including outside the EEA and the UK. Where it is, we rely on{" "}
+    <span class="ph">[Transfer mechanism]</span> to protect it. You can ask us for a copy of the relevant safeguards.
+  </p>
+
+  <h2 id="security">{n("security")}</h2>
+  <ul>
+    <li>Sessions between your devices and your machines are end-to-end encrypted, and all traffic to us uses HTTPS.</li>
+    <li>There are no passwords to leak. Secrets are stored as hashes, and authenticator secrets are encrypted.</li>
+    <li>You can turn on two-factor authentication with a passkey or an authenticator app, and we email you when your sign-in methods change.</li>
+    <li>Raptr is open source, so anyone can check how it handles data.</li>
+  </ul>
+  <p>
+    No system is perfectly secure. If we learn of a breach that affects your data, we'll tell you and the authorities as the law
+    requires. To report a vulnerability, email <a href="mailto:security@raptr.dev">security@raptr.dev</a> or use{" "}
+    <a href="https://github.com/xena-studios/raptr/security/advisories/new">GitHub's private reporting</a>.
+  </p>
+
+  <h2 id="children">{n("children")}</h2>
+  <p>
+    Raptr Cloud isn't for children under 13. In the EEA and the UK, you must be 16 to use it, or the lower age your country sets
+    for consenting to online services yourself. We don't knowingly collect data from children below these ages. If you believe
+    a child has given us personal data, email <a href="mailto:support@raptr.dev">support@raptr.dev</a> and we'll delete it.
+  </p>
+  <p>The app and the website don't need an account and collect nothing, so they're fine at any age.</p>
+
+  <h2 id="self-hosted">{n("self-hosted")}</h2>
+  <p>
+    Raptr Cloud is open source, so anyone can run their own. If you use a Raptr Cloud at any address other than{" "}
+    <code>cloud.raptr.dev</code>, whoever runs it is responsible for your data there, and this policy doesn't apply to it.
+  </p>
+
+  <h2 id="changes">{n("changes")}</h2>
+  <p>
+    We'll update this policy when Raptr changes, and change the “Last updated” date above. If a change materially affects how we
+    use your data, we'll tell you by email or in the app before it takes effect. Past versions are in the{" "}
+    <a href="https://github.com/xena-studios/raptr/commits/main/web/apps/site/src/pages/privacy.astro">history of this page</a>.
+  </p>
+
+  <h2 id="contact">{n("contact")}</h2>
+  <ul>
+    <li>Privacy questions and requests: <a href="mailto:support@raptr.dev">support@raptr.dev</a></li>
+    <li>Security reports: <a href="mailto:security@raptr.dev">security@raptr.dev</a></li>
+    <li>By post: <span class="ph">[Legal entity name]</span>, <span class="ph">[Registered address]</span></li>
+  </ul>
+  <p>See also the <a href="/terms/">Terms of Service</a> and <a href="/legal/">Licence and marks</a>.</p>
+</Legal>

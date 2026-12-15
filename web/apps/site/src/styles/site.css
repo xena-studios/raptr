@@ -325,6 +325,17 @@
     }
   }
 
+  /* A gap in a legal text that a lawyer still has to fill: `[Registered address]`. */
+  .ph {
+    font-family: var(--raptr-font-mono);
+    font-size: 0.85em;
+    padding: 0.05em 0.35em;
+    border: 1px dashed var(--raptr-warn);
+    border-radius: var(--raptr-radius-sm);
+    color: var(--raptr-text);
+    white-space: normal;
+  }
+
   .skip-link {
     position: absolute;
     left: 1rem;

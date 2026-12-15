@@ -1,0 +1,343 @@
+---
+import { REPO_URL } from "../data/release";
+import Legal from "../layouts/Legal.astro";
+
+// Every h2 below, in order. `n(id)` is a heading's numbered title, `no(id)` its number.
+const toc: [string, string][] = [
+  ["about", "About these terms"],
+  ["software", "The software and its licence"],
+  ["eligibility", "Who can use Raptr Cloud"],
+  ["account", "Your account"],
+  ["organisations", "Organisations and teams"],
+  ["acceptable-use", "Acceptable use"],
+  ["your-servers", "Your servers, content and players"],
+  ["third-parties", "Games and other services"],
+  ["price", "Price, and changes to the service"],
+  ["privacy", "Privacy"],
+  ["marks", "Our name and logos"],
+  ["feedback", "Feedback and contributions"],
+  ["termination", "Suspension and termination"],
+  ["warranty", "No warranty"],
+  ["liability", "Limitation of liability"],
+  ["indemnity", "Indemnity"],
+  ["law", "Governing law and disputes"],
+  ["changes", "Changes to these terms"],
+  ["general", "General"],
+  ["contact", "Contact us"],
+];
+const no = (id: string) => {
+  const i = toc.findIndex(([x]) => x === id);
+  if (i < 0) throw new Error(`terms: no section ${id}`);
+  return i + 1;
+};
+const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
+---
+
+<!--
+  PLACEHOLDERS FOR LEGAL REVIEW (each is marked in the page as a dashed [box]):
+  1. [Legal entity name]: the legal entity behind "Xena Studios".
+  2. [Entity type and registration number]: company type, registry and number, if any.
+  3. [Registered address]: a postal address for notices.
+  4. [Governing law]: the law that governs these terms.
+  5. [Courts / venue]: where disputes are heard; add an arbitration clause and class-action
+     waiver here only if counsel wants one (none is drafted).
+  6. [Liability cap]: the fixed amount in section 15 (e.g. USD 100 / EUR 100 / GBP 100).
+  7. [Notice period]: notice before material changes to the terms or to the service
+     (we suggest 30 days), and before the service is shut down.
+  8. Consumer-law review: confirm the carve-outs in sections 14, 15, 16 and 17 for EU/UK
+     consumers and US states.
+  9. Effective date: takes effect on publication; confirm the date in the page header.
+-->
+
+<Legal
+  title="Terms of Service"
+  description="The terms for using Raptr Cloud and raptr.dev. The Raptr software itself is free and open source under the GNU AGPL-3.0."
+  heading="Terms of Service"
+  lede="The Raptr software is yours to use under its open-source licence. These terms cover Raptr Cloud, our optional online service, and this website."
+  updated="2026-12-15"
+  toc={toc}
+>
+  <Fragment slot="summary">
+    <ul>
+      <li>
+        <strong>The software is free and open source</strong> under the GNU AGPL-3.0. These terms don't take away anything that
+        licence gives you.
+      </li>
+      <li><strong>Raptr Cloud is free in 0.1</strong> and optional. It's provided as is, without warranties.</li>
+      <li>
+        <strong>Your servers are your responsibility</strong>: what runs on them, who plays on them, and following each game's own
+        rules, such as the Minecraft EULA.
+      </li>
+      <li><strong>Don't misuse it.</strong> Nothing illegal, no attacking others through Raptr Cloud, no abusing the service.</li>
+      <li>
+        <strong>You can leave any time</strong> by deleting your account from Settings, or by emailing{" "}
+        <a href="mailto:support@raptr.dev">support@raptr.dev</a>.
+      </li>
+    </ul>
+  </Fragment>
+
+  <h2 id="about">{n("about")}</h2>
+  <p>
+    These Terms of Service (the “terms”) are an agreement between you and Xena Studios (<span class="ph">[Legal entity name]</span>,{" "}
+    <span class="ph">[Entity type and registration number]</span>, <span class="ph">[Registered address]</span>; “we” or “us”). They
+    cover:
+  </p>
+  <ul>
+    <li>
+      <strong>Raptr Cloud</strong> at <code>cloud.raptr.dev</code>: the web app, the API, and the relay that connects your devices
+      to your machines (the “service”); and
+    </li>
+    <li><strong>this website</strong>, raptr.dev.</li>
+  </ul>
+  <p>
+    By creating a Raptr Cloud account or using the service, you agree to these terms. If you use it for an organisation, you
+    agree on its behalf and confirm you're allowed to. Our <a href="/privacy/">Privacy Policy</a> explains how we handle personal
+    data.
+  </p>
+
+  <h2 id="software">{n("software")}</h2>
+  <p>
+    The Raptr app, the <code>raptr</code> command line tool and Raptr Cloud's source code (the “software”) are free and open source
+    under the <a href={`${REPO_URL}/blob/main/LICENSE`}>GNU Affero General Public License v3.0</a>. Your use, copying, changing and
+    sharing of the software is governed by that licence, not by these terms, and nothing here limits the rights it gives you.
+    You don't need an account, or to accept these terms, to use the software on your own machines.
+  </p>
+  <p>
+    If you run your own Raptr Cloud from the source code, these terms don't apply to it, and you're responsible for it and for
+    your users.
+  </p>
+
+  <h2 id="eligibility">{n("eligibility")}</h2>
+  <p>To use Raptr Cloud, you must:</p>
+  <ul>
+    <li>
+      be at least 13, and in the European Economic Area or the United Kingdom at least 16, or the lower age at which your country
+      lets you consent to online services yourself;
+    </li>
+    <li>if you're under the age of majority where you live, have your parent's or guardian's permission;</li>
+    <li>be able to enter into this agreement, and not be barred from using the service under the laws that apply to you.</li>
+  </ul>
+
+  <h2 id="account">{n("account")}</h2>
+  <ul>
+    <li>Your account is your email address. Give one you control and keep it up to date, since we use it to sign you in.</li>
+    <li>
+      Keep your ways in safe: your email, any GitHub, Google or Discord account you sign in with, your passkeys, authenticator app,
+      recovery codes, devices and API tokens. You're responsible for what happens through your account.
+    </li>
+    <li>
+      Tell us straight away at <a href="mailto:security@raptr.dev">security@raptr.dev</a> if you think someone else has access to
+      your account. Remove devices and tokens you don't recognise in Settings.
+    </li>
+    <li>Choose a display name and picture that don't break the rules in <a href={`#acceptable-use`}>section {no("acceptable-use")}</a>.</li>
+  </ul>
+
+  <h2 id="organisations">{n("organisations")}</h2>
+  <p>
+    You can create an organisation and invite people into it. If you're its owner, you're responsible for who you invite, the
+    roles and access you give them, and their use of the machines you share. Owners and admins can see members' email addresses
+    and the organisation's audit log. An organisation's last owner must hand ownership to someone else before leaving it or
+    deleting their account.
+  </p>
+
+  <h2 id="acceptable-use">{n("acceptable-use")}</h2>
+  <p>You agree not to use the service or this website to:</p>
+  <ul>
+    <li>break any law, or help someone else break one;</li>
+    <li>
+      store, send or make available content that is illegal, that infringes someone else's rights, or that exploits or harms
+      children;
+    </li>
+    <li>
+      attack, probe or disrupt anyone's computers or networks through the service, including using the relay to carry attacks,
+      malware, spam or unauthorised access to machines that aren't yours;
+    </li>
+    <li>link machines you don't own or aren't authorised to manage;</li>
+    <li>
+      harass, threaten or impersonate anyone, including through display names, pictures, organisation names or invites;
+    </li>
+    <li>
+      get around the service's security, rate limits or access controls, or get into accounts, organisations or machines you
+      haven't been given access to;
+    </li>
+    <li>
+      overload the service, or use it in a way that harms it or other users (for example, opening many accounts or sessions to
+      avoid limits);
+    </li>
+    <li>resell or offer the service as your own without our written permission.</li>
+  </ul>
+  <p>
+    Testing your own Raptr Cloud, or the source code, is welcome. To report a security problem in ours, see{" "}
+    <a href="/privacy/#security">our security contact</a> rather than testing against other people's accounts. To report abuse,
+    email <a href="mailto:support@raptr.dev">support@raptr.dev</a>.
+  </p>
+
+  <h2 id="your-servers">{n("your-servers")}</h2>
+  <ul>
+    <li>
+      <strong>Your servers are yours.</strong> Game servers, worlds, files and anything else you run or keep on your machines
+      belong to you or to whoever licensed them to you. You're responsible for them: what they run, what's on them, keeping them
+      secure, and the people who play on or use them.
+    </li>
+    <li>
+      <strong>We can't see them.</strong> Sessions through Raptr Cloud are end-to-end encrypted, so we don't read, check or
+      moderate what you do on your machines.
+    </li>
+    <li>
+      <strong>Your players' data is your business.</strong> If your servers collect personal data about players (names, chat,
+      addresses), you're responsible for handling it lawfully.
+    </li>
+    <li>
+      <strong>What you give the service.</strong> You keep any rights you have in what you put into Raptr Cloud, such as your
+      display name, picture and organisation names. You give us a non-exclusive, worldwide, royalty-free licence to store and show
+      them only as needed to run the service, for example to show your picture to your teammates. That licence ends when you
+      delete them or your account, except for copies already in backups until they're overwritten.
+    </li>
+    <li>
+      <strong>Back up what matters.</strong> Raptr Cloud doesn't store your servers or backups. Keep your own backups; Raptr can
+      make them on your machines.
+    </li>
+  </ul>
+
+  <h2 id="third-parties">{n("third-parties")}</h2>
+  <p>
+    Raptr helps you run other companies' games and use their services, but doesn't give you any rights to them. You're
+    responsible for following their terms, including:
+  </p>
+  <ul>
+    <li>
+      the <strong>end-user licence agreement of every game</strong> you host. For example, running a Minecraft server means
+      accepting the <a href="https://www.minecraft.net/eula">Minecraft EULA</a> and following its rules on server use and
+      monetisation;
+    </li>
+    <li>the licences of the mods, plugins and add-ons you install;</li>
+    <li>
+      the terms of services you choose to use with Raptr, such as playit.gg for sharing online, Modrinth, Steam, the AI tools you
+      connect, and GitHub, Google or Discord when you sign in with them.
+    </li>
+  </ul>
+  <p>
+    We don't control those services and aren't responsible for them. Raptr isn't affiliated with or endorsed by the makers of the
+    games it can host (see <a href="/legal/">Licence and marks</a>).
+  </p>
+
+  <h2 id="price">{n("price")}</h2>
+  <p>
+    Raptr Cloud is free in Raptr 0.1 and has no paid plans. If we ever introduce paid features, we'll tell you at least{" "}
+    <span class="ph">[Notice period]</span> in advance, and you won't be charged unless you choose a paid plan.
+  </p>
+  <p>
+    Raptr Cloud is a young service. We may change, add or remove features, set reasonable limits (such as how many machines or
+    sessions you can have), or stop offering it. We'll give you at least <span class="ph">[Notice period]</span> notice before we
+    shut it down or make a change that materially reduces what you can do, unless we have to act sooner for security or legal
+    reasons. Raptr works fully without Raptr Cloud, and you can always run your own.
+  </p>
+
+  <h2 id="privacy">{n("privacy")}</h2>
+  <p>
+    Our <a href="/privacy/">Privacy Policy</a> explains what we collect, why, and your rights. It's part of these terms where they
+    refer to it.
+  </p>
+
+  <h2 id="marks">{n("marks")}</h2>
+  <p>
+    The AGPL-3.0 covers the code, not the brand. “Raptr”, the Raptr wordmark and the Raptr logo are marks of Xena Studios, and
+    these terms don't give you any right to use them, except as described in <a href="/legal/">Licence and marks</a>. The service
+    and this website, apart from the open-source code and content you provide, belong to us.
+  </p>
+
+  <h2 id="feedback">{n("feedback")}</h2>
+  <p>
+    If you send us ideas or feedback, we may use them without owing you anything. Code contributions to the project are accepted
+    under the AGPL-3.0 and the Developer Certificate of Origin, as described in the <a href={REPO_URL}>repository</a>.
+  </p>
+
+  <h2 id="termination">{n("termination")}</h2>
+  <ul>
+    <li>
+      <strong>You can stop any time</strong> by deleting your account, in Raptr Cloud's account settings or by emailing{" "}
+      <a href="mailto:support@raptr.dev">support@raptr.dev</a>.
+    </li>
+    <li>
+      <strong>We may suspend or close an account</strong>, or revoke its devices, tokens or linked machines, if it breaks these
+      terms, if we have to by law, or if it puts the service, other users or anyone else at risk. Where it's reasonable and
+      lawful, we'll tell you why first and give you a chance to fix it.
+    </li>
+    <li>
+      If your account is closed, your machines and servers keep working on their own; they just can't be reached through Raptr
+      Cloud. Sections {no("your-servers")}, {no("warranty")} to {no("law")} and {no("general")} still apply after these terms end.
+    </li>
+  </ul>
+
+  <h2 id="warranty">{n("warranty")}</h2>
+  <p class="conspicuous">
+    Raptr Cloud and this website are provided “as is” and “as available”, without warranties of any kind, whether express or
+    implied, including warranties of merchantability, fitness for a particular purpose, title and non-infringement, and any
+    warranty that the service will be uninterrupted, secure or error-free, or that data will not be lost.
+  </p>
+  <p>
+    The software comes with no warranty either, as set out in the AGPL-3.0. Some places don't allow these exclusions; there, they
+    apply only as far as the law allows, and nothing here affects rights you have as a consumer that can't be excluded.
+  </p>
+
+  <h2 id="liability">{n("liability")}</h2>
+  <p class="conspicuous">
+    To the fullest extent the law allows, we will not be liable for any indirect, incidental, special, consequential or punitive
+    damages, or for any loss of profits, revenue, data, goodwill or game worlds, arising from or related to the service, this
+    website or these terms, even if we were told they were possible. Our total liability for all claims relating to the service,
+    this website and these terms is limited to the greater of the amount you paid us for the service in the 12 months before the
+    claim and <span class="ph">[Liability cap]</span>.
+  </p>
+  <p>
+    Nothing in these terms limits liability for death or personal injury caused by negligence, for fraud, or for anything else
+    that can't be limited by law. If you're a consumer in the EEA or the UK, we're responsible for loss you suffer that is a
+    foreseeable result of our breaking these terms or failing to use reasonable care, and the limits above apply only as far as
+    your local law permits.
+  </p>
+
+  <h2 id="indemnity">{n("indemnity")}</h2>
+  <p>
+    If someone makes a claim against us because of how you used the service, the servers you run with it, or your breaking these
+    terms or the law, you'll cover our reasonable costs and losses from that claim, including reasonable legal fees. We'll tell
+    you about the claim and let you take part in defending it. This doesn't apply to consumers where the law doesn't allow it.
+  </p>
+
+  <h2 id="law">{n("law")}</h2>
+  <p>
+    These terms are governed by the laws of <span class="ph">[Governing law]</span>, without regard to its conflict-of-law rules.
+    Disputes will be heard by the courts of <span class="ph">[Courts / venue]</span>. If you're a consumer, you keep the protection
+    of the mandatory laws of the country where you live, and you can also bring a claim in its courts.
+  </p>
+  <p>
+    Before starting a formal dispute, please email <a href="mailto:support@raptr.dev">support@raptr.dev</a>. Most problems can be
+    sorted out that way.
+  </p>
+
+  <h2 id="changes">{n("changes")}</h2>
+  <p>
+    We may update these terms as Raptr Cloud changes, and we'll change the “Last updated” date above. If a change is material,
+    we'll tell you by email or in the app at least <span class="ph">[Notice period]</span> before it takes effect. If you keep using
+    the service after that, you accept the new terms; if you don't agree, you can delete your account. Past versions are in the{" "}
+    <a href={`${REPO_URL}/commits/main/web/apps/site/src/pages/terms.astro`}>history of this page</a>.
+  </p>
+
+  <h2 id="general">{n("general")}</h2>
+  <ul>
+    <li>These terms and the Privacy Policy are the whole agreement between you and us about the service.</li>
+    <li>If any part of these terms can't be enforced, the rest still applies.</li>
+    <li>If we don't enforce part of these terms straight away, we haven't given up the right to later.</li>
+    <li>
+      You can't transfer your rights under these terms without our consent. We may transfer ours as part of a merger,
+      acquisition or reorganisation, and we'll tell you if we do.
+    </li>
+    <li>Neither of us is responsible for failures caused by events beyond reasonable control.</li>
+    <li>These terms are written in English. A translation, if we provide one, is for convenience only.</li>
+  </ul>
+
+  <h2 id="contact">{n("contact")}</h2>
+  <ul>
+    <li>Questions about these terms and reports of abuse: <a href="mailto:support@raptr.dev">support@raptr.dev</a></li>
+    <li>Security: <a href="mailto:security@raptr.dev">security@raptr.dev</a></li>
+    <li>Legal notices by post: <span class="ph">[Legal entity name]</span>, <span class="ph">[Registered address]</span></li>
+  </ul>
+</Legal>
