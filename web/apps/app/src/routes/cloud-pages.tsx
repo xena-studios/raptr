@@ -7,13 +7,13 @@
 import { isUsable, type OrgRole, toCloudError } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { Plus, Server } from "lucide-react";
+import { Globe, Lock, Plus, Router, Server, Users } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Avatar } from "@/components/avatar";
 import { ClaimCodeForm, DeviceApproval, SignIn } from "@/components/cloud";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { Field } from "@/components/form";
-import { Logo } from "@/components/logo";
+import { Wordmark } from "@/components/logo";
 import { connectionText, MachineDot, openAddMachine } from "@/components/machines";
 import { ScreenHeader } from "@/components/page";
 import { SecondStepForm, signInErrorText } from "@/components/sign-in-methods";
@@ -53,50 +53,129 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** The sign-in screens' frame: Raptr's mark and a heading over one card, centred, with the
- *  small print under it. */
+/** What Raptr Cloud is, beside the sign-in form on wide screens. */
+const CLOUD_POINTS: [typeof Globe, string, string][] = [
+  [Globe, "Anywhere", "Open your servers from any browser, or install it on your phone."],
+  [
+    Lock,
+    "End-to-end encrypted",
+    "Cloud carries your console and files sealed; it can't read them.",
+  ],
+  [Router, "No ports to open", "Machines connect out to Cloud, so your router stays as it is."],
+  [Users, "Bring your team", "Invite people with roles, and choose which servers they can reach."],
+];
+
+/** The sign-in screens' frame. Wide screens: a brand panel on the left (the wordmark with
+ *  "Cloud", what it is) and the card on the right. Narrow screens: the wordmark over the card.
+ *  The small print sits under the card either way. */
 function AuthCard({
   title,
   lead,
+  wideLead,
   children,
 }: {
   title: string;
   lead?: ReactNode;
+  /** Shown instead of `lead` beside the brand panel, which already says what Cloud is. */
+  wideLead?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="flex min-h-full flex-col items-center justify-center px-4 py-10 sm:py-16">
-        <div className="flex w-full max-w-sm flex-col gap-6">
-          <div className="flex flex-col items-center gap-3 text-center">
-            <Logo className="size-10 text-brand" />
-            <h1 className="text-xl font-semibold tracking-tight text-balance">{title}</h1>
-            {lead && <p className="text-sm text-pretty text-muted-foreground">{lead}</p>}
-          </div>
-          <div className="flex flex-col gap-4 rounded-xl border bg-card p-5 shadow-sm sm:p-6">
-            {children}
-          </div>
-          <p className="text-center text-xs text-pretty text-muted-foreground">
-            By continuing, you agree to Raptr Cloud's{" "}
-            <a
-              href="https://raptr.dev/legal/terms/"
-              target="_blank"
-              rel="noreferrer"
-              className="underline underline-offset-2 hover:text-foreground"
-            >
-              Terms
-            </a>{" "}
-            and{" "}
-            <a
-              href="https://raptr.dev/legal/privacy/"
-              target="_blank"
-              rel="noreferrer"
-              className="underline underline-offset-2 hover:text-foreground"
-            >
-              Privacy Policy
-            </a>
-            .
+    <div className="grid h-full lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+      <aside
+        aria-label="About Raptr Cloud"
+        className="relative hidden flex-col justify-between overflow-hidden border-r border-sidebar-border bg-sidebar p-10 text-sidebar-foreground lg:flex xl:p-14"
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 opacity-50 [background-image:linear-gradient(to_right,var(--color-sidebar-border)_1px,transparent_1px),linear-gradient(to_bottom,var(--color-sidebar-border)_1px,transparent_1px)] [background-size:3rem_3rem] [mask-image:radial-gradient(ellipse_80%_60%_at_0%_0%,#000_20%,transparent_70%)]"
+        />
+        <a
+          href="https://raptr.dev"
+          className="relative w-fit rounded-sm"
+          aria-label="Raptr Cloud, raptr.dev"
+        >
+          <Wordmark size="lg" label="Cloud" />
+        </a>
+        <div className="relative max-w-md">
+          <p className="text-3xl leading-tight font-semibold tracking-tight text-balance xl:text-4xl">
+            Your servers, wherever you are.
           </p>
+          <ul className="mt-8 flex flex-col gap-5">
+            {CLOUD_POINTS.map(([Icon, head, text]) => (
+              <li key={head} className="flex gap-3.5">
+                <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-md border border-sidebar-border bg-background/60 text-brand">
+                  <Icon className="size-4" aria-hidden="true" />
+                </span>
+                <span className="flex flex-col gap-0.5">
+                  <span className="text-sm font-medium">{head}</span>
+                  <span className="text-sm text-pretty text-muted-foreground">{text}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <p className="relative text-xs text-muted-foreground">
+          Free in Raptr 0.1 · Open source ·{" "}
+          <a
+            href="https://raptr.dev/cloud/"
+            className="underline underline-offset-2 hover:text-foreground"
+          >
+            How it works
+          </a>
+        </p>
+      </aside>
+      <div className="h-full overflow-y-auto">
+        <div className="flex min-h-full flex-col items-center justify-center px-4 py-10 sm:py-16">
+          <div className="flex w-full max-w-sm flex-col gap-6">
+            <div className="flex flex-col items-center gap-2 text-center">
+              <div className="mb-3 lg:hidden">
+                <Wordmark size="lg" label="Cloud" />
+              </div>
+              <h1 className="text-xl font-semibold tracking-tight text-balance lg:text-2xl">
+                {title}
+              </h1>
+              {lead && (
+                <p
+                  className={cn(
+                    "text-sm text-pretty text-muted-foreground",
+                    wideLead && "lg:hidden",
+                  )}
+                >
+                  {lead}
+                </p>
+              )}
+              {wideLead && (
+                <p className="hidden text-sm text-pretty text-muted-foreground lg:block">
+                  {wideLead}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-col gap-4 rounded-xl border bg-card p-5 shadow-sm sm:p-6">
+              {children}
+            </div>
+            <p className="text-center text-xs text-pretty text-muted-foreground">
+              By continuing, you agree to Raptr Cloud's{" "}
+              <a
+                href="https://raptr.dev/legal/terms/"
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2 hover:text-foreground"
+              >
+                Terms
+              </a>{" "}
+              and{" "}
+              <a
+                href="https://raptr.dev/legal/privacy/"
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2 hover:text-foreground"
+              >
+                Privacy Policy
+              </a>
+              .
+            </p>
+          </div>
         </div>
       </div>
     </div>
@@ -169,7 +248,11 @@ export function SignInPage() {
     );
   if (me) return <Navigate to="/" replace />;
   return (
-    <AuthCard title="Sign in to Raptr Cloud" lead={SIGN_IN_LEAD}>
+    <AuthCard
+      title="Sign in to Raptr Cloud"
+      lead={SIGN_IN_LEAD}
+      wideLead="New here? Signing in makes your account."
+    >
       {search.error && (
         <p role="alert" className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger-text">
           {signInErrorText(search.error)}
@@ -484,7 +567,11 @@ export function WebHome() {
     );
   if (me === null)
     return (
-      <AuthCard title="Sign in to Raptr Cloud" lead={SIGN_IN_LEAD}>
+      <AuthCard
+        title="Sign in to Raptr Cloud"
+        lead={SIGN_IN_LEAD}
+        wideLead="New here? Signing in makes your account."
+      >
         <SignIn />
       </AuthCard>
     );

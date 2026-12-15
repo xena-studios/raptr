@@ -231,6 +231,10 @@ function EmailLinkForm() {
     );
   const send = async (e: FormEvent) => {
     e.preventDefault();
+    if (!looksLikeEmail(email)) {
+      setError("Enter your email address, like you@example.com.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -261,7 +265,7 @@ function EmailLinkForm() {
         />
       </Field>
       <ErrorLine text={error} />
-      <Button type="submit" size="lg" className="w-full" disabled={busy || !looksLikeEmail(email)}>
+      <Button type="submit" size="lg" className="w-full" disabled={busy}>
         {busy ? (
           <Loader2 className="animate-spin" aria-hidden="true" />
         ) : (
