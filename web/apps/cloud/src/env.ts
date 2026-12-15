@@ -27,7 +27,7 @@ export interface Env {
   /** Resend's API key (a secret). Accounts are email-based: without a sender, email
    *  sign-in answers 503 `email_not_configured`. */
   RESEND_API_KEY?: string;
-  /** Who emails come from, like `Raptr Cloud <signin@cloud.raptr.dev>` (a subdomain verified
+  /** Who emails come from, like `Raptr Cloud <noreply@cloud.raptr.dev>` (a subdomain verified
    *  at Resend, with open and click tracking off). */
   EMAIL_FROM?: string;
   /** "1": write emails to the log instead of sending them (tests, local development; a

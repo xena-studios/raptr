@@ -1,4 +1,4 @@
-// Raptr Cloud's Worker. Self-hosting: change the vars and routes to your own domains, create
+// Raptr Cloud's Worker. Self-hosting: change the vars to your own domains, create
 // your own D1 database and put its id below, and set the LINK_SIGNING_KEY secret
 // (docs/link-protocol.md, "Deploying").
 {
@@ -9,7 +9,8 @@
   "workers_dev": false,
   "preview_urls": false,
   "send_metrics": false,
-  "routes": [{ "pattern": "api.raptr.dev", "custom_domain": true }],
+  // api.raptr.dev is attached to this Worker by hand (Workers → raptr-cloud → Domains), not
+  // here: the deploy token has no DNS rights.
   "vars": {
     "CLOUD_URL": "https://api.raptr.dev",
     "APP_ORIGIN": "https://app.raptr.dev",
@@ -17,7 +18,7 @@
     "RP_NAME": "Raptr",
     // Accounts are email-based: sign-in links are sent from here through Resend, with
     // RESEND_API_KEY as a secret (without it, email sign-in answers 503).
-    "EMAIL_FROM": "Raptr Cloud <signin@cloud.raptr.dev>"
+    "EMAIL_FROM": "Raptr Cloud <noreply@cloud.raptr.dev>"
     // Optional providers, each off until set (docs/link-protocol.md, "Deploying"):
     // "GITHUB_CLIENT_ID", "GOOGLE_CLIENT_ID", "DISCORD_CLIENT_ID" here or as secrets, with
     // GITHUB_CLIENT_SECRET, GOOGLE_CLIENT_SECRET and DISCORD_CLIENT_SECRET as secrets

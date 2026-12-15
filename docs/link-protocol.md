@@ -906,23 +906,26 @@ app (`app.raptr.dev`) is a separate static deploy from `web/apps/app`.
 3. The signing key, made once and **backed up somewhere safe** (every linked machine pins
    it; losing or changing it means re-linking every machine):
    `pnpm --filter @raptr/cloud keygen | pnpm --filter @raptr/cloud exec wrangler secret put LINK_SIGNING_KEY`.
-4. Routes: `api.raptr.dev` is the Worker's custom domain (`routes` in `wrangler.jsonc`,
-   created on first deploy); `app.raptr.dev` is the custom domain of the web app's
-   static-assets Worker `raptr-app` (`web/apps/app/wrangler.jsonc`, deployed from
-   `dist-web/` by the same workflow), attached by hand after its first deploy.
-5. GitHub secrets for `.github/workflows/cloud.yml`: `CLOUDFLARE_API_TOKEN` (a token with
-   Workers Scripts, Workers Routes, D1 and Durable Objects edit rights on the account and
-   zone) and `CLOUDFLARE_ACCOUNT_ID`. With both set, every push to `main` that touches
-   `web/apps/cloud` checks, tests, applies D1 migrations and deploys; "Run workflow" does
-   it by hand.
+4. Domains, attached by hand in the dashboard after the first deploy (never in
+   `wrangler.jsonc`: the deploy token has no DNS rights): `api.raptr.dev` on the Worker
+   `raptr-cloud`, and `app.raptr.dev` on the web app's static-assets Worker `raptr-app`
+   (`web/apps/app/wrangler.jsonc`, deployed from `dist-web/` by the same workflow).
+5. The GitHub environment `production` (deployments from `main` only) for
+   `.github/workflows/cloud.yml`: the secret `CLOUDFLARE_API_TOKEN`, the Cloudflare token
+   `gh-raptr-deploy` (account: Workers Scripts Write, Account Settings Read, D1 Write;
+   zone `raptr.dev`: Zone Read, Workers Routes Write), and the variable
+   `CLOUDFLARE_ACCOUNT_ID`. With both set, every push to `main` that touches
+   `web/apps/cloud`, `web/apps/app` or `web/packages` checks, tests, applies the D1
+   migrations and deploys both Workers; "Run workflow" does it by hand.
 6. A budget: Workers, Durable Objects (billed per request and per connected machine; idle
    machines hibernate) and D1.
 7. **Email** (required: accounts are email-based): a [Resend](https://resend.com) account
    with the sending subdomain `cloud.raptr.dev` verified (a subdomain, as Resend advises,
    keeps the root domain's reputation apart) and **open and click tracking off** for it
-   (click tracking would rewrite the sign-in links), then
-   `wrangler secret put RESEND_API_KEY`; `EMAIL_FROM` (`Raptr Cloud <signin@cloud.raptr.dev>`) is in
-   `wrangler.jsonc`. Without them, email sign-in answers `503 email_not_configured`.
+   (click tracking would rewrite the sign-in links). Its API key, `worker-raptr-cloud-email`,
+   goes in with `wrangler secret put RESEND_API_KEY`; `EMAIL_FROM`
+   (`Raptr Cloud <noreply@cloud.raptr.dev>`) is a var in `wrangler.jsonc`. Until the key is
+   set the Worker runs as usual and email sign-in answers `503 email_not_configured`.
    Another sender fits behind `sendEmail` in `src/email.ts`.
 8. Optional providers (each off until set):
    - **GitHub:** an OAuth app (Settings → Developer settings → OAuth Apps) with the
@@ -941,7 +944,8 @@ app (`app.raptr.dev`) is a separate static deploy from `web/apps/app`.
    authenticator secrets are sealed with a key derived from `LINK_SIGNING_KEY`.
 
 **Self-hosting:** the same steps on your own account and domains. Change `CLOUD_URL`,
-`APP_ORIGIN`, `RP_ID` and `routes` in `wrangler.jsonc`, then set the app's Cloud URL
+`APP_ORIGIN`, `RP_ID`, `EMAIL_FROM` and `database_id` in `wrangler.jsonc`, attach your
+domains, then set the app's Cloud URL
 setting to yours. Build the web app for your Cloud (its CSP names the Cloud origin):
 `VITE_RAPTR_CLOUD_URL=https://cloud.example.com pnpm --filter @raptr/app build:web`, and
 change the name in `web/apps/app/wrangler.jsonc`. Raptr Cloud is AGPL-3.0.
