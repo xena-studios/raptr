@@ -5,7 +5,7 @@
 import { type Context, Hono } from "hono";
 import { requireAuth } from "../auth.ts";
 import type { AppEnv } from "../env.ts";
-import { avatarUrl } from "../profile.ts";
+import { avatarUrl, checkName } from "../profile.ts";
 import {
   canManage,
   dropInvitesBy,
@@ -67,10 +67,10 @@ async function orgFor(c: Context<AppEnv>, orgId: string): Promise<OrgRow> {
   return row;
 }
 
+/** An org's name: the rules of a display name (visible, no control or invisible
+ *  characters, not a web address), up to 100 characters. It reaches emails and invites. */
 function orgName(body: Record<string, unknown>): string {
-  const name = reqStr(body, "name", 100).trim();
-  if (!name) throw new ApiError(400, "bad_request", '"name" is required.');
-  return name;
+  return checkName(reqStr(body, "name", 400), "An organisation's name", 100);
 }
 
 // --- Orgs ------------------------------------------------------------------------------------

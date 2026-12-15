@@ -128,8 +128,11 @@ and for signed-in calls per account too:
 |---|---|---|
 | auth | `auth/login/*`, `auth/oauth/*`, `auth/email/verify`, `auth/mfa/*` | 30 per 10 min per address |
 | email-start | `auth/email/start` (per address); `auth/email/change` (per account) | 10 per hour |
-| email-target | `auth/email/start`, `auth/email/change`, emailed invites | 5 per hour per email address (counted by its hash), wherever asked from |
-| invite-email | `POST /orgs/:id/invites` with `email` | 20 per hour per account |
+| email-target | `auth/email/start`, `auth/email/change` | 5 per hour per email address (counted by its hash), wherever asked from |
+| invite-email | `POST /orgs/:id/invites` with `email` | 20 per hour per account; 5 per day for an account under a day old (invite-email-new) |
+| invite-email-ip | `POST /orgs/:id/invites` with `email` | 20 per hour per address |
+| invite-email-org | `POST /orgs/:id/invites` with `email` | 50 per day per org |
+| invite-target | `POST /orgs/:id/invites` with `email` | 3 per day per recipient (by its hash; apart from email-target, so invites can't use up someone's sign-in links) |
 | profile | `PATCH /me`, `PUT /me/avatar`, `POST /me/avatar/from-provider` | 30 per hour per account |
 | mfa-user | `auth/mfa/verify`, `auth/totp/enable`, and every fresh check (`code` or `passkey` in a body) | 10 per 10 min per account |
 | pair-start | `pair/start` | 10 per hour per address |
@@ -338,34 +341,44 @@ colour from the user id.
 | `GET /avatars/:user_id` | – | | the image; `404 not_found` |
 | `DELETE /me` | yes | `{ email, code? \| passkey? }` | `{ ok: true }`, and the cookie cleared |
 
-- **Names** are trimmed (NFC) and 1 to 60 characters, with no control characters,
-  bidirectional overrides or isolates, or line separators (`400 bad_request`). A personal
-  org still named after its person follows a rename. Names from providers and email
-  addresses are cleaned to fit instead of refused.
+- **Names** are trimmed (NFC) and 1 to 60 characters (`400 bad_request` otherwise), with
+  no control characters, no format characters but the zero-width joiner and the tag
+  characters emoji need (so no bidirectional overrides, isolates or zero-width spaces), no
+  line separators and no blank "letters" (Hangul fillers, the braille blank). They need a
+  visible letter, digit or symbol, and can't look like a web address or a domain
+  (`scheme://…`, `word.tld`): names show up in emails and invites. Org names follow the
+  same rules, up to 100 characters. A personal org still named after its person follows
+  a rename. Names from providers and email addresses are cleaned to fit instead of refused
+  (an address's dots become spaces), falling back to "Raptr user".
 - **Uploads** are at most 200 KB (`413`), read as a stream and never past that; the type
   comes from the magic bytes (`89 50 4E 47 0D 0A 1A 0A`, `FF D8 FF`, `RIFF…WEBP`) and must
-  match `Content-Type` (`400 bad_image`; other types `415`). The app resizes to a 256×256
-  WebP first.
+  match `Content-Type`, and the header's size (PNG IHDR, JPEG SOFn, WebP VP8, VP8L or
+  VP8X) must be readable and at most 1024×1024 pixels (`400 bad_image`; other types
+  `415`). The app resizes to a 256×256 WebP first.
 - **Copying a provider's picture** fetches the identity's stored `avatar_url` only if it's
   HTTPS on `avatars.githubusercontent.com`, `lh3.googleusercontent.com` or
   `cdn.discordapp.com` (no port, no credentials), with no redirects, a 5-second timeout,
   an `image/*` content type and at most 200 KB (read as a stream), then checks it like an
-  upload. Nothing a client sends is fetched.
+  upload (size in pixels included). Nothing a client sends is fetched.
 - **`GET /avatars/:user_id`** needs no auth: teammates see pictures, and they're
-  low-sensitivity. It answers with the stored type, `Cache-Control: public,
-  max-age=31536000, immutable` (a new picture gets a new `v`), `X-Content-Type-Options:
-  nosniff`, `Content-Security-Policy: default-src 'none'` and
-  `Cross-Origin-Resource-Policy: cross-origin`.
+  low-sensitivity. It answers with the stored type, `X-Content-Type-Options: nosniff`,
+  `Content-Security-Policy: default-src 'none'` and `Cross-Origin-Resource-Policy:
+  cross-origin`. At the current `?v=<hash>` it's `Cache-Control: public,
+  max-age=31536000, immutable`, and the edge keeps a copy for 5 minutes (dropped when the
+  picture changes or goes); any other `v`, or none, gets the current picture with
+  `no-cache`. With no picture: `404` with `no-store`.
 
 **Deleting the account** (`DELETE /me`) takes the account's email, typed again, and with
 2FA on a fresh check. It's refused with `409 sole_owner` while the account is the only
-owner of an org that has other members (make someone else owner first). Then, in one
-step: the personal org, and every org the account is alone in, are deleted, their
+owner of an org that has other members (make someone else owner first). The same check
+runs again inside the deletion's transaction, which fails as a whole (`409 sole_owner`,
+nothing deleted) if another owner left or someone joined since. Then, in one step: the personal org, and every org the account is alone in, are deleted, their
 machines unlinked (nameless tombstones, so a returning engine still hears it) and their
 relays told; the account leaves every other org (its grants and the invites it made go,
 and those orgs' logs get `member_left`); its pending desktop and pairing codes go; and the
 user row goes, with its devices, sessions, passkeys, authenticator, recovery codes,
-connected providers and picture. Its sessions close on every machine it could reach, the
+connected providers and picture. Its sessions close on every machine it could reach (each
+relay call on its own: one failing is logged and doesn't stop the rest or the answer), the
 address gets an `account_deleted` email, and the audit keeps `account_deleted` with the
 user id only.
 
@@ -537,9 +550,11 @@ every machine of the org.
 ### Invites
 
 A link, `<app>/invite/<token>`, single use, valid 7 days, carrying a role and any grants.
-Cloud keeps only the SHA-256 of `token`. With `email`, Cloud also emails the link there
-(an `invite` email naming the inviter, the org and the role); `emailed` says whether it
-went, and the invite stands either way.
+Cloud keeps only the SHA-256 of `token`. With `email`, Cloud also emails the link there;
+`emailed` says whether it went, and the invite stands either way. The `invite` email's
+subject never holds a name ("You're invited to a team on Raptr Cloud"); the body quotes
+the inviter's and org's names as set by the inviter. Emailed invites are capped (`429`,
+the [rate limits](#rate-limits)).
 
 | Method and path | Who | Request | Response |
 |---|---|---|---|
@@ -1016,7 +1031,9 @@ first). One `wrangler deploy` from `web/apps/cloud` uploads both.
 2. A D1 database: `pnpm --filter @raptr/cloud exec wrangler d1 create raptr-cloud`; put the
    printed `database_id` in `web/apps/cloud/wrangler.jsonc` and commit it (raptr.dev's is
    there; the deploy refuses the all-zero placeholder). The deploy applies the migrations
-   (`migrations/`, one file for 0.1).
+   (`migrations/0001_v0_1.sql`, 0.1's whole schema), then checks the schema has 0.1's
+   tables and columns before deploying. A database migrated before 0.1's schema was
+   squashed fails there: wipe it and deploy again.
 3. The signing key, made once and **backed up somewhere safe** (every linked machine pins
    it; losing or changing it means re-linking every machine):
    `pnpm --filter @raptr/cloud keygen | pnpm --filter @raptr/cloud exec wrangler secret put LINK_SIGNING_KEY`.

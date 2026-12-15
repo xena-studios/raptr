@@ -14,7 +14,9 @@ import {
   ApiError,
   appOrigins,
   auditStatement,
+  clientIp,
   hashSecret,
+  ipBucket,
   LIMITS,
   mailboxKey,
   newId,
@@ -63,6 +65,25 @@ async function readInviteGrants(
     for (const g of readGrants(list)) out.push({ machine_id: machineId, ...g });
   }
   return out;
+}
+
+/** Who may email invites, and how many: Cloud's own domain sends them, so they're capped
+ *  per account (lower for accounts under a day old), per org a day, per address and per
+ *  recipient (their own bucket: invites can't use up someone's sign-in emails). */
+async function limitInviteEmails(
+  c: Context<AppEnv>,
+  orgId: string,
+  userId: string,
+  to: string,
+): Promise<void> {
+  const user = await c.env.DB.prepare("SELECT created_at FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ created_at: number }>();
+  const young = !user || user.created_at > now() - 86400;
+  await rateLimit(c.env, young ? LIMITS.inviteEmailNew : LIMITS.inviteEmail, userId);
+  await rateLimit(c.env, LIMITS.inviteEmailIp, ipBucket(clientIp(c)));
+  await rateLimit(c.env, LIMITS.inviteEmailOrg, orgId);
+  await rateLimit(c.env, LIMITS.inviteTarget, await hashSecret(`invite:${mailboxKey(to)}`));
 }
 
 inviteRoutes.get("/orgs/:id/invites", requireAuth, async (c) => {
@@ -120,8 +141,7 @@ inviteRoutes.post("/orgs/:id/invites", requireAuth, async (c) => {
         "email_not_configured",
         "This Raptr Cloud can't send email, so share the link instead.",
       );
-    await rateLimit(c.env, LIMITS.inviteEmail, p.userId);
-    await rateLimit(c.env, LIMITS.emailTarget, await hashSecret(`email:${mailboxKey(to)}`));
+    await limitInviteEmails(c, orgId, p.userId, to);
   }
   const id = newId("inv");
   const token = newSecret();

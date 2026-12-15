@@ -22,6 +22,13 @@ export { MachineRelay } from "./relay.ts";
 
 const app = new Hono<AppEnv>();
 
+// Nothing the Worker answers is to be read as another type (an error as HTML, a picture as
+// a script).
+app.use("*", async (c, next) => {
+  await next();
+  if (c.res.status !== 101) c.header("X-Content-Type-Options", "nosniff");
+});
+
 // The web app is served from this same origin (Workers static assets, wrangler.jsonc), so
 // it needs no CORS. APP_ORIGIN may name more origins (the Vite dev server in development, or
 // a self-hoster's separate app): those, and only those, get CORS with credentials.
@@ -104,8 +111,8 @@ export async function cleanup(env: Env): Promise<void> {
     db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(t),
     db.prepare("DELETE FROM invites WHERE expires_at < ?").bind(t),
     db.prepare("DELETE FROM audit WHERE at < ?").bind(t - AUDIT_DAYS * 86400),
-    // The longest rate-limit window is an hour.
-    db.prepare("DELETE FROM rate_limits WHERE window < ?").bind(t - 7200),
+    // The longest rate-limit window is a day.
+    db.prepare("DELETE FROM rate_limits WHERE window < ?").bind(t - 2 * 86400),
   ]);
 }
 

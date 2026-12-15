@@ -10,9 +10,12 @@ import { proveIfTwoFactor, secondFactors } from "../factors.ts";
 import {
   AVATAR_MAX,
   avatarUrl,
+  cacheAvatar,
+  cachedAvatar,
   checkImage,
   displayName,
   fetchProviderAvatar,
+  forgetAvatar,
   IMAGE_TYPES,
   type ImageType,
   saveAvatar,
@@ -180,6 +183,7 @@ meRoutes.post("/me/avatar/from-provider", requireAuth, async (c) => {
 
 meRoutes.delete("/me/avatar", requireAuth, async (c) => {
   const p = c.get("principal");
+  await forgetAvatar(c.env, p.userId);
   const r = await c.env.DB.prepare("DELETE FROM user_avatars WHERE user_id = ?")
     .bind(p.userId)
     .run();
@@ -188,27 +192,43 @@ meRoutes.delete("/me/avatar", requireAuth, async (c) => {
   return c.json({ ok: true });
 });
 
-/** A picture, by user id: no auth, cached for good (its URL carries `?v=<hash>`), and never
- *  anything but an image. */
+/** The headers a picture goes out with: an image and nothing else, and cached for good
+ *  only at its current versioned URL. */
+function pictureHeaders(type: string, current: boolean): HeadersInit {
+  return {
+    "Content-Type": type,
+    "Cache-Control": current ? "public, max-age=31536000, immutable" : "no-cache",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'",
+    "Cross-Origin-Resource-Policy": "cross-origin",
+  };
+}
+
+/** A picture, by user id: no auth (teammates see it). At its current `?v=<hash>` it's cached
+ *  for good, and for a few minutes at the edge, which also spares D1; any other `v` (an old
+ *  picture's) gets the current one, not to be cached. Gone: 404, `no-store`. */
 meRoutes.get("/avatars/:user_id", async (c) => {
   const userId = c.req.param("user_id");
-  const row =
-    userId.length <= 64
-      ? await c.env.DB.prepare("SELECT content_type, bytes FROM user_avatars WHERE user_id = ?")
-          .bind(userId)
-          .first<{ content_type: string; bytes: ArrayBuffer | number[] }>()
-      : null;
+  const v = c.req.query("v") ?? "";
+  if (userId.length > 64) throw new ApiError(404, "not_found", "No such picture.");
+  const key = /^[\w-]{16}$/.test(v) ? avatarUrl(c.env, userId, v) : null;
+  if (key) {
+    const hit = await cachedAvatar(key);
+    if (hit)
+      return new Response(hit.body, {
+        headers: pictureHeaders(hit.headers.get("content-type") ?? "image/webp", true),
+      });
+  }
+  const row = await c.env.DB.prepare(
+    "SELECT content_type, bytes, hash FROM user_avatars WHERE user_id = ?",
+  )
+    .bind(userId)
+    .first<{ content_type: string; bytes: ArrayBuffer | number[]; hash: string }>();
   if (!row) throw new ApiError(404, "not_found", "No such picture.");
   const bytes = row.bytes instanceof ArrayBuffer ? row.bytes : new Uint8Array(row.bytes).buffer;
-  return new Response(bytes, {
-    headers: {
-      "Content-Type": row.content_type,
-      "Cache-Control": "public, max-age=31536000, immutable",
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'",
-      "Cross-Origin-Resource-Policy": "cross-origin",
-    },
-  });
+  const current = v === row.hash;
+  if (current && key) await cacheAvatar(key, bytes, row.content_type);
+  return new Response(bytes, { headers: pictureHeaders(row.content_type, current) });
 });
 
 /** A request body of at most `max` bytes (read in a stream, never more), else 413. */
@@ -246,6 +266,13 @@ interface MyOrg {
   members: number;
   owners: number;
 }
+
+const soleOwnerOf = (orgs: { name: string }[]) =>
+  new ApiError(
+    409,
+    "sole_owner",
+    `You're the only owner of ${orgs.length ? orgs.map((o) => `"${o.name}"`).join(", ") : "an organisation with other members"}. Make someone else an owner, or remove its other members, first.`,
+  );
 
 /**
  * Deletes the account, for good. The body repeats the account's email (`email`), and with
@@ -290,12 +317,7 @@ meRoutes.delete("/me", requireAuth, async (c) => {
   const blocking = orgs.filter(
     (o) => !o.personal && o.role === "owner" && o.owners === 1 && o.members > 1,
   );
-  if (blocking.length)
-    throw new ApiError(
-      409,
-      "sole_owner",
-      `You're the only owner of ${blocking.map((o) => `"${o.name}"`).join(", ")}. Make someone else an owner, or remove its other members, first.`,
-    );
+  if (blocking.length) throw soleOwnerOf(blocking);
   const gone = orgs.filter((o) => o.personal === 1 || o.members === 1);
   const left = orgs.filter((o) => !gone.includes(o));
 
@@ -313,51 +335,73 @@ meRoutes.delete("/me", requireAuth, async (c) => {
   const unlinking = await machinesOf(gone.map((o) => o.id));
   const leaving = await machinesOf(left.map((o) => o.id));
   const t = now();
-  await db.batch([
-    // Machines in the organisations that go: unlinked, nameless tombstones (org_id goes
-    // null with the org).
-    ...gone.map((o) =>
+  await forgetAvatar(c.env, p.userId);
+  try {
+    await db.batch([
+      // Fails the whole batch (a NOT NULL violation, so nothing is deleted) if, by now, the
+      // account is the only owner of an org with other members: another owner may have left,
+      // or someone joined, since the check above.
       db
         .prepare(
-          "UPDATE machines SET unlinked_at = coalesce(unlinked_at, ?), online = 0, name = '', created_by = NULL WHERE org_id = ?",
+          `INSERT INTO rate_limits (key, window, count) SELECT NULL, 0, 0 WHERE EXISTS (
+           SELECT 1 FROM org_members om JOIN orgs o ON o.id = om.org_id
+           WHERE om.user_id = ?1 AND o.personal = 0 AND om.role = 'owner'
+             AND EXISTS (SELECT 1 FROM org_members x WHERE x.org_id = om.org_id AND x.user_id != ?1)
+             AND NOT EXISTS (SELECT 1 FROM org_members x
+               WHERE x.org_id = om.org_id AND x.user_id != ?1 AND x.role = 'owner'))`,
         )
-        .bind(t, o.id),
-    ),
-    ...gone.map((o) => db.prepare("DELETE FROM orgs WHERE id = ?").bind(o.id)),
-    // What isn't tied to the user row: grants, invites they made, pending codes.
-    db.prepare("DELETE FROM grants WHERE user_id = ?").bind(p.userId),
-    db.prepare("DELETE FROM invites WHERE created_by = ?").bind(p.userId),
-    db.prepare("DELETE FROM device_codes WHERE approved_by = ?").bind(p.userId),
-    db.prepare("DELETE FROM pair_codes WHERE claimed_by = ?").bind(p.userId),
-    db.prepare("DELETE FROM challenges WHERE user_id = ?").bind(p.userId),
-    // The organisations they stay out of keep a line in their logs.
-    ...left.map((o) =>
-      auditStatement(c, {
-        action: "member_left",
-        userId: p.userId,
-        orgId: o.id,
-        target: p.userId,
-        detail: `Account deleted (${o.role})`,
-      }),
-    ),
-    auditStatement(c, { action: "account_deleted", userId: p.userId }),
-    // Memberships, devices, sessions, identities, passkeys, the authenticator, recovery
-    // codes and the picture go with it.
-    db.prepare("DELETE FROM users WHERE id = ?").bind(p.userId),
-  ]);
-  // Engines drop the machines that went, and the user's sessions everywhere else.
-  await Promise.all(
-    unlinking.map((m) =>
+        .bind(p.userId),
+      // Machines in the organisations that go: unlinked, nameless tombstones (org_id goes
+      // null with the org).
+      ...gone.map((o) =>
+        db
+          .prepare(
+            "UPDATE machines SET unlinked_at = coalesce(unlinked_at, ?), online = 0, name = '', created_by = NULL WHERE org_id = ?",
+          )
+          .bind(t, o.id),
+      ),
+      ...gone.map((o) => db.prepare("DELETE FROM orgs WHERE id = ?").bind(o.id)),
+      // What isn't tied to the user row: grants, invites they made, pending codes.
+      db.prepare("DELETE FROM grants WHERE user_id = ?").bind(p.userId),
+      db.prepare("DELETE FROM invites WHERE created_by = ?").bind(p.userId),
+      db.prepare("DELETE FROM device_codes WHERE approved_by = ?").bind(p.userId),
+      db.prepare("DELETE FROM pair_codes WHERE claimed_by = ?").bind(p.userId),
+      db.prepare("DELETE FROM challenges WHERE user_id = ?").bind(p.userId),
+      // The organisations they stay out of keep a line in their logs.
+      ...left.map((o) =>
+        auditStatement(c, {
+          action: "member_left",
+          userId: p.userId,
+          orgId: o.id,
+          target: p.userId,
+          detail: `Account deleted (${o.role})`,
+        }),
+      ),
+      auditStatement(c, { action: "account_deleted", userId: p.userId }),
+      // Memberships, devices, sessions, identities, passkeys, the authenticator, recovery
+      // codes and the picture go with it.
+      db.prepare("DELETE FROM users WHERE id = ?").bind(p.userId),
+    ]);
+  } catch (e) {
+    if (String(e).includes("NOT NULL constraint failed: rate_limits.key")) throw soleOwnerOf([]);
+    throw e;
+  }
+  // The account is gone. Engines drop the machines that went, and the user's sessions
+  // everywhere else; one relay failing doesn't stop the others (or the answer).
+  const relays = await Promise.allSettled([
+    ...unlinking.map((m) =>
       c.env.MACHINE.get(c.env.MACHINE.idFromName(m.id)).fetch("https://relay/unlink", {
         method: "POST",
       }),
     ),
-  );
-  await revokeUser(
-    c,
-    leaving.map((m) => m.id),
-    [p.userId],
-  );
+    revokeUser(
+      c,
+      leaving.map((m) => m.id),
+      [p.userId],
+    ),
+  ]);
+  const failed = relays.filter((r) => r.status === "rejected").length;
+  if (failed) console.error(`account deleted: ${failed} relay call(s) failed`);
   clearSessionCookie(c);
   await sendEmail(c.env, accountDeletedEmail({ to: user.email, key: p.userId })).catch(() =>
     console.error("account deleted: goodbye email failed"),

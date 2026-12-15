@@ -3,7 +3,7 @@
 // with it: orgs it's alone in and their machines (tombstoned), memberships, grants,
 // invites, devices, sessions, sign-in methods and the picture.
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Api, pair, proof, signUp, type User } from "./helpers/api.ts";
 import { lastEmail } from "./helpers/mailbox.ts";
 import { pngBytes } from "./helpers/providers.ts";
@@ -175,5 +175,84 @@ describe("deleting an account", () => {
     expect((await bob.api.get("/v1/orgs")).body.map((o: { id: string }) => o.id)).not.toContain(
       personal,
     );
+  });
+
+  it("leaves an org an owner when its two owners delete at once (review L1)", async () => {
+    const a = await signUp("Ann");
+    const org = (await a.api.post("/v1/orgs", { name: "Crew" })).body.id;
+    const b = await joinOrg(a, org, "owner", "Ben");
+    await joinOrg(a, org, "viewer", "Max");
+    const [ra, rb] = await Promise.all([deleteMe(a), deleteMe(b)]);
+    expect([ra.status, rb.status].sort()).toEqual([200, 409]);
+    const loser = ra.status === 409 ? ra : rb;
+    expect(loser.body.error).toBe("sole_owner");
+    expect(
+      await count("SELECT COUNT(*) AS n FROM org_members WHERE org_id = ? AND role = 'owner'", org),
+    ).toBe(1);
+    // The one refused is untouched.
+    const kept = ra.status === 409 ? a : b;
+    expect((await kept.api.get("/v1/me")).status).toBe(200);
+  });
+
+  it("fails closed when someone joins its solo org in the meantime (review L1)", async () => {
+    const ada = await signUp("Ada");
+    const solo = (await ada.api.post("/v1/orgs", { name: "Solo" })).body.id;
+    // Bob joins between the check and the deletion: right before the batch runs.
+    const bob = await signUp("Bob");
+    const body = { email: ada.email, ...(await proof(ada)) };
+    const batch = env.DB.batch.bind(env.DB);
+    const spy = vi.spyOn(env.DB, "batch").mockImplementationOnce(async (statements) => {
+      await env.DB.prepare(
+        "INSERT INTO org_members (org_id, user_id, role, created_at) VALUES (?, ?, 'viewer', 0)",
+      )
+        .bind(solo, bob.userId)
+        .run();
+      return batch(statements);
+    });
+    let r: Awaited<ReturnType<typeof deleteMe>>;
+    try {
+      r = await ada.api.del("/v1/me", body);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(r.status).toBe(409);
+    expect(r.body.error).toBe("sole_owner");
+    // Nothing was deleted: the org, Bob's place in it, and Ada.
+    expect(await count("SELECT COUNT(*) AS n FROM orgs WHERE id = ?", solo)).toBe(1);
+    expect(await count("SELECT COUNT(*) AS n FROM org_members WHERE org_id = ?", solo)).toBe(2);
+    expect((await ada.api.get("/v1/me")).status).toBe(200);
+  });
+
+  it("finishes, closes sessions it can and says goodbye even if a relay fails (review L2)", async () => {
+    const ada = await signUp("Ada");
+    await pair(ada, "box");
+    const olive = await signUp("Olive");
+    const team = (await olive.api.post("/v1/orgs", { name: "Team" })).body.id;
+    await pair(olive, "team box", team);
+    const inv = await olive.api.post(`/v1/orgs/${team}/invites`, { role: "viewer" });
+    await ada.api.post(`/v1/invites/${inv.body.token}/accept`);
+    const calls: string[] = [];
+    const get = vi.spyOn(env.MACHINE, "get").mockImplementation(
+      () =>
+        ({
+          fetch: async (url: string) => {
+            calls.push(new URL(url).pathname);
+            throw new Error("relay down");
+          },
+        }) as never,
+    );
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const r = await deleteMe(ada);
+      expect(r.status).toBe(200);
+      expect(r.headers.get("set-cookie")).toMatch(/__Host-raptr_session=;/);
+    } finally {
+      get.mockRestore();
+      logged.mockRestore();
+    }
+    // Both the unlink and the revoke were tried, though the first failed.
+    expect(calls.sort()).toEqual(["/revoke-user", "/unlink"]);
+    expect(lastEmail(ada.email).type).toBe("account_deleted");
+    expect(await count("SELECT COUNT(*) AS n FROM users WHERE id = ?", ada.userId)).toBe(0);
   });
 });

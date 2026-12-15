@@ -219,7 +219,8 @@ describe("email links", () => {
     expect(res.body).toEqual({ user_id: expect.any(String), device_id: expect.any(String) });
     const me = await api.get("/v1/me");
     expect(me.body.user.email).toBe(email.toLowerCase());
-    expect(me.body.user.name).toBe(email.toLowerCase().split("@")[0]);
+    // Named after the address, its dots as spaces (so it can't read as a domain).
+    expect(me.body.user.name).toBe(email.toLowerCase().split("@")[0]?.replace(".", " "));
     expect(me.body).toMatchObject({ two_factor: false, totp: false, recovery_codes_left: 0 });
     expect(await audits(res.body.user_id)).toContainEqual({ action: "signed_up", detail: "email" });
     // A name given when asking.

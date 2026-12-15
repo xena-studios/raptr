@@ -2,6 +2,7 @@
 // browser to review), and the rules each must keep: a preheader, one button with the link
 // spelled out, the expiry, a "didn't ask" line, the footer, no images or tracking, escaped
 // text, and a plain-text version that says the same. Also invites sent by email.
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import {
   accountDeletedEmail,
@@ -9,6 +10,8 @@ import {
   emailChangedNotice,
   emailChangeEmail,
   inviteEmail,
+  plainLine,
+  renderEmail,
   securityNoticeEmail,
   signInEmail,
 } from "../src/email.ts";
@@ -88,7 +91,41 @@ describe("emails", () => {
     expect(mail.html).not.toContain("<img");
     expect(mail.html).not.toContain("<script>");
     expect(mail.html).toContain("A&amp;B &lt;script&gt;");
-    expect(mail.subject).toContain("<img"); // the subject is plain text
+  });
+
+  it("keeps names out of an invite's subject, and marks them as the inviter's (review M2)", () => {
+    const mail = inviteEmail({
+      to: "bob@example.com",
+      key: "k",
+      url: "https://cloud.raptr.dev/invite/x",
+      inviter: "Raptr Support",
+      org: "Billing team",
+      role: "viewer",
+      expires: "Soon.",
+    });
+    expect(mail.subject).toBe("You're invited to a team on Raptr Cloud");
+    expect(mail.text).toContain(
+      'says it\'s from "Raptr Support", for the organisation "Billing team"',
+    );
+    expect(mail.text).toContain("set by whoever sent it");
+  });
+
+  it("strips control and direction characters from every subject (review M1)", () => {
+    const cp = (...x: number[]) => String.fromCodePoint(...x);
+    const mail = renderEmail({
+      to: "a@example.com",
+      key: "k",
+      type: "security_notice",
+      subject: `Crew\r\nBcc: x@evil.test ${cp(0x202e)}gnp.exe${cp(0x2028)}${cp(0x200b)}`,
+      preheader: "p",
+      heading: "h",
+      body: [],
+      note: "n",
+      reason: "r",
+    });
+    expect(mail.subject).toBe("Crew Bcc: x@evil.test gnp.exe");
+    expect(mail.html).toContain("<title>Crew Bcc: x@evil.test gnp.exe</title>");
+    expect(plainLine(`a${cp(0x0007)}b${cp(0x2066)}c`)).toBe("a b c");
   });
 });
 
@@ -110,7 +147,8 @@ describe("invites by email", () => {
     expect(r.body.emailed).toBe(true);
     const mail = lastEmail(to);
     expect(mail.type).toBe("invite");
-    expect(mail.subject).toBe("Olive invited you to SMP staff on Raptr Cloud");
+    expect(mail.subject).toBe("You're invited to a team on Raptr Cloud");
+    expect(mail.text).toContain('"Olive", for the organisation "SMP staff"');
     expect(lastLink(to).url.href).toBe(r.body.url);
     expect(r.body.url).toMatch(/^https:\/\/cloud\.raptr\.dev\/invite\//);
 
@@ -128,15 +166,62 @@ describe("invites by email", () => {
     ).toBe(401);
   });
 
-  it("caps emails to one address, wherever they come from", async () => {
+  it("caps invites to one address a day, apart from its sign-in emails", async () => {
     const olive = await signUp("Olive", { passkey: false });
     const org = (await olive.api.post("/v1/orgs", { name: "Crew" })).body.id;
     const to = "capped@example.com";
     const statuses: number[] = [];
-    for (let i = 0; i < 6; i++)
+    for (let i = 0; i < 4; i++)
       statuses.push(
         (await olive.api.post(`/v1/orgs/${org}/invites`, { role: "viewer", email: to })).status,
       );
-    expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
+    expect(statuses).toEqual([200, 200, 200, 429]);
+    // The invites didn't use up that address's sign-in links.
+    expect((await new Api().post("/v1/auth/email/start", { email: to })).status).toBe(200);
+  });
+
+  it("caps a new account's invites lower, and each org's and address's a day", async () => {
+    const olive = await signUp("Olive", { passkey: false });
+    const org = (await olive.api.post("/v1/orgs", { name: "Crew" })).body.id;
+    let k = 0;
+    const invite = (who = olive) =>
+      who.api.post(`/v1/orgs/${org}/invites`, { role: "viewer", email: `young${++k}@example.com` });
+    // Under a day old: 5 a day.
+    for (let i = 0; i < 5; i++) expect((await invite()).status).toBe(200);
+    expect((await invite()).status).toBe(429);
+    // A day older, the hourly account limit applies instead.
+    await env.DB.prepare("UPDATE users SET created_at = created_at - 2 * 86400 WHERE id = ?")
+      .bind(olive.userId)
+      .run();
+    expect((await invite()).status).toBe(200);
+    // The org's daily cap (50), whoever sends them.
+    const day = Math.floor(Date.now() / 1000 / 86400) * 86400;
+    await env.DB.prepare(
+      "INSERT INTO rate_limits (key, window, count) VALUES (?, ?, 50) ON CONFLICT DO UPDATE SET count = 50",
+    )
+      .bind(`invite-email-org:${org}`, day)
+      .run();
+    const capped = await invite();
+    expect(capped.status).toBe(429);
+    expect(Number(capped.headers.get("retry-after"))).toBeGreaterThan(0);
+    // Plain links still work: the caps are on email.
+    expect((await olive.api.post(`/v1/orgs/${org}/invites`, { role: "viewer" })).status).toBe(200);
+  });
+
+  it("caps invites sent from one address", async () => {
+    const olive = await signUp("Olive", { passkey: false });
+    await env.DB.prepare("UPDATE users SET created_at = 0 WHERE id = ?").bind(olive.userId).run();
+    const org = (await olive.api.post("/v1/orgs", { name: "Crew" })).body.id;
+    const hour = Math.floor(Date.now() / 1000 / 3600) * 3600;
+    await env.DB.prepare(
+      "INSERT INTO rate_limits (key, window, count) VALUES (?, ?, 20) ON CONFLICT DO UPDATE SET count = 20",
+    )
+      .bind(`invite-email-ip:${olive.api.ip}`, hour)
+      .run();
+    const r = await olive.api.post(`/v1/orgs/${org}/invites`, {
+      role: "viewer",
+      email: "fromip@example.com",
+    });
+    expect(r.status).toBe(429);
   });
 });

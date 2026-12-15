@@ -164,8 +164,19 @@ export interface EmailContent {
   reason: string;
 }
 
+/** One line of plain text, for a subject or a name quoted in an email: no control,
+ *  format (bidirectional, invisible) or line-separator characters, spaces collapsed. A
+ *  backstop: names are checked when they're set. */
+export function plainLine(s: string): string {
+  return s
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** Renders an email as plain text and HTML, saying the same things. */
-export function renderEmail(m: EmailContent): Email {
+export function renderEmail(input: EmailContent): Email {
+  const m = { ...input, subject: plainLine(input.subject) };
   const footer = "Raptr Cloud · https://raptr.dev · support@raptr.dev";
   const text = [
     m.heading,
@@ -322,16 +333,17 @@ export function inviteEmail(a: {
     to: a.to,
     key: a.key,
     type: "invite",
-    subject: `${a.inviter} invited you to ${a.org} on Raptr Cloud`,
-    preheader: `Join ${a.org} as ${a.role}.`,
-    heading: `Join ${a.org} on Raptr Cloud`,
+    // No names here: whoever invites chooses them, and a subject is what inboxes trust.
+    subject: "You're invited to a team on Raptr Cloud",
+    preheader: "Open the invite to see the team and join it.",
+    heading: "You're invited to a team on Raptr Cloud",
     body: [
-      `${a.inviter} invited you to the organisation ${a.org} as ${a.role}, to run its game servers together.`,
-      "Open the invite to sign in, or make a free account with this email, and join.",
+      `Someone invited you to join a team on Raptr Cloud as ${a.role}. The invite says it's from "${plainLine(a.inviter)}", for the organisation "${plainLine(a.org)}". Those names are set by whoever sent it: Raptr doesn't check them.`,
+      "Open the invite to see it, then sign in or make an account with this email to join.",
     ],
     action: { label: "Open the invite", url: a.url, expires: a.expires },
-    note: `If you don't know ${a.inviter} or don't want to join, ignore this email.`,
-    reason: `You got this email because ${a.inviter} invited this address on Raptr Cloud.`,
+    note: "If you weren't expecting this or don't know who sent it, ignore this email. Nothing happens unless you accept.",
+    reason: "You got this email because someone invited this address to a team on Raptr Cloud.",
   });
 }
 

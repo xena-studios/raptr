@@ -1,7 +1,8 @@
-// The web app's service worker (app.raptr.dev): it caches the app's shell, so Raptr opens
+// The web app's service worker (cloud.raptr.dev): it caches the app's shell, so Raptr opens
 // from the home screen and offline shows the app rather than the browser's error page.
-// It never caches Raptr Cloud's answers: those are another origin, and it only touches
-// this origin's GET requests for the page and its built files.
+// The app and Raptr Cloud's API share this origin, so it leaves the API alone (`/v1/`,
+// `/health`: never cached, never answered from here, OAuth callbacks included) and only
+// touches GET requests for the page and its built files.
 const CACHE = "raptr-shell-__BUILD__";
 
 self.addEventListener("install", (event) => {
@@ -22,6 +23,7 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/v1/") || url.pathname === "/health") return;
   // The page: the network first (a new version), the cached shell when offline.
   if (request.mode === "navigate") {
     event.respondWith(

@@ -35,7 +35,7 @@ pnpm cloud                           # the web app and the API on http://localho
 | `src/accounts.ts` | what every sign-in shares: new accounts, devices, sessions or the second step                                                    |
 | `src/relay.ts`    | the per-machine Durable Object                                                                                                   |
 | `src/link/`       | the protocol's crypto: base64url, Ed25519, tokens, E2E (pure WebCrypto)                                                          |
-| `migrations/`     | D1 schema (one file for 0.1)                                                                                                     |
+| `migrations/`     | D1 schema (`0001_v0_1.sql`)                                                                                                      |
 
 Secrets: `LINK_SIGNING_KEY` and `RESEND_API_KEY` (email sign-in; tests and `wrangler dev`
 log emails instead). Optional, each turning on a provider: `GITHUB_CLIENT_SECRET`,

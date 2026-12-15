@@ -168,8 +168,13 @@ export const LIMITS = {
   /** Profile changes per account: the name, and pictures (uploaded or copied from a
    *  provider). */
   profile: { bucket: "profile", max: 30, window: 3600 },
-  /** Invites sent by email, per account (each address also counts as `emailTarget`). */
+  /** Invites sent by email: per account (fewer for an account under a day old), per
+   *  address, per org a day, and per recipient a day (apart from `emailTarget`). */
   inviteEmail: { bucket: "invite-email", max: 20, window: 3600 },
+  inviteEmailNew: { bucket: "invite-email-new", max: 5, window: 86400 },
+  inviteEmailIp: { bucket: "invite-email-ip", max: 20, window: 3600 },
+  inviteEmailOrg: { bucket: "invite-email-org", max: 50, window: 86400 },
+  inviteTarget: { bucket: "invite-target", max: 3, window: 86400 },
 } satisfies Record<string, Limit>;
 
 /** Throws 429 if `limit` for `who` is already full, without counting a hit. */

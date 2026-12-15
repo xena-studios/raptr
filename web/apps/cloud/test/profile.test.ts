@@ -4,10 +4,18 @@
 // gets, and names and pictures in member lists, invites and the audit log.
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { cleanName, providerAvatarUrl, sniffImage } from "../src/profile.ts";
+import { cleanName, imageSize, providerAvatarUrl, sniffImage } from "../src/profile.ts";
 import { Api, signUp } from "./helpers/api.ts";
 import { lastLink } from "./helpers/mailbox.ts";
-import { fetchedImages, images, installProviders, oauth, pngBytes } from "./helpers/providers.ts";
+import {
+  fetchedImages,
+  images,
+  installProviders,
+  jpegBytes,
+  oauth,
+  pngBytes,
+  webpBytes,
+} from "./helpers/providers.ts";
 
 beforeAll(() => installProviders());
 beforeEach(() => {
@@ -20,11 +28,6 @@ const subject = () => String(++subjects);
 let n = 0;
 const uniqueEmail = (tag = "pf") => `${tag}${++n}@example.com`;
 
-const JPEG = () => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1]);
-const WEBP = () =>
-  new Uint8Array([
-    0x52, 0x49, 0x46, 0x46, 30, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
-  ]);
 const KB200 = 200 * 1024;
 
 /** An image response from a picture host. */
@@ -165,13 +168,13 @@ describe("uploading a picture", () => {
     expect(res.headers.get("content-security-policy")).toBe("default-src 'none'");
 
     // A new picture gets a new URL.
-    const jpeg = await upload(ada.api, JPEG(), "image/jpeg");
+    const jpeg = await upload(ada.api, jpegBytes(), "image/jpeg");
     expect(jpeg.status).toBe(200);
     expect(jpeg.body.avatar_url).not.toBe(r.body.avatar_url);
     expect((await getAvatar(jpeg.body.avatar_url)).res.headers.get("content-type")).toBe(
       "image/jpeg",
     );
-    const webp = await upload(ada.api, WEBP(), "image/webp; charset=binary");
+    const webp = await upload(ada.api, webpBytes(), "image/webp; charset=binary");
     expect(webp.status).toBe(200);
 
     // Removing it.
@@ -422,5 +425,180 @@ describe("names and pictures where people appear", () => {
     const audit = await olive.api.get(`/v1/orgs/${org}/audit`);
     const created = audit.body.find((r: { action: string }) => r.action === "org_created");
     expect(created).toMatchObject({ user_name: "Olive", user_avatar_url: pic });
+  });
+});
+
+// Characters built from code points, so the test file holds no invisible ones itself.
+const ch = (...cps: number[]) => String.fromCodePoint(...cps);
+
+describe("names that hide or pose (review M1, M2, L5)", () => {
+  it("refuses invisible names, filler letters and format characters", async () => {
+    const ada = await signUp("Ada", { passkey: false });
+    const bad = [
+      ch(0x200b), // zero-width space
+      `Ada${ch(0x200b)}`,
+      ch(0x3164), // Hangul filler
+      ch(0x2800), // braille blank
+      ch(0x115f, 0x1160),
+      ch(0xffa0),
+      `${ch(0x2060)}Ada`, // word joiner
+      `A${ch(0x00ad)}da`, // soft hyphen
+      `Ada${ch(0x061c)}`, // Arabic letter mark
+      `${ch(0x202e)}gnp.exe`,
+      "...",
+      "- -",
+    ];
+    for (const name of bad) {
+      const r = await ada.api.patch("/v1/me", { name });
+      expect(r.status, JSON.stringify(name)).toBe(400);
+    }
+    // Emoji sequences keep their joiners and tags.
+    const coder = `${ch(0x1f469, 0x200d, 0x1f4bb)} Ada`;
+    const england = ch(0x1f3f4, 0xe0067, 0xe0062, 0xe0065, 0xe006e, 0xe0067, 0xe007f);
+    for (const name of [coder, england, "Dr. Who", "J.R.R. Tolkien", "v1.2", "李小龍", "★"])
+      expect((await ada.api.patch("/v1/me", { name })).status, name).toBe(200);
+  });
+
+  it("refuses names that read as links or domains", async () => {
+    const ada = await signUp("Ada", { passkey: false });
+    for (const name of [
+      "https://raptr-support.example",
+      "Visit raptr-support.com now",
+      "evil.io",
+      "ftp://x",
+      "support.raptr.dev",
+    ]) {
+      const r = await ada.api.patch("/v1/me", { name });
+      expect(r.status, name).toBe(400);
+      expect(r.body.message).toMatch(/web address/);
+    }
+    // Names from providers are cleaned instead: a domain-like one falls back.
+    expect(cleanName("www.evil.com")).toBeNull();
+    expect(cleanName(` ${ch(0x200b)}Grace `)).toBe("Grace");
+  });
+
+  it("checks org names the same way, on create and rename", async () => {
+    const ada = await signUp("Ada", { passkey: false });
+    const bad = [
+      "Crew\r\nBcc: x@evil.test",
+      `Crew ${ch(0x202e)}gnp.exe`,
+      ch(0x3164),
+      "raptr-billing.com",
+      "",
+      "x".repeat(101),
+    ];
+    for (const name of bad) {
+      const r = await ada.api.post("/v1/orgs", { name });
+      expect(r.status, JSON.stringify(name)).toBe(400);
+    }
+    const org = await ada.api.post("/v1/orgs", { name: "  SMP staff  " });
+    expect(org.body.name).toBe("SMP staff");
+    for (const name of bad)
+      expect((await ada.api.patch(`/v1/orgs/${org.body.id}`, { name })).status).toBe(400);
+    expect((await ada.api.patch(`/v1/orgs/${org.body.id}`, { name: "x".repeat(100) })).status).toBe(
+      200,
+    );
+  });
+});
+
+describe("picture sizes in pixels (review L4)", () => {
+  it("reads PNG, JPEG and WebP sizes, and refuses past 1024×1024", async () => {
+    expect(imageSize(pngBytes(64, 300, 200), "image/png")).toEqual({ width: 300, height: 200 });
+    expect(imageSize(jpegBytes(640, 480), "image/jpeg")).toEqual({ width: 640, height: 480 });
+    expect(imageSize(webpBytes(1024, 768), "image/webp")).toEqual({ width: 1024, height: 768 });
+    // VP8 (a key frame) and VP8L (lossless) headers too.
+    const vp8 = webpBytes();
+    vp8.set([0x56, 0x50, 0x38, 0x20], 12);
+    vp8.set([0x9d, 0x01, 0x2a, 0x00, 0x02, 0x80, 0x01], 23);
+    expect(imageSize(vp8, "image/webp")).toEqual({ width: 512, height: 384 });
+    const vp8l = webpBytes();
+    vp8l.set([0x56, 0x50, 0x38, 0x4c], 12);
+    // width-1 = 99, height-1 = 49, packed in 14 bits each.
+    const bits = 99 | (49 << 14);
+    vp8l.set([0x2f, bits & 255, (bits >> 8) & 255, (bits >> 16) & 255, (bits >> 24) & 255], 20);
+    expect(imageSize(vp8l, "image/webp")).toEqual({ width: 100, height: 50 });
+
+    const ada = await signUp("Ada", { passkey: false });
+    expect((await upload(ada.api, pngBytes(64, 1024, 1024))).status).toBe(200);
+    const huge: [Uint8Array<ArrayBuffer>, string][] = [
+      [pngBytes(64, 1025, 10), "image/png"],
+      [pngBytes(64, 65535, 65535), "image/png"],
+      [jpegBytes(2000, 100), "image/jpeg"],
+      [webpBytes(4096, 4096), "image/webp"],
+    ];
+    for (const [bytes, type] of huge) {
+      const r = await upload(ada.api, bytes, type);
+      expect(r.status, type).toBe(400);
+      expect(r.body.error).toBe("bad_image");
+      expect(r.body.message).toMatch(/1024×1024/);
+    }
+    // Sizes that can't be read, or are zero, are refused too.
+    const noIhdr = pngBytes(64);
+    noIhdr.set([0x58, 0x58, 0x58, 0x58], 12);
+    for (const [bytes, type] of [
+      [noIhdr, "image/png"],
+      [pngBytes(64, 0, 0), "image/png"],
+      [new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), "image/jpeg"],
+      [webpBytes().slice(0, 20), "image/webp"],
+    ] as [Uint8Array<ArrayBuffer>, string][]) {
+      const r = await upload(ada.api, bytes, type);
+      expect(r.status, type).toBe(400);
+      expect(r.body.error).toBe("bad_image");
+    }
+  });
+
+  it("refuses a provider picture that's too large in pixels", async () => {
+    const url = "https://avatars.githubusercontent.com/u/777?v=4&s=256";
+    images.set(url, imageResponse(pngBytes(64, 5000, 5000)));
+    const api = new Api();
+    await oauth(api, "github", {
+      subject: subject(),
+      email: uniqueEmail("big"),
+      avatar: "https://avatars.githubusercontent.com/u/777?v=4",
+    });
+    expect((await api.get("/v1/me")).body.user.avatar_url).toBeNull();
+    const r = await api.post("/v1/me/avatar/from-provider", { provider: "github" });
+    expect(r.status).toBe(502);
+  });
+});
+
+describe("serving pictures (review L3)", () => {
+  it("caches for good only at the current version, and 404s with no-store once gone", async () => {
+    const ada = await signUp("Ada", { passkey: false });
+    const first = (await upload(ada.api, pngBytes(80))).body.avatar_url as string;
+    const a = await getAvatar(first);
+    expect(a.res.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    // Again (from the edge's copy now): the same answer.
+    const again = await getAvatar(first);
+    expect(again.bytes).toEqual(pngBytes(80));
+    expect(again.res.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(again.res.headers.get("x-content-type-options")).toBe("nosniff");
+    // A made-up or missing version: the current picture, not to be kept.
+    const base = first.split("?")[0] as string;
+    for (const url of [base, `${base}?v=AAAAAAAAAAAAAAAA`, `${base}?v=<script>`]) {
+      const r = await getAvatar(url);
+      expect(r.res.status, url).toBe(200);
+      expect(r.res.headers.get("cache-control"), url).toBe("no-cache");
+    }
+    // A new picture: the old URL serves the new one, uncached.
+    const second = (await upload(ada.api, pngBytes(90))).body.avatar_url as string;
+    const old = await getAvatar(first);
+    expect(old.bytes).toEqual(pngBytes(90));
+    expect(old.res.headers.get("cache-control")).toBe("no-cache");
+    await getAvatar(second); // now at the edge
+    // Removed: 404 at every URL, not stored anywhere.
+    await ada.api.del("/v1/me/avatar");
+    for (const url of [first, second, base]) {
+      const r = await getAvatar(url);
+      expect(r.res.status, url).toBe(404);
+      expect(r.res.headers.get("cache-control"), url).toBe("no-store");
+    }
+  });
+
+  it("marks every API answer nosniff", async () => {
+    for (const path of ["/health", "/v1/health", "/v1/me", "/v1/nope"]) {
+      const res = await exports.default.fetch(`https://cloud.raptr.dev${path}`);
+      expect(res.headers.get("x-content-type-options"), path).toBe("nosniff");
+    }
   });
 });

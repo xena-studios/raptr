@@ -82,6 +82,15 @@ jobs:
       - name: Apply D1 migrations
         working-directory: web/apps/cloud
         run: pnpm exec wrangler d1 migrations apply DB --remote
+      # 0.1's schema is one migration (0001_v0_1.sql). A database migrated before it was
+      # squashed fails above (its tables exist already) and must be reset; this checks the
+      # result has 0.1's tables and columns before anything is deployed against it.
+      - name: Check the schema
+        working-directory: web/apps/cloud
+        run: |
+          pnpm exec wrangler d1 execute DB --remote --json --command \
+            "SELECT user_id, content_type, bytes, hash, updated_at FROM user_avatars LIMIT 0; SELECT avatar_url FROM identities LIMIT 0; SELECT ip, location FROM device_codes LIMIT 0; SELECT machine_id, detail FROM audit LIMIT 0; SELECT id FROM api_tokens LIMIT 0" \
+            > /dev/null || { echo "::error::The D1 schema isn't 0.1's: reset the database and deploy again (docs/link-protocol.md, Deploying)."; exit 1; }
       - name: Deploy the Worker and the web app
         working-directory: web/apps/cloud
         run: pnpm exec wrangler deploy
