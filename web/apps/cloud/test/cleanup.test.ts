@@ -19,9 +19,10 @@ it("drops expired codes, challenges, sessions, invites, old rate-limit windows a
       .bind(t - 1, t + 300),
     db
       .prepare(
-        "INSERT INTO rate_limits (key, window, count) VALUES ('auth:old', ?, 1), ('auth:new', ?, 1)",
+        "INSERT INTO rate_limits (key, window, count) VALUES ('auth:old', ?, 1), ('auth:new', ?, 1), ('auth:day', ?, 1)",
       )
-      .bind(t - 10_000, t),
+      // A day-long window from 20 hours ago is still running: it stays.
+      .bind(t - 3 * 86400, t, t - 20 * 3600),
     db.prepare(
       "INSERT INTO orgs (id, name, personal, created_at) VALUES ('org_cleanup', 'x', 0, 0)",
     ),
@@ -43,9 +44,9 @@ it("drops expired codes, challenges, sessions, invites, old rate-limit windows a
   expect(await ids("SELECT id FROM challenges WHERE id LIKE 'c_%'")).toEqual(["c_new"]);
   expect(
     await ids(
-      "SELECT key FROM rate_limits WHERE key LIKE 'auth:%' AND key IN ('auth:old', 'auth:new')",
+      "SELECT key FROM rate_limits WHERE key LIKE 'auth:%' AND key IN ('auth:old', 'auth:new', 'auth:day') ORDER BY key",
     ),
-  ).toEqual(["auth:new"]);
+  ).toEqual(["auth:day", "auth:new"]);
   expect(await ids("SELECT id FROM invites WHERE org_id = 'org_cleanup'")).toEqual(["inv_new"]);
   expect(await ids("SELECT action FROM audit WHERE org_id = 'org_cleanup'")).toEqual(["new"]);
 });

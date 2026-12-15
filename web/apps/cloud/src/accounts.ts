@@ -171,6 +171,8 @@ export interface PendingIdentity {
   provider: Provider;
   subject: string;
   email: string | null;
+  /** The provider's picture (an allowlisted URL), offered as "use my … picture". */
+  avatar?: string | null;
 }
 
 /** Connects a provider account and tells the account's email. False if it's taken now. */
@@ -182,9 +184,17 @@ export async function connectIdentity(
 ): Promise<boolean> {
   try {
     await c.env.DB.prepare(
-      "INSERT INTO identities (provider, subject, user_id, email, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO identities (provider, subject, user_id, email, avatar_url, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
-      .bind(identity.provider, identity.subject, userId, identity.email, now(), used ? now() : null)
+      .bind(
+        identity.provider,
+        identity.subject,
+        userId,
+        identity.email,
+        identity.avatar ?? null,
+        now(),
+        used ? now() : null,
+      )
       .run();
   } catch {
     return false;

@@ -129,10 +129,11 @@ describe("orgs", () => {
     // Unlinked machines don't count, and their tombstones survive the org.
     await owner.api.del(`/v1/machines/${machine.id}`);
     expect((await owner.api.del(`/v1/orgs/${orgId}`)).status).toBe(200);
-    const tomb = await env.DB.prepare("SELECT org_id FROM machines WHERE id = ?")
+    const tomb = await env.DB.prepare("SELECT org_id, unlinked_at FROM machines WHERE id = ?")
       .bind(machine.id)
-      .first<{ org_id: string }>();
-    expect(tomb?.org_id).toBe(personal.id);
+      .first<{ org_id: string | null; unlinked_at: number | null }>();
+    expect(tomb?.org_id).toBeNull();
+    expect(tomb?.unlinked_at).toEqual(expect.any(Number));
   });
 
   it("is 404 for anyone outside the org, and 403 for members who can't manage", async () => {
@@ -180,7 +181,7 @@ describe("invites", () => {
       grants: [{ machine_id: machine.id, target: "server:smp", permissions: ["console.read"] }],
     });
     expect(inv.status).toBe(200);
-    expect(inv.body.url).toBe(`https://app.raptr.dev/invite/${inv.body.token}`);
+    expect(inv.body.url).toBe(`https://cloud.raptr.dev/invite/${inv.body.token}`);
     expect(inv.body.expires_at - nowSec()).toBeGreaterThan(7 * 86400 - 10);
     const stored = await env.DB.prepare("SELECT token_hash FROM invites WHERE id = ?")
       .bind(inv.body.id)
@@ -201,7 +202,7 @@ describe("invites", () => {
     expect(preview.body).toEqual({
       org: { id: orgId, name: "SMP staff" },
       role: "guest",
-      inviter: { name: "Olive" },
+      inviter: { name: "Olive", avatar_url: null },
       expires_at: inv.body.expires_at,
     });
 
@@ -484,7 +485,7 @@ describe("members and roles", () => {
     expect((viaTicket as Response).status).toBe(404);
     const viaCookie = await openSocket(`/v1/machines/${machine.id}/session`, {
       cookie: bob.api.cookie ?? "",
-      origin: "https://app.raptr.dev",
+      origin: "https://cloud.raptr.dev",
     });
     expect((viaCookie as Response).status).toBe(404);
     expect((await bob.api.post(`/v1/machines/${machine.id}/token`)).status).toBe(404);
@@ -1008,6 +1009,7 @@ describe("audit log", () => {
         "action",
         "user_id",
         "user_name",
+        "user_avatar_url",
         "device_id",
         "device_name",
         "machine_id",

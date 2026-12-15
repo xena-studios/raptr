@@ -1,0 +1,9 @@
+Your email was changed
+
+The email for your Raptr Cloud account was changed to ada.new@example.com. Sign-in links go there from now on.
+
+If that wasn't you, sign in with a passkey or a connected account, change it back and check your devices, or reply to this email.
+
+--
+Raptr Cloud · https://raptr.dev · support@raptr.dev
+You got this email because it was the address of a Raptr Cloud account.

@@ -7,7 +7,8 @@ export interface Env {
   LINK_SIGNING_KEY: string;
   /** This service's public URL, the `iss` of every token (https://cloud.raptr.dev). */
   CLOUD_URL: string;
-  /** The web app's origin(s), comma-separated (https://app.raptr.dev): CORS and passkeys. */
+  /** The web app's origin(s), comma-separated: its own, https://cloud.raptr.dev (passkeys, the
+   *  links Cloud makes), then any others that get CORS (the Vite dev server). */
   APP_ORIGIN: string;
   /** The passkey relying party id (raptr.dev). */
   RP_ID: string;

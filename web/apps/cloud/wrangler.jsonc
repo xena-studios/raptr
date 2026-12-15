@@ -1,6 +1,9 @@
-// Raptr Cloud's Worker. Self-hosting: change the vars to your own domains, create
-// your own D1 database and put its id below, and set the LINK_SIGNING_KEY secret
-// (docs/link-protocol.md, "Deploying").
+// Raptr Cloud's Worker: the web app and the API from one origin, cloud.raptr.dev. The web
+// app's build (web/apps/app's `build:web`, in ../app/dist-web) is served as static assets,
+// with every unknown page getting index.html; /v1/* and /health always reach the Worker.
+// Self-hosting: change the vars to your own domain, build the web app with
+// VITE_RAPTR_CLOUD_URL set to it, create your own D1 database and put its id below, and set
+// the LINK_SIGNING_KEY secret (docs/link-protocol.md, "Deploying").
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "raptr-cloud",
@@ -9,11 +12,19 @@
   "workers_dev": false,
   "preview_urls": false,
   "send_metrics": false,
+  // Build it first: `pnpm --filter @raptr/app build:web` (the CSP and other headers are in
+  // dist-web/_headers).
+  "assets": {
+    "directory": "../app/dist-web",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/v1/*", "/health"]
+  },
   // cloud.raptr.dev is attached to this Worker by hand (Workers → raptr-cloud → Domains), not
   // here: the deploy token has no DNS rights.
   "vars": {
     "CLOUD_URL": "https://cloud.raptr.dev",
-    "APP_ORIGIN": "https://app.raptr.dev",
+    // The web app's origin: this one. (CORS, passkeys, and the links Cloud makes.)
+    "APP_ORIGIN": "https://cloud.raptr.dev",
     "RP_ID": "raptr.dev",
     "RP_NAME": "Raptr",
     // Accounts are email-based: sign-in links are sent from here through Resend, with

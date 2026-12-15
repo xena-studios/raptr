@@ -46,9 +46,23 @@ export class Api {
     body?: unknown,
     headers: Record<string, string> = {},
   ): Promise<Res> {
+    return this.send(
+      method,
+      path,
+      body === undefined ? undefined : JSON.stringify(body),
+      body === undefined ? headers : { "content-type": "application/json", ...headers },
+    );
+  }
+
+  /** A request with a raw body (a picture upload). */
+  async send(
+    method: string,
+    path: string,
+    body?: BodyInit,
+    headers: Record<string, string> = {},
+  ): Promise<Res> {
     const h = new Headers({ "cf-connecting-ip": this.ip, ...headers });
     if (method !== "GET" && !("x-raptr" in headers)) h.set("x-raptr", "1");
-    if (body !== undefined) h.set("content-type", "application/json");
     const cookies = [this.cookie, this.oauthCookie].filter(Boolean).join("; ");
     if (cookies && !("cookie" in headers)) h.set("cookie", cookies);
     if (this.bearer) h.set("authorization", `Bearer ${this.bearer}`);
@@ -56,7 +70,7 @@ export class Api {
     const res = await fetchWorker(`${BASE}${path}`, {
       method,
       headers: h,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body,
       redirect: "manual",
     });
     for (const set of res.headers.getSetCookie()) {

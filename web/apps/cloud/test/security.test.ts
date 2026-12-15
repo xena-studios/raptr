@@ -107,7 +107,8 @@ describe("a stolen session (finding 1)", () => {
     vi.setSystemTime(clock * 1000);
     const off = await ada.api.del("/v1/auth/totp", { code: await code(setup.body.secret) });
     expect(off.body).toEqual({ ok: true, two_factor: true });
-    expect(notices(ada.email, from).map((m) => m.text.split("\n")[0])).toEqual([
+    // The text's first line is the heading; the second says what changed.
+    expect(notices(ada.email, from).map((m) => m.text.split("\n\n")[1])).toEqual([
       "An authenticator app was set up on your Raptr Cloud account.",
       "New recovery codes were made (the old ones stopped working) on your Raptr Cloud account.",
       "A GitHub account (ada-gh@example.com) was connected on your Raptr Cloud account.",

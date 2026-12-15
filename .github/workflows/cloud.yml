@@ -1,12 +1,13 @@
 name: Cloud deploy
 
-# Deploys Raptr Cloud (web/apps/cloud) to Cloudflare: D1 migrations, then the Worker; and
-# the web app (web/apps/app's build:web, app.raptr.dev) as static assets.
+# Deploys Raptr Cloud to Cloudflare: one Worker (`raptr-cloud`, web/apps/cloud) serving the
+# web app (web/apps/app's build:web, as static assets) and the API from one origin,
+# cloud.raptr.dev. D1 migrations first, then a single `wrangler deploy` of both.
 # The credentials live in the `production` environment (main only): the CLOUDFLARE_API_TOKEN
 # secret (the `gh-raptr-deploy` token) and the CLOUDFLARE_ACCOUNT_ID variable. Until both
 # exist the gate job says so and the deploy is skipped. Checks and tests run in web.yml.
-# Custom domains (cloud.raptr.dev, app.raptr.dev) are attached by hand in the dashboard: the
-# token can't touch DNS.
+# The custom domain (cloud.raptr.dev) is attached by hand in the dashboard: the token can't
+# touch DNS.
 # Owner checklist: docs/link-protocol.md, "Deploying".
 on:
   push:
@@ -74,14 +75,22 @@ jobs:
           fi
       - name: Check and test
         run: pnpm --filter @raptr/cloud check && pnpm --filter @raptr/cloud test
-      - name: Apply D1 migrations
-        working-directory: web/apps/cloud
-        run: pnpm exec wrangler d1 migrations apply DB --remote
-      - name: Deploy the Worker
-        working-directory: web/apps/cloud
-        run: pnpm exec wrangler deploy
-      - name: Build and deploy the web app (app.raptr.dev)
+      - name: Build the web app
         run: |
           pnpm --filter @raptr/tokens build
           pnpm --filter @raptr/app build:web
-          pnpm --dir apps/cloud exec wrangler deploy -c ../app/wrangler.jsonc
+      - name: Apply D1 migrations
+        working-directory: web/apps/cloud
+        run: pnpm exec wrangler d1 migrations apply DB --remote
+      # 0.1's schema is one migration (0001_v0_1.sql). A database migrated before it was
+      # squashed fails above (its tables exist already) and must be reset; this checks the
+      # result has 0.1's tables and columns before anything is deployed against it.
+      - name: Check the schema
+        working-directory: web/apps/cloud
+        run: |
+          pnpm exec wrangler d1 execute DB --remote --json --command \
+            "SELECT user_id, content_type, bytes, hash, updated_at FROM user_avatars LIMIT 0; SELECT avatar_url FROM identities LIMIT 0; SELECT ip, location FROM device_codes LIMIT 0; SELECT machine_id, detail FROM audit LIMIT 0; SELECT id FROM api_tokens LIMIT 0" \
+            > /dev/null || { echo "::error::The D1 schema isn't 0.1's: reset the database and deploy again (docs/link-protocol.md, Deploying)."; exit 1; }
+      - name: Deploy the Worker and the web app
+        working-directory: web/apps/cloud
+        run: pnpm exec wrangler deploy

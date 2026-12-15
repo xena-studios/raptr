@@ -1,20 +1,29 @@
-// Invite links: `<app>/invite/<token>`, single use, 7 days, carrying a role and any grants.
+// Invite links: `<app>/invite/<token>`, single use, 7 days, carrying a role and any grants,
+// shared by hand or (with `email`) emailed by Cloud.
 // The token is stored hashed; taking the invite deletes it, so only one accept can win.
 // An invite is only as good as its maker: it goes when they leave or are demoted, and
 // accepting checks they may still give that role.
 
 import { type Context, Hono } from "hono";
 import { requireAuth } from "../auth.ts";
+import { emailConfigured, inviteEmail, sendEmail } from "../email.ts";
 import type { AppEnv } from "../env.ts";
+import { avatarUrl } from "../profile.ts";
 import { grantsText, isRole, readGrants, requireManager } from "../teams.ts";
 import {
   ApiError,
   appOrigins,
   auditStatement,
+  clientIp,
   hashSecret,
+  ipBucket,
+  LIMITS,
+  mailboxKey,
   newId,
   newSecret,
+  normalizeEmail,
   now,
+  rateLimit,
   readBody,
 } from "../util.ts";
 import { checkCanGiveRole } from "./orgs.ts";
@@ -58,12 +67,33 @@ async function readInviteGrants(
   return out;
 }
 
+/** Who may email invites, and how many: Cloud's own domain sends them, so they're capped
+ *  per account (lower for accounts under a day old), per org a day, per address and per
+ *  recipient (their own bucket: invites can't use up someone's sign-in emails). */
+async function limitInviteEmails(
+  c: Context<AppEnv>,
+  orgId: string,
+  userId: string,
+  to: string,
+): Promise<void> {
+  const user = await c.env.DB.prepare("SELECT created_at FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ created_at: number }>();
+  const young = !user || user.created_at > now() - 86400;
+  await rateLimit(c.env, young ? LIMITS.inviteEmailNew : LIMITS.inviteEmail, userId);
+  await rateLimit(c.env, LIMITS.inviteEmailIp, ipBucket(clientIp(c)));
+  await rateLimit(c.env, LIMITS.inviteEmailOrg, orgId);
+  await rateLimit(c.env, LIMITS.inviteTarget, await hashSecret(`invite:${mailboxKey(to)}`));
+}
+
 inviteRoutes.get("/orgs/:id/invites", requireAuth, async (c) => {
   const orgId = c.req.param("id");
   await requireManager(c, orgId);
   const rows = await c.env.DB.prepare(
-    `SELECT i.id, i.role, i.grants, u.name AS created_by_name, i.created_at, i.expires_at
+    `SELECT i.id, i.role, i.grants, i.created_by, u.name AS created_by_name, a.hash AS avatar_hash,
+       i.created_at, i.expires_at
      FROM invites i LEFT JOIN users u ON u.id = i.created_by
+     LEFT JOIN user_avatars a ON a.user_id = i.created_by
      WHERE i.org_id = ? AND i.expires_at > ? ORDER BY i.created_at`,
   )
     .bind(orgId, now())
@@ -71,11 +101,19 @@ inviteRoutes.get("/orgs/:id/invites", requireAuth, async (c) => {
       id: string;
       role: string;
       grants: string;
+      created_by: string | null;
       created_by_name: string | null;
+      avatar_hash: string | null;
       created_at: number;
       expires_at: number;
     }>();
-  return c.json(rows.results.map((r) => ({ ...r, grants: JSON.parse(r.grants) })));
+  return c.json(
+    rows.results.map(({ avatar_hash, created_by, ...r }) => ({
+      ...r,
+      grants: JSON.parse(r.grants),
+      created_by_avatar_url: created_by ? avatarUrl(c.env, created_by, avatar_hash) : null,
+    })),
+  );
 });
 
 inviteRoutes.post("/orgs/:id/invites", requireAuth, async (c) => {
@@ -92,6 +130,19 @@ inviteRoutes.post("/orgs/:id/invites", requireAuth, async (c) => {
   const role = body.role;
   await checkCanGiveRole(c, orgId, callerRole, role);
   const grants = await readInviteGrants(c, orgId, body.grants);
+  // Optionally, the link is emailed too.
+  let to: string | null = null;
+  if (body.email !== undefined && body.email !== null && body.email !== "") {
+    to = typeof body.email === "string" ? normalizeEmail(body.email.slice(0, 320)) : null;
+    if (!to) throw new ApiError(400, "bad_request", "That doesn't look like an email address.");
+    if (!emailConfigured(c.env))
+      throw new ApiError(
+        503,
+        "email_not_configured",
+        "This Raptr Cloud can't send email, so share the link instead.",
+      );
+    await limitInviteEmails(c, orgId, p.userId, to);
+  }
   const id = newId("inv");
   const token = newSecret();
   const t = now();
@@ -115,15 +166,35 @@ inviteRoutes.post("/orgs/:id/invites", requireAuth, async (c) => {
       orgId,
       deviceId: p.deviceId,
       target: id,
-      detail: grants.length ? `${role}; ${grantsText(grants)}` : role,
+      detail: `${grants.length ? `${role}; ${grantsText(grants)}` : role}${to ? "; emailed" : ""}`,
     }),
   ]);
-  return c.json({
-    id,
-    url: `${appOrigins(c.env)[0]}/invite/${token}`,
-    token,
-    expires_at: expiresAt,
-  });
+  const url = `${appOrigins(c.env)[0]}/invite/${token}`;
+  // The invite stands even if the email doesn't go: `emailed: false` says to share the link.
+  let emailed = false;
+  if (to) {
+    const names = await c.env.DB.prepare(
+      "SELECT (SELECT name FROM users WHERE id = ?) AS inviter, (SELECT name FROM orgs WHERE id = ?) AS org",
+    )
+      .bind(p.userId, orgId)
+      .first<{ inviter: string; org: string }>();
+    emailed = await sendEmail(
+      c.env,
+      inviteEmail({
+        to,
+        key: id,
+        url,
+        inviter: names?.inviter ?? "Someone",
+        org: names?.org ?? "an organisation",
+        role,
+        expires: "This invite works once and expires in 7 days.",
+      }),
+    ).then(
+      () => true,
+      () => false,
+    );
+  }
+  return c.json({ id, url, token, expires_at: expiresAt, emailed });
 });
 
 inviteRoutes.delete("/orgs/:id/invites/:invite", requireAuth, async (c) => {
@@ -151,6 +222,8 @@ interface InviteRow {
   role: string;
   grants: string;
   inviter: string | null;
+  inviter_id: string | null;
+  inviter_avatar: string | null;
   expires_at: number;
 }
 
@@ -165,8 +238,10 @@ const INVITER_OK = `EXISTS (SELECT 1 FROM org_members im
 
 async function inviteFor(c: Context<AppEnv>, token: string): Promise<InviteRow> {
   const row = await c.env.DB.prepare(
-    `SELECT i.id, i.org_id, o.name AS org_name, i.role, i.grants, u.name AS inviter, i.expires_at
+    `SELECT i.id, i.org_id, o.name AS org_name, i.role, i.grants, u.name AS inviter,
+       i.created_by AS inviter_id, a.hash AS inviter_avatar, i.expires_at
      FROM invites i JOIN orgs o ON o.id = i.org_id LEFT JOIN users u ON u.id = i.created_by
+     LEFT JOIN user_avatars a ON a.user_id = i.created_by
      WHERE i.token_hash = ? AND ${INVITER_OK}`,
   )
     .bind(await hashSecret(token.slice(0, 200)))
@@ -181,7 +256,10 @@ inviteRoutes.get("/invites/:token", async (c) => {
   return c.json({
     org: { id: i.org_id, name: i.org_name },
     role: i.role,
-    inviter: { name: i.inviter ?? "" },
+    inviter: {
+      name: i.inviter ?? "",
+      avatar_url: i.inviter_id ? avatarUrl(c.env, i.inviter_id, i.inviter_avatar) : null,
+    },
     expires_at: i.expires_at,
   });
 });

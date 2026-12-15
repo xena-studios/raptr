@@ -5,6 +5,7 @@
 import { type Context, Hono } from "hono";
 import { requireAuth } from "../auth.ts";
 import type { AppEnv } from "../env.ts";
+import { avatarUrl, checkName } from "../profile.ts";
 import {
   canManage,
   dropInvitesBy,
@@ -66,10 +67,10 @@ async function orgFor(c: Context<AppEnv>, orgId: string): Promise<OrgRow> {
   return row;
 }
 
+/** An org's name: the rules of a display name (visible, no control or invisible
+ *  characters, not a web address), up to 100 characters. It reaches emails and invites. */
 function orgName(body: Record<string, unknown>): string {
-  const name = reqStr(body, "name", 100).trim();
-  if (!name) throw new ApiError(400, "bad_request", '"name" is required.');
-  return name;
+  return checkName(reqStr(body, "name", 400), "An organisation's name", 100);
 }
 
 // --- Orgs ------------------------------------------------------------------------------------
@@ -150,19 +151,9 @@ orgRoutes.delete("/orgs/:id", requireAuth, async (c) => {
       "Move or unlink this organisation's machines before deleting it.",
     );
   const db = c.env.DB;
-  const personal = await db
-    .prepare(
-      "SELECT o.id FROM orgs o JOIN org_members om ON om.org_id = o.id WHERE om.user_id = ? AND o.personal = 1",
-    )
-    .bind(p.userId)
-    .first<{ id: string }>();
-  if (!personal) throw new ApiError(500, "internal", "Your personal organisation is missing.");
   await db.batch([
-    // Unlinked machines keep their tombstone (so a returning engine still hears it was
-    // unlinked); they go to the owner's personal org, where nobody sees them.
-    db
-      .prepare("UPDATE machines SET org_id = ? WHERE org_id = ? AND unlinked_at IS NOT NULL")
-      .bind(personal.id, org.id),
+    // Unlinked machines keep their tombstone (org_id goes null), so a returning engine
+    // still hears it was unlinked.
     // Members, invites, grants, service accounts and their tokens go with it.
     db.prepare("DELETE FROM orgs WHERE id = ?").bind(org.id),
     auditStatement(c, {
@@ -184,12 +175,22 @@ interface MemberRow {
   email: string | null;
   role: Role;
   created_at: number;
+  avatar_hash: string | null;
 }
 
-const MEMBER_SQL = `SELECT om.user_id, u.name, u.email, om.role, om.created_at
-  FROM org_members om JOIN users u ON u.id = om.user_id WHERE om.org_id = ?`;
+const MEMBER_SQL = `SELECT om.user_id, u.name, u.email, om.role, om.created_at, a.hash AS avatar_hash
+  FROM org_members om JOIN users u ON u.id = om.user_id
+  LEFT JOIN user_avatars a ON a.user_id = om.user_id WHERE om.org_id = ?`;
 
-const memberJson = (m: MemberRow, you: string) => ({ ...m, you: m.user_id === you });
+const memberJson = (c: Context<AppEnv>, m: MemberRow, you: string) => ({
+  user_id: m.user_id,
+  name: m.name,
+  email: m.email,
+  avatar_url: avatarUrl(c.env, m.user_id, m.avatar_hash),
+  role: m.role,
+  created_at: m.created_at,
+  you: m.user_id === you,
+});
 
 orgRoutes.get("/orgs/:id/members", requireAuth, async (c) => {
   const p = c.get("principal");
@@ -202,7 +203,7 @@ orgRoutes.get("/orgs/:id/members", requireAuth, async (c) => {
   // Emails are for the people who manage the org.
   const emails = canManage(callerRole);
   return c.json(
-    rows.results.map((m) => memberJson({ ...m, email: emails ? m.email : null }, p.userId)),
+    rows.results.map((m) => memberJson(c, { ...m, email: emails ? m.email : null }, p.userId)),
   );
 });
 
@@ -257,7 +258,7 @@ orgRoutes.patch("/orgs/:id/members/:user", requireAuth, async (c) => {
   if (target.role === "owner" && callerRole !== "owner")
     throw new ApiError(403, "forbidden", "Only an owner can change an owner's role.");
   await checkCanGiveRole(c, orgId, callerRole, role);
-  if (role === target.role) return c.json(memberJson(target, p.userId));
+  if (role === target.role) return c.json(memberJson(c, target, p.userId));
   // In one statement, so two demotions at once can't leave the org without an owner.
   const r = await c.env.DB.prepare(
     `UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ? AND (role != 'owner' OR
@@ -278,7 +279,7 @@ orgRoutes.patch("/orgs/:id/members/:user", requireAuth, async (c) => {
     }),
   ]);
   await revokeUser(c, await orgMachines(c, orgId), [target.user_id]);
-  return c.json(memberJson({ ...target, role }, p.userId));
+  return c.json(memberJson(c, { ...target, role }, p.userId));
 });
 
 /** Removes a member, or leaves (any member may remove themselves). */
@@ -447,17 +448,25 @@ orgRoutes.get("/orgs/:id/audit", requireAuth, async (c) => {
   // Names from people and devices, or from service accounts and their API tokens.
   const rows = await c.env.DB.prepare(
     `SELECT a.id, a.at, a.action, a.user_id, COALESCE(u.name, s.name) AS user_name,
+            av.hash AS avatar_hash,
             a.device_id, COALESCE(d.name, t.name) AS device_name, a.machine_id, a.target, a.ip, a.detail
      FROM audit a
      LEFT JOIN users u ON u.id = a.user_id
+     LEFT JOIN user_avatars av ON av.user_id = a.user_id
      LEFT JOIN service_accounts s ON s.id = a.user_id
      LEFT JOIN devices d ON d.id = a.device_id
      LEFT JOIN api_tokens t ON t.id = a.device_id
      WHERE a.org_id = ? AND a.at >= ? ORDER BY a.at DESC, a.id DESC LIMIT ?`,
   )
     .bind(orgId, since, limit)
-    .all<Record<(typeof AUDIT_COLUMNS)[number], unknown>>();
-  if (format === "json") return c.json(rows.results);
+    .all<Record<(typeof AUDIT_COLUMNS)[number] | "avatar_hash", unknown>>();
+  if (format === "json")
+    return c.json(
+      rows.results.map(({ avatar_hash, ...r }) => ({
+        ...r,
+        user_avatar_url: avatarUrl(c.env, String(r.user_id), avatar_hash as string | null),
+      })),
+    );
   const lines = [
     AUDIT_COLUMNS.join(","),
     ...rows.results.map((r) => AUDIT_COLUMNS.map((k) => csvField(r[k])).join(",")),

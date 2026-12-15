@@ -30,7 +30,7 @@ describe("pairing", () => {
     expect(res.body.code).toMatch(/^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
     expect(res.body).toMatchObject({ expires_in: 600, interval: 3 });
     expect(res.body.verification_uri_complete).toBe(
-      `https://app.raptr.dev/pair?code=${res.body.code}`,
+      `https://cloud.raptr.dev/pair?code=${res.body.code}`,
     );
 
     const pending = await pollPair(engine, res.body.pair_id, key);

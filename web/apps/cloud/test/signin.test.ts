@@ -6,7 +6,7 @@
 import { env } from "cloudflare:workers";
 import { b64url, generateP256, rawPublic, sha256 } from "@raptr/protocol/link";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { idempotencyKey, sendEmail, shortEmail } from "../src/email.ts";
+import { idempotencyKey, renderEmail, sendEmail } from "../src/email.ts";
 import type { Env } from "../src/env.ts";
 import { fromBase32, hotp, stepAt } from "../src/totp.ts";
 import { Api, proof, signUp, type User } from "./helpers/api.ts";
@@ -168,21 +168,24 @@ describe("sign-in methods and the sender", () => {
   it("writes every email as plain text and HTML, with the link and when it expires", async () => {
     const email = uniqueEmail("copy");
     await new Api().post("/v1/auth/email/start", { email });
-    const mail = shortEmail({
+    const mail = renderEmail({
       to: email,
       subject: "S",
       type: "sign_in",
       key: "k",
-      intro: "Sign in as <you>.",
-      link: { action: "Go", url: "https://app.example.com/x#token=a&b", expires: "Soon." },
-      outro: "Ignore it.",
+      preheader: "P",
+      heading: "H",
+      body: ["Sign in as <you>."],
+      action: { label: "Go", url: "https://cloud.example.com/x#token=a&b", expires: "Soon." },
+      note: "Ignore it.",
+      reason: "Because.",
     });
-    expect(mail.text).toContain("Go:\nhttps://app.example.com/x#token=a&b\n\nSoon.");
-    expect(mail.html).toContain('href="https://app.example.com/x#token=a&amp;b"');
+    expect(mail.text).toContain("Go:\nhttps://cloud.example.com/x#token=a&b\n\nSoon.");
+    expect(mail.html).toContain('href="https://cloud.example.com/x#token=a&amp;b"');
     expect(mail.html).toContain("Sign in as &lt;you&gt;.");
     expect(mail.html).not.toMatch(/unsubscribe/i);
     const text = lastEmail(email).text;
-    expect(text).toContain(`sign in to Raptr Cloud as ${email}`);
+    expect(text).toContain(`sign in as ${email}`);
     expect(text).toContain("expires in 15 minutes");
     expect(text).toContain("If you didn't ask for this, ignore this email.");
   });
@@ -204,7 +207,7 @@ describe("email links", () => {
     ]);
     // The token rides in the fragment.
     const link = lastLink(unknown);
-    expect(link.url.origin + link.url.pathname).toBe("https://app.raptr.dev/signin/email");
+    expect(link.url.origin + link.url.pathname).toBe("https://cloud.raptr.dev/signin/email");
     expect(link.kind).toBe("token");
     expect(link.url.search).toBe("");
   });
@@ -216,7 +219,8 @@ describe("email links", () => {
     expect(res.body).toEqual({ user_id: expect.any(String), device_id: expect.any(String) });
     const me = await api.get("/v1/me");
     expect(me.body.user.email).toBe(email.toLowerCase());
-    expect(me.body.user.name).toBe(email.toLowerCase().split("@")[0]);
+    // Named after the address, its dots as spaces (so it can't read as a domain).
+    expect(me.body.user.name).toBe(email.toLowerCase().split("@")[0]?.replace(".", " "));
     expect(me.body).toMatchObject({ two_factor: false, totp: false, recovery_codes_left: 0 });
     expect(await audits(res.body.user_id)).toContainEqual({ action: "signed_up", detail: "email" });
     // A name given when asking.
@@ -257,7 +261,12 @@ describe("email links", () => {
     // A scanner (or the page itself) can look as often as it likes: nobody is signed in.
     for (let i = 0; i < 3; i++) {
       const seen = await new Api().post("/v1/auth/email/link", { token });
-      expect(seen.body).toEqual({ kind: "sign_in", email });
+      expect(seen.body).toEqual({
+        kind: "sign_in",
+        email,
+        new_account: true,
+        name: email.split("@")[0],
+      });
       expect(seen.headers.get("set-cookie")).toBeNull();
     }
     // The button press still has a token to use, once.
@@ -273,6 +282,7 @@ describe("email links", () => {
     expect((await new Api().post("/v1/auth/email/link", { token: confirm })).body).toEqual({
       kind: "email_change",
       email: next,
+      new_account: false,
     });
     tick(901);
     expect((await new Api().post("/v1/auth/email/link", { token: confirm })).status).toBe(400);
@@ -397,7 +407,7 @@ describe("OAuth", () => {
     const email = uniqueEmail("gh");
     const id = subject();
     const r = await oauth(api, "github", { subject: id, name: "Octo Cat", email });
-    expect(r.redirect.origin + r.redirect.pathname).toBe("https://app.raptr.dev/signin");
+    expect(r.redirect.origin + r.redirect.pathname).toBe("https://cloud.raptr.dev/signin");
     expect(Object.fromEntries(r.query)).toEqual({ done: "1" });
     expect(api.oauthCookie).toBeUndefined();
     // The verifier sent with the code is the one behind the challenge.

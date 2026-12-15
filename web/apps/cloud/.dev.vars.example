@@ -1,10 +1,12 @@
-# Copy to .dev.vars (git-ignored) for `pnpm cloud` (wrangler dev on http://localhost:8787).
+# Copy to .dev.vars (git-ignored) for `pnpm cloud`: it builds the web app for
+# http://localhost:8787, then wrangler dev serves the app and the API there, as one origin.
 # Make a key with `pnpm --filter @raptr/cloud keygen` and paste the PEM on one line with \n,
 # or as a JSON JWK.
 LINK_SIGNING_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
-# Point the vars at local addresses: passkeys work on localhost.
+# Point the vars at local addresses: passkeys work on localhost. The second origin is the
+# Vite dev server (`pnpm app`), which reaches this Cloud with CORS.
 CLOUD_URL="http://localhost:8787"
-APP_ORIGIN="http://localhost:5173"
+APP_ORIGIN="http://localhost:8787,http://localhost:5173"
 RP_ID="localhost"
 # Accounts are email-based. Locally (a localhost CLOUD_URL) sign-in emails are written to
 # the wrangler log instead of sent; set EMAIL_DEV_LOG="1" to log them even with Resend set.

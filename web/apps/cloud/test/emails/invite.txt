@@ -1,0 +1,16 @@
+You're invited to a team on Raptr Cloud
+
+Someone invited you to join a team on Raptr Cloud as operator. The invite says it's from "Olive", for the organisation "SMP staff". Those names are set by whoever sent it: Raptr doesn't check them.
+
+Open the invite to see it, then sign in or make an account with this email to join.
+
+Open the invite:
+https://cloud.raptr.dev/invite/AbC_dEf-123
+
+This invite works once and expires in 7 days.
+
+If you weren't expecting this or don't know who sent it, ignore this email. Nothing happens unless you accept.
+
+--
+Raptr Cloud · https://raptr.dev · support@raptr.dev
+You got this email because someone invited this address to a team on Raptr Cloud.

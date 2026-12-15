@@ -10,7 +10,7 @@ import type {
 } from "@simplewebauthn/server";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 
-export const ORIGIN = "https://app.raptr.dev";
+export const ORIGIN = "https://cloud.raptr.dev";
 const RP_ID = "raptr.dev";
 
 /** WebCrypto signs ECDSA as r || s; WebAuthn wants ASN.1 DER. */

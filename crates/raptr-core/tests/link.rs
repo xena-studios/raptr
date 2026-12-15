@@ -186,7 +186,7 @@ async fn fake_cloud_with(
                             "code": "ABCD-EFGH",
                             "expires_in": 600,
                             "interval": 1,
-                            "verification_uri_complete": "https://app.raptr.dev/pair?code=ABCD-EFGH",
+                            "verification_uri_complete": "https://cloud.raptr.dev/pair?code=ABCD-EFGH",
                         }),
                     )
                 }

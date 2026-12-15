@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "The Raptr app: the desktop UI, and the web and phone app at app.raptr.dev.",
+  "description": "The Raptr app: the desktop UI, and the web and phone app at cloud.raptr.dev.",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

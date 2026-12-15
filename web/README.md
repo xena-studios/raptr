@@ -64,6 +64,6 @@ pnpm --dir web/apps/site dlx wrangler@4 deploy   # after `wrangler login`
 
 Then attach `raptr.dev` as the Worker's custom domain in the Cloudflare dashboard.
 
-Raptr Cloud (`cloud.raptr.dev`) and the web app (`app.raptr.dev`) deploy from
-`.github/workflows/cloud.yml` with the `production` environment's credentials; their
-domains are attached by hand too ([Deploying](../docs/link-protocol.md#deploying)).
+Raptr Cloud (`cloud.raptr.dev`: the web app and the API, one Worker) deploys from
+`.github/workflows/cloud.yml` with the `production` environment's credentials; its
+domain is attached by hand too ([Deploying](../docs/link-protocol.md#deploying)).
