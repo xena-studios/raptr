@@ -115,16 +115,21 @@ from the desktop app and from the web app.
   computer's own Cloud entry never shows.
 - **Who runs the session.** On the desktop, Rust: `cloud.rs` holds the device token and
   the P-256 device key in `<data>/cloud.toml` (0600), so neither enters the web view; the
-  window calls the HTTP API through `cloud_request`, and `rpc`/`subscribe` for a Cloud
+  window calls the HTTP API through `cloud_request` (JSON) and `cloud_upload` (raw
+  bytes: a profile picture), and `rpc`/`subscribe` for a Cloud
   machine go to `remote.rs`'s bookkeeping with `cloud::supervise` running the socket. In
   the web app, the page: `CloudSession` (`@raptr/protocol`) with WebCrypto, the device key
   non-extractable in IndexedDB (`lib/device-key.ts`), and each machine's Ed25519 key pinned
   on first sight. Both renew the link token at 80% of its life, ping, reconnect with a
   jittered backoff, and report the same states as SSH machines.
-- **Signing in.** The web app uses passkeys (`@simplewebauthn/browser`) with Cloud's
-  session cookie; the desktop uses the device authorization flow (a code approved in the
-  system browser at `/device`). "Link this computer" calls the engine's `link_start` and
-  claims the code for the signed-in account at once.
+- **Signing in.** The web app signs in with an emailed link, GitHub, Google, Discord or a
+  passkey (`@simplewebauthn/browser`), with Cloud's session cookie; the desktop uses the
+  device authorization flow (a code approved in the system browser at `/device`). What
+  only a browser on Cloud's origin can do, adding a passkey or connecting a provider (its
+  OAuth cookie lives in the browser that starts it), the desktop opens in the web app
+  (`/?settings=security`), and its fresh checks take an authenticator or recovery code.
+  "Link this computer" calls the engine's `link_start` and claims the code for the
+  signed-in account at once.
 - **The web app** (`pnpm --filter @raptr/app build:web`, into `dist-web/`): no engine of
   its own (`lib/web-local.ts` answers the few app-level calls from the browser's storage),
   only Cloud machines. Raptr Cloud's Worker serves it (static assets with a single-page

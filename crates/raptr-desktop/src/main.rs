@@ -100,6 +100,7 @@ fn main() {
             machine_cmds::download_pick,
             machine_cmds::download_write,
             cloud::cloud_request,
+            cloud::cloud_upload,
             cloud::cloud_url,
             cloud::cloud_set_url,
             cloud::cloud_sign_in_start,

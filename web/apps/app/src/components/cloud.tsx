@@ -25,6 +25,7 @@ import {
   cloudQ,
   type DesktopSignIn,
   lookUpDevice,
+  onDesktopSignInFailed,
   type PendingSignIn,
   revokeDevice,
   setCloudUrl,
@@ -76,6 +77,15 @@ function DesktopSignInCard({ className }: { className?: string }) {
     if (me) setCode(null);
   }, [me]);
   useEffect(() => () => void cancelDesktopSignIn().catch(() => {}), []);
+  // Declined in the browser, or the code expired: say so, and offer to start again.
+  useEffect(
+    () =>
+      onDesktopSignInFailed((error) => {
+        setCode(null);
+        toast.error("Not signed in", error);
+      }),
+    [],
+  );
   const start = async () => {
     setBusy(true);
     try {
@@ -97,9 +107,10 @@ function DesktopSignInCard({ className }: { className?: string }) {
       {code ? (
         <>
           <div className="flex flex-col gap-1" role="status">
-            <p className="font-medium">Check the code in your browser</p>
+            <p className="font-medium">Enter this code in your browser</p>
             <p className="text-sm text-pretty text-muted-foreground">
-              Your browser opened Raptr Cloud. Approve there if it shows this code:
+              Your browser opened Raptr Cloud. Sign in there if you need to, then type this code to
+              approve this computer:
             </p>
           </div>
           <p className="rounded-lg bg-muted px-4 py-2 font-mono text-2xl font-semibold tracking-[0.2em] selectable">

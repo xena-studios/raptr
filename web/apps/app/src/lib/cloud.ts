@@ -237,6 +237,16 @@ export async function startOAuth(provider: CloudProvider, intent: "login" | "lin
   else location.assign(url);
 }
 
+/** Opens Raptr Cloud's web app in the system browser at a settings section, signed in
+ *  there: for what the desktop app's window can't do itself. A passkey belongs to the
+ *  browser (the app's window isn't on Cloud's origin), and connecting GitHub, Google or
+ *  Discord has to finish in the browser that started it. */
+export async function openCloudInBrowser(section = "security"): Promise<void> {
+  const base = (await (await cloudBackend).url()).replace(/\/+$/, "");
+  // The desktop app sends new windows to the system browser.
+  window.open(`${base}/?settings=${encodeURIComponent(section)}`, "_blank", "noopener");
+}
+
 /** Back from a provider, signed in: remember this browser's device. */
 export async function finishRedirectSignIn(): Promise<void> {
   await refreshCloud();
@@ -437,17 +447,9 @@ export async function setDisplayName(name: string): Promise<void> {
   await profileChanged();
 }
 
-/** Whether pictures can be uploaded from here (the desktop app's Cloud calls carry JSON
- *  only, for now). */
-export async function canUploadPicture(): Promise<boolean> {
-  return Boolean((await api()).upload);
-}
-
 /** Resizes a picture to 256×256 here, then uploads it. */
 export async function uploadPicture(file: Blob): Promise<void> {
   const cloud = await api();
-  if (!cloud.upload)
-    throw new CloudError(0, "unsupported", "Upload a picture from Raptr Cloud in your browser.");
   const { blob, type } = await squarePicture(file);
   await cloud.upload("PUT", "/v1/me/avatar", blob, type);
   await profileChanged();
@@ -591,12 +593,27 @@ export async function cancelDesktopSignIn(): Promise<void> {
   await invoke("cloud_sign_in_cancel");
 }
 
+/** Why the desktop's last sign-in didn't go through (declined, expired), for the card
+ *  that's waiting on it. */
+const signInFailed = new Set<(error: string) => void>();
+
+export function onDesktopSignInFailed(listener: (error: string) => void): () => void {
+  signInFailed.add(listener);
+  return () => {
+    signInFailed.delete(listener);
+  };
+}
+
 /** The desktop's sign-in finished (Rust's `cloud-changed` event): ask again who it is. */
 export function watchDesktopCloud(): void {
   void cloudBackend.then(async (b) => {
     if (b.kind !== "desktop") return;
     const { listen } = await import("@tauri-apps/api/event");
-    void listen("cloud-changed", () => void refreshCloud());
+    void listen<{ signed_in?: boolean; error?: string }>("cloud-changed", (e) => {
+      const error = e.payload?.error;
+      if (error) for (const l of signInFailed) l(error);
+      void refreshCloud();
+    });
   });
 }
 
