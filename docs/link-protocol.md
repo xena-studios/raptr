@@ -901,8 +901,8 @@ app (`app.raptr.dev`) is a separate static deploy from `web/apps/app`.
 
 1. A Cloudflare account with the `raptr.dev` zone on it.
 2. A D1 database: `pnpm --filter @raptr/cloud exec wrangler d1 create raptr-cloud`; put the
-   printed `database_id` in `web/apps/cloud/wrangler.jsonc` (the deploy refuses the
-   placeholder) and commit it.
+   printed `database_id` in `web/apps/cloud/wrangler.jsonc` and commit it (raptr.dev's is
+   there; the deploy refuses the all-zero placeholder). The deploy applies the migrations.
 3. The signing key, made once and **backed up somewhere safe** (every linked machine pins
    it; losing or changing it means re-linking every machine):
    `pnpm --filter @raptr/cloud keygen | pnpm --filter @raptr/cloud exec wrangler secret put LINK_SIGNING_KEY`.

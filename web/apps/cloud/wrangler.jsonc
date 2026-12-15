@@ -27,9 +27,9 @@
     {
       "binding": "DB",
       "database_name": "raptr-cloud",
-      // Replace with the id `wrangler d1 create raptr-cloud` prints. The deploy workflow
-      // refuses to run while this is still the placeholder.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // Raptr Cloud's production database. Self-hosters put the id `wrangler d1 create
+      // raptr-cloud` prints for their own here.
+      "database_id": "13668b19-be9d-4ba8-84f2-3fe7cabc3d78",
       "migrations_dir": "migrations"
     }
   ],
