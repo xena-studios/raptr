@@ -103,7 +103,7 @@ function DesktopSignInCard({ className }: { className?: string }) {
         className,
       )}
     >
-      <Wordmark size="lg" />
+      <Wordmark size="lg" label="Cloud" />
       {code ? (
         <>
           <div className="flex flex-col gap-1" role="status">
