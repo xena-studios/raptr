@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import { Busy, LinesSkeleton } from "@/components/skeleton";
 import { cn } from "@/lib/cn";
 
 /** Nothing here yet: what this place is for, and the way to fill it. */
@@ -53,11 +54,21 @@ export function Failed({ error, retry }: { error: unknown; retry?: () => void })
   );
 }
 
-export function Loading({ label = "Loading" }: { label?: string }) {
+/**
+ * Something on its way. Shows only after a moment, so a quick load never flashes it. With
+ * a `label` it says what's happening ("Signing you in"); without one it's a few lines of
+ * placeholder text. Screens that know their shape use components/skeleton.tsx instead.
+ */
+export function Loading({ label }: { label?: string }) {
+  if (!label) return <LinesSkeleton />;
+  const text = label.replace(/…$/, "");
   return (
-    <div className="flex items-center gap-2 py-8 font-mono text-xs tracking-wider text-muted-foreground uppercase">
-      <span className="size-1.5 animate-pulse rounded-full bg-brand" />
-      {label}…
-    </div>
+    <Busy
+      label={text}
+      className="flex items-center gap-2 py-8 font-mono text-xs tracking-wider text-muted-foreground uppercase"
+    >
+      <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-brand" />
+      <span aria-hidden="true">{text}…</span>
+    </Busy>
   );
 }

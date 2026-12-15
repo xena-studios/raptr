@@ -16,9 +16,10 @@ import {
   Sword,
 } from "lucide-react";
 import { useConfirm } from "@/components/confirm";
-import { Failed, Loading } from "@/components/empty";
+import { Failed } from "@/components/empty";
 import { Rows } from "@/components/form";
 import { Section } from "@/components/page";
+import { TabSkeleton } from "@/components/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
@@ -85,12 +86,7 @@ function MinecraftWorlds({ server }: { server: ServerDetails }) {
     failed: "Couldn't copy it",
   });
 
-  if (worlds.isPending)
-    return (
-      <div className="p-6">
-        <Loading />
-      </div>
-    );
+  if (worlds.isPending) return <TabSkeleton tab="worlds" />;
   if (worlds.isError)
     return (
       <div className="p-6">

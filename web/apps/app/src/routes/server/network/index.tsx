@@ -4,9 +4,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
 import { useEffect } from "react";
-import { Failed, Loading } from "@/components/empty";
+import { Failed } from "@/components/empty";
 import { Rows } from "@/components/form";
 import { Section } from "@/components/page";
+import { TabSkeleton } from "@/components/skeleton";
 import { Link } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
@@ -64,12 +65,7 @@ export default function NetworkTab({ server }: { server: ServerDetails }) {
     void check.refetch();
   }
 
-  if (net.isPending)
-    return (
-      <div className="p-6">
-        <Loading />
-      </div>
-    );
+  if (net.isPending) return <TabSkeleton tab="network" />;
   if (net.isError)
     return (
       <div className="p-6">

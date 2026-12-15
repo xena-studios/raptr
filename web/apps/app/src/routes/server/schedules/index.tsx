@@ -15,8 +15,9 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useConfirm } from "@/components/confirm";
-import { Failed, Loading } from "@/components/empty";
+import { Failed } from "@/components/empty";
 import { Section } from "@/components/page";
+import { ListSkeleton } from "@/components/skeleton";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -103,7 +104,7 @@ export default function SchedulesTab({ server }: { server: ServerDetails }) {
           )
         }
       >
-        {schedules.isPending && <Loading />}
+        {schedules.isPending && <ListSkeleton rows={3} />}
         {schedules.isError && (
           <Failed error={schedules.error} retry={() => void schedules.refetch()} />
         )}

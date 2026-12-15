@@ -18,9 +18,10 @@ import {
 } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 import { useConfirm } from "@/components/confirm";
-import { Empty, Failed, Loading } from "@/components/empty";
+import { Empty, Failed } from "@/components/empty";
 import { CheckRow, Rows, SwitchRow } from "@/components/form";
 import { Section } from "@/components/page";
+import { TabSkeleton } from "@/components/skeleton";
 import { Stat } from "@/components/stat";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -110,12 +111,7 @@ export default function PlayersTab({ server }: { server: ServerDetails }) {
     );
   }, [players.data]);
 
-  if (players.isPending)
-    return (
-      <div className="p-6">
-        <Loading />
-      </div>
-    );
+  if (players.isPending) return <TabSkeleton tab="players" />;
   if (players.isError)
     return (
       <div className="p-6">

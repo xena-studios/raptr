@@ -28,7 +28,8 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Empty, Failed, Loading } from "@/components/empty";
+import { Empty, Failed } from "@/components/empty";
+import { ListSkeleton } from "@/components/skeleton";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -296,6 +297,8 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => (last.length < PAGE ? undefined : (last.at(-1)?.time ?? undefined)),
+    // A new filter or search keeps the list there until its results arrive.
+    placeholderData: (prev) => prev,
   });
 
   const entries = useMemo(() => list.data?.pages.flat() ?? [], [list.data]);
@@ -416,7 +419,7 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
         </div>
       </div>
 
-      {list.isPending && <Loading />}
+      {list.isPending && <ListSkeleton rows={6} action={false} />}
       {list.isError && <Failed error={list.error} retry={() => void list.refetch()} />}
       {list.isSuccess && entries.length === 0 && (
         <Empty
@@ -451,7 +454,7 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
       ))}
 
       <div ref={end} className="h-px" />
-      {list.isFetchingNextPage && <Loading />}
+      {list.isFetchingNextPage && <ListSkeleton rows={2} action={false} />}
       {list.isSuccess && !list.hasNextPage && entries.length > 20 && (
         <p className="text-center font-mono text-[0.65rem] tracking-[0.2em] text-muted-foreground uppercase">
           That's everything

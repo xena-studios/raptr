@@ -2,7 +2,7 @@
 // open file in the editor, or the trash. A toolbar with where you are, New and Add,
 // a filter, the settings and full screen; files dropped from Finder go into the folder
 // under the pointer.
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
 import {
   ChevronRight,
@@ -20,10 +20,11 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { type DragEvent, lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { type DragEvent, Suspense, useEffect, useMemo, useState } from "react";
 import { useConfirm } from "@/components/confirm";
-import { Failed, Loading } from "@/components/empty";
+import { Failed } from "@/components/empty";
 import { NativeNotice } from "@/components/native-notice";
+import { EditorPaneSkeleton, FolderSkeleton } from "@/components/skeleton";
 import { Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,6 +37,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { useNativeLocked, usePerm } from "@/lib/caller";
+import { EditorPane, preloadEditor } from "@/lib/chunks";
 import { cn } from "@/lib/cn";
 import { useNavigate } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
@@ -60,8 +62,6 @@ import { LinkDialog, SftpDialog, TransfersStrip } from "./transfers";
 import { Tree } from "./tree";
 import { UploadsStrip } from "./uploads";
 
-const EditorPane = lazy(() => import("./editor-pane"));
-
 export default function FilesTab({ server }: { server: ServerDetails }) {
   const machine = useMachine();
   const { q } = machine;
@@ -85,7 +85,11 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
   const [dropping, setDropping] = useState<string | null>(null);
   const [bring, setBring] = useState<"link" | "sftp" | null>(null);
 
-  const listing = useQuery(q.files(id, dir));
+  // Moving to another folder keeps this one's list until the next arrives (dimmed), so the
+  // list never blanks for a quick load.
+  const listing = useQuery({ ...q.files(id, dir), placeholderData: keepPreviousData });
+  // The editor, ahead of the first file opened here.
+  useEffect(() => void preloadEditor(), []);
   const trashCount = useQuery(q.trash(id)).data?.length ?? 0;
   const { actions, dialogs } = useFileActions(id, (path) => openPath(path));
 
@@ -392,7 +396,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
                 <TrashView id={id} onClose={() => setTrash(false)} />
               </div>
             ) : file ? (
-              <Suspense fallback={<Loading label="Opening" />}>
+              <Suspense fallback={<EditorPaneSkeleton name={nameOf(file)} />}>
                 <EditorPane
                   key={file}
                   id={id}
@@ -414,34 +418,42 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
                     onClear={() => setSelected(new Set())}
                   />
                 )}
-                {listing.isPending && <Loading />}
+                {listing.isPending && <FolderSkeleton />}
                 {listing.isError && (
                   <div className="p-6">
                     <Failed error={listing.error} retry={() => void listing.refetch()} />
                   </div>
                 )}
                 {listing.isSuccess && (
-                  <FileList
-                    id={id}
-                    dir={dir}
-                    entries={entries}
-                    selected={selected}
-                    setSelected={setSelected}
-                    open={open}
-                    actions={actions}
-                    singleClick={settings.singleClick}
-                    refresh={() => refreshFiles(machine, id)}
-                    dropInto={dropInto}
-                    empty={
-                      <p className="px-6 py-12 text-center text-sm text-muted-foreground">
-                        {filter
-                          ? `Nothing here matches “${filter.trim()}”.`
-                          : canPick && !machine.remote
-                            ? `This folder is empty. Drop files here from ${fileManager} to copy them in.`
-                            : "This folder is empty."}
-                      </p>
-                    }
-                  />
+                  <div
+                    aria-busy={listing.isPlaceholderData || undefined}
+                    className={cn(
+                      "flex min-h-0 flex-1 flex-col transition-opacity duration-150",
+                      listing.isPlaceholderData && "opacity-60 delay-150",
+                    )}
+                  >
+                    <FileList
+                      id={id}
+                      dir={dir}
+                      entries={entries}
+                      selected={selected}
+                      setSelected={setSelected}
+                      open={open}
+                      actions={actions}
+                      singleClick={settings.singleClick}
+                      refresh={() => refreshFiles(machine, id)}
+                      dropInto={dropInto}
+                      empty={
+                        <p className="px-6 py-12 text-center text-sm text-muted-foreground">
+                          {filter
+                            ? `Nothing here matches “${filter.trim()}”.`
+                            : canPick && !machine.remote
+                              ? `This folder is empty. Drop files here from ${fileManager} to copy them in.`
+                              : "This folder is empty."}
+                        </p>
+                      }
+                    />
+                  </div>
                 )}
               </>
             )}

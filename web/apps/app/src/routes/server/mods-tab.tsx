@@ -5,8 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Download, ExternalLink, Plus, Search, Trash2, TriangleAlert } from "lucide-react";
 import { type FormEvent, useDeferredValue, useState } from "react";
 import { useConfirm } from "@/components/confirm";
-import { Failed, Loading } from "@/components/empty";
+import { Failed } from "@/components/empty";
 import { Section } from "@/components/page";
+import { ListSkeleton } from "@/components/skeleton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Link } from "@/lib/link";
@@ -40,6 +41,8 @@ function ModsSection({ server }: { server: ServerDetails }) {
     queryFn: () => raptr.call("game_mods_search", { id: server.id, query: deferred }),
     enabled: mods?.ready ?? false,
     staleTime: 5 * 60_000,
+    // Typing keeps the last results until the next arrive.
+    placeholderData: (prev) => prev,
   });
   const install = useAction({
     run: (mod: string) => raptr.call("game_mods_install", { id: server.id, mod }),
@@ -75,7 +78,7 @@ function ModsSection({ server }: { server: ServerDetails }) {
     <>
       <Section title="Installed mods" description="They load the next time the server starts.">
         {installed.isPending ? (
-          <Loading />
+          <ListSkeleton rows={3} />
         ) : installed.isError ? (
           <Failed error={installed.error} retry={() => void installed.refetch()} />
         ) : installed.data.length === 0 ? (
@@ -121,7 +124,7 @@ function ModsSection({ server }: { server: ServerDetails }) {
           />
         </div>
         {search.isPending ? (
-          <Loading />
+          <ListSkeleton rows={5} />
         ) : search.isError ? (
           <Failed error={search.error} retry={() => void search.refetch()} />
         ) : search.data.length === 0 ? (
@@ -220,7 +223,7 @@ function WorkshopSection({ server }: { server: ServerDetails }) {
         </Button>
       </form>
       {list.isPending ? (
-        <Loading />
+        <ListSkeleton rows={5} />
       ) : list.isError ? (
         <Failed error={list.error} retry={() => void list.refetch()} />
       ) : list.data.items.length === 0 ? (

@@ -1,7 +1,8 @@
 // Monaco, the editor from VS Code, for server files: its language picked from the file's
 // name (server.properties and TOML as INI, YAML, JSON and .mcmeta, scripts…), its
 // colours from Raptr's tokens (light or dark, following the theme), ⌘S to save.
-// Loaded only when a file is opened (its own chunk, with its workers).
+// Its own chunk, with its workers, all bundled with the app (no CDN); fetched ahead of the
+// first file (lib/chunks.ts) and made once, then reused by every editor.
 // Only what Raptr's files need: the editor, the everyday editing features, the languages
 // in lib/languages.ts (colours only) and JSON's checking. Not the TypeScript, CSS and HTML
 // language services (about 9 MB), which server files don't need.
@@ -59,9 +60,21 @@ import JsonWorker from "monaco-editor/languages/features/json/json.worker.js?wor
 import { type Ref, useEffect, useImperativeHandle, useRef } from "react";
 import { languageOf } from "@/lib/languages";
 
+// One editor worker started ahead (lib/chunks.ts's preloadEditor), handed to the first
+// editor that asks; later ones start their own as Monaco needs them.
+let spare: Worker | undefined;
+
+/** Starts the editor's worker before the first file opens. */
+export function warmUp(): void {
+  spare ??= new EditorWorker();
+}
+
 self.MonacoEnvironment = {
   getWorker(_id: string, label: string) {
-    return label === "json" ? new JsonWorker() : new EditorWorker();
+    if (label === "json") return new JsonWorker();
+    const worker = spare ?? new EditorWorker();
+    spare = undefined;
+    return worker;
   },
 };
 
