@@ -13,7 +13,7 @@ import { Avatar } from "@/components/avatar";
 import { ClaimCodeForm, DeviceApproval, SignIn } from "@/components/cloud";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { Field } from "@/components/form";
-import { Logo } from "@/components/logo";
+import { Wordmark } from "@/components/logo";
 import { connectionText, MachineDot, openAddMachine } from "@/components/machines";
 import { ScreenHeader } from "@/components/page";
 import { SecondStepForm, signInErrorText } from "@/components/sign-in-methods";
@@ -69,7 +69,7 @@ function AuthCard({
       <div className="flex min-h-full flex-col items-center justify-center px-4 py-10 sm:py-16">
         <div className="flex w-full max-w-sm flex-col gap-6">
           <div className="flex flex-col items-center gap-3 text-center">
-            <Logo className="size-10 text-brand" />
+            <Wordmark size="lg" />
             <h1 className="text-xl font-semibold tracking-tight text-balance">{title}</h1>
             {lead && <p className="text-sm text-pretty text-muted-foreground">{lead}</p>}
           </div>

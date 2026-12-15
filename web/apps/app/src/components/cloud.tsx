@@ -11,7 +11,7 @@ import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { useConfirm } from "@/components/confirm";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { Field } from "@/components/form";
-import { Logo } from "@/components/logo";
+import { Wordmark } from "@/components/logo";
 import { Section } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -103,7 +103,7 @@ function DesktopSignInCard({ className }: { className?: string }) {
         className,
       )}
     >
-      <Logo className="size-9 text-brand" />
+      <Wordmark size="lg" />
       {code ? (
         <>
           <div className="flex flex-col gap-1" role="status">

@@ -28,16 +28,18 @@ export function Dino({ className }: { className?: string }) {
   );
 }
 
-// The full logo: the raptor in brand red beside "RAPTR".
-export function Wordmark() {
+// The full logo: the raptor in brand red beside "RAPTR". `lg` is for standalone screens
+// such as signing in.
+export function Wordmark({ size = "sm" }: { size?: "sm" | "lg" }) {
+  const lg = size === "lg";
   return (
-    <span className="inline-flex items-center gap-2.5">
-      <Dino className="h-7 w-auto shrink-0 text-brand" />
+    <span className={lg ? "inline-flex items-center gap-3.5" : "inline-flex items-center gap-2.5"}>
+      <Dino className={lg ? "h-11 w-auto shrink-0 text-brand" : "h-7 w-auto shrink-0 text-brand"} />
       <svg
         viewBox="80 -688 4310 688"
         role="img"
         aria-label="Raptr"
-        className="h-3.5 w-auto text-foreground"
+        className={lg ? "h-5.5 w-auto text-foreground" : "h-3.5 w-auto text-foreground"}
       >
         <path fill="currentColor" d={WORDMARK} />
       </svg>
