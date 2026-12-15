@@ -33,21 +33,6 @@ const no = (id: string) => {
 const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
 ---
 
-<!--
-  PLACEHOLDERS FOR LEGAL REVIEW (each is marked in the page as a dashed [box]):
-  1. [Legal entity name]: the legal entity behind "Xena Studios".
-  2. [Entity type and registration number]: company type, registry and number, if any.
-  3. [Registered address]: a postal address for notices.
-  4. [Governing law]: the law that governs these terms.
-  5. [Courts / venue]: where disputes are heard; add an arbitration clause and class-action
-     waiver here only if counsel wants one (none is drafted).
-  6. [Liability cap]: the fixed amount in section 15 (e.g. USD 100 / EUR 100 / GBP 100).
-  7. [Notice period]: notice before material changes to the terms or to the service
-     (we suggest 30 days), and before the service is shut down.
-  8. Consumer-law review: confirm the carve-outs in sections 14, 15, 16 and 17 for EU/UK
-     consumers and US states.
-  9. Effective date: takes effect on publication; confirm the date in the page header.
--->
 
 <Legal
   title="Terms of Service"
@@ -78,8 +63,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
 
   <h2 id="about">{n("about")}</h2>
   <p>
-    These Terms of Service (the “terms”) are an agreement between you and Xena Studios (<span class="ph">[Legal entity name]</span>,{" "}
-    <span class="ph">[Entity type and registration number]</span>, <span class="ph">[Registered address]</span>; “we” or “us”). They
+    These Terms of Service (the “terms”) are an agreement between you and Xena Studios, a sole proprietorship based in Louisiana, United States (“we” or “us”). They
     cover:
   </p>
   <ul>
@@ -223,12 +207,12 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
 
   <h2 id="price">{n("price")}</h2>
   <p>
-    Raptr Cloud is free in Raptr 0.1 and has no paid plans. If we ever introduce paid features, we'll tell you at least{" "}
-    <span class="ph">[Notice period]</span> in advance, and you won't be charged unless you choose a paid plan.
+    Raptr Cloud is free in Raptr 0.1 and has no paid plans. If we ever introduce paid features, we'll tell you at least 30 days
+    in advance, and you won't be charged unless you choose a paid plan.
   </p>
   <p>
     Raptr Cloud is a young service. We may change, add or remove features, set reasonable limits (such as how many machines or
-    sessions you can have), or stop offering it. We'll give you at least <span class="ph">[Notice period]</span> notice before we
+    sessions you can have), or stop offering it. We'll give you at least 30 days' notice before we
     shut it down or make a change that materially reduces what you can do, unless we have to act sooner for security or legal
     reasons. Raptr works fully without Raptr Cloud, and you can always run your own.
   </p>
@@ -286,7 +270,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
     damages, or for any loss of profits, revenue, data, goodwill or game worlds, arising from or related to the service, this
     website or these terms, even if we were told they were possible. Our total liability for all claims relating to the service,
     this website and these terms is limited to the greater of the amount you paid us for the service in the 12 months before the
-    claim and <span class="ph">[Liability cap]</span>.
+    claim and US$100.
   </p>
   <p>
     Nothing in these terms limits liability for death or personal injury caused by negligence, for fraud, or for anything else
@@ -304,8 +288,8 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
 
   <h2 id="law">{n("law")}</h2>
   <p>
-    These terms are governed by the laws of <span class="ph">[Governing law]</span>, without regard to its conflict-of-law rules.
-    Disputes will be heard by the courts of <span class="ph">[Courts / venue]</span>. If you're a consumer, you keep the protection
+    These terms are governed by the laws of the State of Louisiana and applicable United States federal law, without regard to
+    conflict-of-law rules. Disputes will be heard by the state or federal courts located in Louisiana. If you're a consumer, you keep the protection
     of the mandatory laws of the country where you live, and you can also bring a claim in its courts.
   </p>
   <p>
@@ -316,7 +300,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   <h2 id="changes">{n("changes")}</h2>
   <p>
     We may update these terms as Raptr Cloud changes, and we'll change the “Last updated” date above. If a change is material,
-    we'll tell you by email or in the app at least <span class="ph">[Notice period]</span> before it takes effect. If you keep using
+    we'll tell you by email or in the app at least 30 days before it takes effect. If you keep using
     the service after that, you accept the new terms; if you don't agree, you can delete your account. Past versions are in the{" "}
     <a href={`${REPO_URL}/commits/main/web/apps/site/src/pages/terms.astro`}>history of this page</a>.
   </p>
@@ -338,6 +322,6 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   <ul>
     <li>Questions about these terms and reports of abuse: <a href="mailto:support@raptr.dev">support@raptr.dev</a></li>
     <li>Security: <a href="mailto:security@raptr.dev">security@raptr.dev</a></li>
-    <li>Legal notices by post: <span class="ph">[Legal entity name]</span>, <span class="ph">[Registered address]</span></li>
+    <li>Legal notices: <a href="mailto:support@raptr.dev">support@raptr.dev</a></li>
   </ul>
 </Legal>
