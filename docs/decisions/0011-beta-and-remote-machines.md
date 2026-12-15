@@ -119,8 +119,8 @@ Remote access (Link).
 - **Link tokens.** At pairing, the engine pins Link's public key. Every request through
   Link carries a short-lived token (minutes) naming the user, device and permissions,
   which the engine checks itself. A compromised Link can't grant access it didn't sign.
-- **The web app at `app.raptr.dev`**: the same React app with a `websocket` transport and
-  the local-only features hidden, deployed separately from the site
+- **The web app at `cloud.raptr.dev`**: the same React app with a `websocket` transport and
+  the local-only features hidden, served by Raptr Cloud's Worker, apart from the site
   ([0004](0004-website-and-web-app.md)). The phone app is the same app, installable from
   the browser (PWA); a store app only when push notifications need one.
 - **The desktop app** can use Link for a machine as well as SSH.
@@ -189,7 +189,7 @@ while building it; the wire is [the Link protocol](../link-protocol.md):
   device key are in `<data>/cloud.toml` (0600) and never reach the web view, which calls
   Cloud's HTTP API through one command that adds the token. It signs in with the device
   authorization flow: Rust asks for a code, opens the system browser at
-  `app.raptr.dev/device?code=…`, and polls.
+  `cloud.raptr.dev/device?code=…`, and polls.
 - **The web app keeps its key non-extractable** in IndexedDB (WebCrypto), registered at
   every sign-in; signing out revokes the device and forgets the key. Passkeys via
   `@simplewebauthn/browser` 14.0.0 (the two-week rule).
@@ -413,8 +413,7 @@ are behind it and the formats freeze. Our own relay and `name.raptr.games` come 
 
 ## What the owner needs to do
 - **For step 1:** nothing new.
-- **For step 2:** a Cloudflare account for Raptr Cloud, `cloud.raptr.dev` and
-  `app.raptr.dev` on it, and a budget for Workers, Durable Objects and D1 (small at
+- **For step 2:** a Cloudflare account for Raptr Cloud, `cloud.raptr.dev` on it, and a budget for Workers, Durable Objects and D1 (small at
   first: billed per request and per connected machine).
 - **For step 3:** an email sender for invites, and a short privacy policy and terms
   for accounts.

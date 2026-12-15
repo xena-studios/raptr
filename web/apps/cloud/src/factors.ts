@@ -9,7 +9,7 @@
 // so a stolen session can't swap in its own. Each change is emailed to the account.
 
 import type { Context } from "hono";
-import { sendEmail, shortEmail } from "./email.ts";
+import { securityNoticeEmail, sendEmail } from "./email.ts";
 import type { AppEnv } from "./env.ts";
 import { verifyAssertion } from "./passkeys.ts";
 import {
@@ -170,18 +170,7 @@ export async function securityNotice(
     .first<{ email: string }>();
   if (!user) return;
   try {
-    await sendEmail(
-      c.env,
-      shortEmail({
-        to: user.email,
-        subject: "Security change on your Raptr Cloud account",
-        type: "security_notice",
-        key: newId("ntc"),
-        intro: `${what} on your Raptr Cloud account.`,
-        outro:
-          "If this was you, there's nothing to do. If it wasn't, sign in, check Settings → Raptr Cloud → Security and your devices, or reply to this email.",
-      }),
-    );
+    await sendEmail(c.env, securityNoticeEmail({ to: user.email, key: newId("ntc"), what }));
   } catch (e) {
     console.error(`security notice: ${e instanceof ApiError ? e.code : "failed"}`);
   }

@@ -27,13 +27,13 @@ describe("desktop sign-in", () => {
     const { desktop, res } = await startDesktop();
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
-      verification_uri: "https://app.raptr.dev/device",
+      verification_uri: "https://cloud.raptr.dev/device",
       expires_in: 600,
       interval: 5,
     });
     expect(res.body.user_code).toMatch(/^[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}$/);
     expect(res.body.verification_uri_complete).toBe(
-      `https://app.raptr.dev/device?code=${res.body.user_code}`,
+      `https://cloud.raptr.dev/device?code=${res.body.user_code}`,
     );
     const code = res.body.device_code;
 

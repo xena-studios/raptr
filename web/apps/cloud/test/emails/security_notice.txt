@@ -1,0 +1,9 @@
+A change to how you sign in
+
+A passkey ("Phone") was added on your Raptr Cloud account.
+
+If this was you, there's nothing to do. If it wasn't, sign in, check Settings → Account → Sign-in and security and your devices, or reply to this email.
+
+--
+Raptr Cloud · https://raptr.dev · support@raptr.dev
+You got this email because it's the address of a Raptr Cloud account. We email it about every change to how you sign in.

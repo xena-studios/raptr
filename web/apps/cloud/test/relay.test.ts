@@ -384,7 +384,7 @@ describe("authorising client sockets", () => {
     const bob = await signUp("Bob");
     const notYours = await openSocket(`/v1/machines/${machine.id}/session`, {
       cookie: bob.api.cookie ?? "",
-      origin: "https://app.raptr.dev",
+      origin: "https://cloud.raptr.dev",
     });
     expect((notYours as Response).status).toBe(404);
   });
@@ -454,7 +454,7 @@ describe("revocation and unlinking", () => {
       (
         (await openSocket(`/v1/machines/${machine.id}/session`, {
           cookie: ada.api.cookie ?? "",
-          origin: "https://app.raptr.dev",
+          origin: "https://cloud.raptr.dev",
         })) as Response
       ).status,
     ).toBe(401);

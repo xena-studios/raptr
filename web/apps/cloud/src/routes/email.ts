@@ -17,9 +17,16 @@ import {
   userByEmail,
 } from "../accounts.ts";
 import { requireAuth } from "../auth.ts";
-import { emailConfigured, sendEmail, shortEmail } from "../email.ts";
+import {
+  emailChangedNotice,
+  emailChangeEmail,
+  emailConfigured,
+  sendEmail,
+  signInEmail,
+} from "../email.ts";
 import type { AppEnv, Env } from "../env.ts";
 import { proveItsYou, secondFactors } from "../factors.ts";
+import { cleanName, displayName, newAccountName } from "../profile.ts";
 import {
   ApiError,
   audit,
@@ -38,7 +45,6 @@ import {
 } from "../util.ts";
 
 const LINK_TTL = 900;
-const EXPIRES = "This link works once and expires in 15 minutes.";
 
 interface EmailFlow {
   email: string;
@@ -89,30 +95,20 @@ emailRoutes.post("/email/start", async (c) => {
   // No device here: the browser that opens the link says what it is, in `verify`.
   const data: EmailFlow = {
     email,
-    name: str(body, "name", { max: 100, optional: true })?.trim() || null,
+    name: cleanName(str(body, "name", { max: 200, optional: true })),
     origin,
   };
   await saveFlow(c, { id, purpose: "email", data, ttl: LINK_TTL });
   await sendEmail(
     c.env,
-    shortEmail({
-      to: email,
-      subject: "Sign in to Raptr Cloud",
-      type: "sign_in",
-      key: id,
-      intro: `Use this link to sign in to Raptr Cloud as ${email}. If you don't have an account yet, it makes one.`,
-      link: {
-        action: "Sign in to Raptr Cloud",
-        url: `${origin}/signin/email#token=${token}`,
-        expires: EXPIRES,
-      },
-      outro: "If you didn't ask for this, ignore this email. Nobody can sign in without the link.",
-    }),
+    signInEmail({ to: email, key: id, url: `${origin}/signin/email#token=${token}` }),
   );
   return c.json({ ok: true });
 });
 
-/** What a link is for, without using it: `{ kind: "sign_in" | "email_change", email }`. */
+/** What a link is for, without using it: `{ kind: "sign_in" | "email_change", email,
+ *  new_account }`. `new_account` (sign-in links) says the link makes an account, so the page
+ *  can ask for a name first: only whoever holds the link learns it. */
 emailRoutes.post("/email/link", async (c) => {
   await rateLimit(c.env, LIMITS.auth, ipBucket(clientIp(c)));
   const body = await readBody(c);
@@ -122,24 +118,38 @@ emailRoutes.post("/email/link", async (c) => {
     .bind(await hashSecret(reqStr(body, "token", 100)))
     .first<{ purpose: string; data: string | null; expires_at: number }>();
   if (!row || row.expires_at <= now()) throw badLink();
-  const { email } = JSON.parse(row.data ?? "{}") as { email: string };
-  return c.json({ kind: row.purpose === "email" ? "sign_in" : "email_change", email });
+  const f = JSON.parse(row.data ?? "{}") as Partial<EmailFlow>;
+  const email = f.email ?? "";
+  if (row.purpose !== "email") return c.json({ kind: "email_change", email, new_account: false });
+  return c.json({
+    kind: "sign_in",
+    email,
+    new_account: (await userByEmail(c, email)) === null,
+    name: newAccountName(f.name, email),
+  });
 });
 
 emailRoutes.post("/email/verify", async (c) => {
   await rateLimit(c.env, LIMITS.auth, ipBucket(clientIp(c)));
   const body = await readBody(c);
-  const flow = await takeFlow(c, await hashSecret(reqStr(body, "token", 100)), "email");
-  if (!flow) throw badLink();
-  const f = JSON.parse(flow.data ?? "{}") as EmailFlow;
+  // A new account's name, asked for on the page that opened the link (optional; else the
+  // one sent with `start`, else the email's local part). Checked before the link is used
+  // up, and ignored for an account that exists.
+  const asked =
+    body.name === undefined || body.name === null || body.name === ""
+      ? null
+      : displayName(body.name);
   // The browser that opened the link is the one signing in: its own device fields, or a
   // plain "Web browser" with no key, never what was sent with `start`.
   const device = deviceFields(body);
+  const flow = await takeFlow(c, await hashSecret(reqStr(body, "token", 100)), "email");
+  if (!flow) throw badLink();
+  const f = JSON.parse(flow.data ?? "{}") as EmailFlow;
   const existing = await userByEmail(c, f.email);
   if (existing) return c.json(await finishSignIn(c, { userId: existing, method: "email", device }));
   const userId = newId("usr");
   const orgId = newId("org");
-  const name = (f.name ?? f.email.split("@")[0] ?? "").slice(0, 100) || "Raptr user";
+  const name = asked ?? newAccountName(f.name, f.email);
   try {
     await c.env.DB.batch(newAccount(c, { userId, orgId, name, email: f.email }));
   } catch (e) {
@@ -174,20 +184,7 @@ emailRoutes.post("/email/change", requireAuth, async (c) => {
   });
   await sendEmail(
     c.env,
-    shortEmail({
-      to: email,
-      subject: "Confirm your new email for Raptr Cloud",
-      type: "email_change",
-      key: id,
-      intro: `Confirm ${email} as the new email for your Raptr Cloud account. Open the link in a browser where you're signed in.`,
-      link: {
-        action: "Confirm new email",
-        url: `${origin}/signin/email#confirm=${token}`,
-        expires: EXPIRES,
-      },
-      outro:
-        "Your email changes only when you confirm. If you didn't ask for this, ignore this email.",
-    }),
+    emailChangeEmail({ to: email, key: id, url: `${origin}/signin/email#confirm=${token}` }),
   );
   return c.json({ ok: true });
 });
@@ -212,18 +209,9 @@ emailRoutes.post("/email/confirm", requireAuth, async (c) => {
   await audit(c, { action: "email_changed", userId: p.userId, deviceId: p.deviceId });
   if (old && old.email !== email) {
     // Best effort: the change is done either way.
-    await sendEmail(
-      c.env,
-      shortEmail({
-        to: old.email,
-        subject: "Your Raptr Cloud email was changed",
-        type: "email_changed_notice",
-        key: id,
-        intro: `The email for your Raptr Cloud account was changed to ${email}. Sign-in links go there from now on.`,
-        outro:
-          "If that wasn't you, sign in with a passkey or a connected account, change it back and check your devices, or reply to this email.",
-      }),
-    ).catch((e) => console.error(e));
+    await sendEmail(c.env, emailChangedNotice({ to: old.email, key: id, newEmail: email })).catch(
+      (e) => console.error(e),
+    );
   }
   return c.json({ email });
 });

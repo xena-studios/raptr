@@ -70,7 +70,7 @@ the last few megabytes, as long as the desktop stays light.
 |---|---|
 | Desktop | Tauri 2, engine in-process; `.app`/`.dmg`, NSIS `.exe`, `.deb`, AppImage, with `raptr` bundled. macOS 12.3+, Windows 10 (1809+) and 11, Linux with WebKitGTK 4.1 |
 | Headless | `raptr serve` (Linux, macOS, Windows) |
-| Web (release 2) | `app.raptr.dev`, static on Cloudflare |
+| Web (release 2) | `cloud.raptr.dev`, static assets on Raptr Cloud's Worker |
 | Phone (release 2) | The installable web app; a native wrapper (Tauri mobile or Capacitor) only when push needs one |
 
 WebKitGTK is the slowest web view, so Linux is checked from the start, not at the end.

@@ -68,7 +68,7 @@ The shell, the protocol and the screens are done ([roadmap](ROADMAP.md), phases 
 | Where | What lives there |
 |---|---|
 | `crates/raptr-desktop` | `main.rs` (startup, owning the data folder, quitting, logs), `engine.rs` (the `rpc`, `subscribe` and `unsubscribe` commands, each for a machine: `local` goes to `control::Server::call` and `events`, another to `remote.rs`), `remote.rs` (one connection per other machine: `ssh … raptr proxy`, or a Raptr Cloud session run by `cloud.rs`), `cloud.rs` (Raptr Cloud: the sign-in and device key in `cloud.toml`, its HTTP API, the device-code sign-in, and each Cloud machine's end-to-end encrypted session), `machine_cmds.rs` (connection states, `~/.ssh/config` hosts, a terminal on a machine, saving downloads), `window.rs` (made on demand, destroyed on close), `tray.rs`, `notify.rs`, `tauri.conf.json` and `capabilities/` (what the web view may call). No app logic. |
-| `web/apps/app` | The React app: `routes/` (pages), `features/` (one folder per server tab: console, files, backups, …), `components/` (shadcn/ui, restyled), `lib/` (stores, formatting). The same app is the web and phone app at `app.raptr.dev` (`build:web`, below). |
+| `web/apps/app` | The React app: `routes/` (pages), `features/` (one folder per server tab: console, files, backups, …), `components/` (shadcn/ui, restyled), `lib/` (stores, formatting). The same app is the web and phone app at `cloud.raptr.dev` (`build:web`, below), served by Raptr Cloud's Worker. |
 | `web/packages/protocol` | `protocol.json` (every method's JSON Schema, written by the engine's tests) and the TypeScript generated from it (never edited by hand), the typed client, and the transports: `tauri`, `fake` (an in-browser engine, machines and Raptr Cloud for UI work and tests) and `websocket` (`CloudSession`, through Raptr Cloud). `cloud.ts` is the Cloud HTTP API's client and shapes; `link/` is the Link wire's crypto (base64url, Ed25519, the end-to-end encryption), shared with `web/apps/cloud`. |
 | `web/packages/tokens` | The design tokens, shared with the site. |
 
@@ -127,9 +127,11 @@ from the desktop app and from the web app.
   claims the code for the signed-in account at once.
 - **The web app** (`pnpm --filter @raptr/app build:web`, into `dist-web/`): no engine of
   its own (`lib/web-local.ts` answers the few app-level calls from the browser's storage),
-  only Cloud machines; a strict CSP whose `connect-src` is the Cloud origin
-  (`VITE_RAPTR_CLOUD_URL`, default `https://cloud.raptr.dev`), as a `<meta>` and in
-  `_headers`; the `/signin`, `/pair?code=` and `/device?code=` pages; and a PWA manifest,
+  only Cloud machines. Raptr Cloud's Worker serves it (static assets with a single-page
+  fallback) from the same origin as the API (`VITE_RAPTR_CLOUD_URL`, default
+  `https://cloud.raptr.dev`), so its strict CSP's `connect-src` is `'self'` and that
+  origin's WebSocket, as a `<meta>` and in `_headers`; the `/signin`, `/pair?code=`,
+  `/device?code=` and `/invite/<token>` pages; and a PWA manifest,
   icons and a service worker (`src/sw.js`) that caches the shell only. Phones get the
   sidebar as a drawer. `?web` shows it in dev mode against the made-up Cloud
   (`FakeCloud`, whose relay runs the real handshake), as e2e does.

@@ -60,13 +60,18 @@ All under `/v1`. Rules for every endpoint:
   - `Authorization: Bearer rat_…`, an [API token](#service-accounts-and-api-tokens), which
     only the four endpoints marked "token" below accept (`403 forbidden` elsewhere).
   A request with none (or a revoked or expired one) gets `401 unauthorized`.
-- **CORS** allows only the app origin(s) (`APP_ORIGIN`, default `https://app.raptr.dev`),
-  with credentials, for `GET POST PUT PATCH DELETE` and the headers `Content-Type`,
-  `Authorization`, `X-Raptr`.
+- **One origin.** The web app is served by the same Worker, from the same origin
+  (`https://cloud.raptr.dev`): static assets, with `/v1/*` and `/health` always reaching
+  the API. So the browser's calls are same-origin, and its session cookie first-party.
+- **CORS** allows only the other app origins `APP_ORIGIN` lists (comma-separated; in
+  production it's just `https://cloud.raptr.dev`, so nothing), such as the Vite dev
+  server, with credentials, for `GET POST PUT PATCH DELETE` and the headers
+  `Content-Type`, `Authorization`, `X-Raptr`. The desktop app never needs it: Rust makes
+  its Cloud calls.
 - **Bodies** are JSON objects of at most 64 KiB (`413 payload_too_large`); an empty body
-  counts as `{}`.
+  counts as `{}`. (`PUT /me/avatar` alone takes raw image bytes.)
 - **Responses** carry `Cache-Control: no-store` (except `GET /v1/keys`, cacheable for
-  5 minutes).
+  5 minutes, and pictures, cached for good).
 - **Errors** are `{"error": "<code>", "message": "<friendly English>"}` with the status
   below. Clients branch on `error`, and may show `message`.
 
@@ -77,6 +82,8 @@ All under `/v1`. Rules for every endpoint:
 | 400 | `bad_request` | A field is missing, the wrong type or too long |
 | 400 | `webauthn_failed` | The passkey response didn't verify, or the ceremony expired (5 min) or was already used |
 | 400 | `invalid_token` | An emailed link that is wrong, expired (15 min), already used, or (`email/confirm`) for another account |
+| 400 | `email_mismatch` | `DELETE /me`: the typed email isn't the account's |
+| 400 | `bad_image` | A picture that isn't a WebP, PNG or JPEG by its magic bytes, is empty, or isn't the type its `Content-Type` says |
 | 400 | `wrong_code` | An authenticator or recovery code that isn't right, or was used already |
 | 400 | `mfa_expired` | A second-step flow that expired (5 min), was used, or had 5 wrong tries |
 | 400 | `authorization_pending` | Polling: nobody has approved yet (RFC 8628) |
@@ -91,6 +98,7 @@ All under `/v1`. Rules for every endpoint:
 | 404 | `not_found` | No such endpoint, or nothing the caller can see by that id (another org's machine, an org you're not in) |
 | 404 | `invalid_code` | A pairing or sign-in code that is wrong, expired or already used |
 | 404 | `invalid_invite` | An invite that is wrong, used, revoked or expired |
+| 404 | `no_avatar` | `POST /me/avatar/from-provider`: that provider account has no picture |
 | 404 | `not_enabled` | A provider this Cloud isn't set up for (no client id and secret) |
 | 409 | `conflict` | That passkey is already registered |
 | 409 | `email_in_use` | `email/confirm`: that address is another account's |
@@ -100,11 +108,14 @@ All under `/v1`. Rules for every endpoint:
 | 409 | `last_owner` | The change would leave the org without an owner |
 | 409 | `already_member` | Accepting an invite to an org you're already in |
 | 409 | `org_not_empty` | Deleting an org that still has machines |
+| 409 | `sole_owner` | `DELETE /me` while the account is the only owner of an org with other members |
 | 409 | `device_key_missing` | The device has no E2E key yet, so no link token can be minted |
-| 413 | `payload_too_large` | Body over 64 KiB |
+| 413 | `payload_too_large` | Body over 64 KiB, or a picture over 200 KB |
+| 415 | `unsupported_media_type` | `PUT /me/avatar` without `Content-Type: image/webp`, `image/png` or `image/jpeg` |
 | 426 | `upgrade_required` | A WebSocket endpoint called without `Upgrade: websocket` |
 | 429 | `rate_limited` | Too many tries; see `Retry-After` (seconds) |
 | 500 | `internal` | Our fault |
+| 502 | `avatar_fetch_failed` | Copying a provider's picture failed (not an allowed host, a redirect, not an image, over 200 KB, or over 5 seconds) |
 | 503 | `email_not_configured` | Email sign-in on a Cloud with no sender (`RESEND_API_KEY`, `EMAIL_FROM`) |
 | 503 | `email_unavailable` | The sender can't send right now (Resend's quota or rate limit, or any other failure); the app suggests trying again soon or another sign-in method |
 
@@ -117,7 +128,9 @@ and for signed-in calls per account too:
 |---|---|---|
 | auth | `auth/login/*`, `auth/oauth/*`, `auth/email/verify`, `auth/mfa/*` | 30 per 10 min per address |
 | email-start | `auth/email/start` (per address); `auth/email/change` (per account) | 10 per hour |
-| email-target | `auth/email/start`, `auth/email/change` | 5 per hour per email address (counted by its hash), wherever asked from |
+| email-target | `auth/email/start`, `auth/email/change`, emailed invites | 5 per hour per email address (counted by its hash), wherever asked from |
+| invite-email | `POST /orgs/:id/invites` with `email` | 20 per hour per account |
+| profile | `PATCH /me`, `PUT /me/avatar`, `POST /me/avatar/from-provider` | 30 per hour per account |
 | mfa-user | `auth/mfa/verify`, `auth/totp/enable`, and every fresh check (`code` or `passkey` in a body) | 10 per 10 min per account |
 | pair-start | `pair/start` | 10 per hour per address |
 | pair-claim | `pair/claim` (every attempt, right or wrong) | 10 per 10 min per address |
@@ -148,7 +161,7 @@ instead. In production without a sender, email sign-in answers
 | Method and path | Auth | Request | Response |
 |---|---|---|---|
 | `GET /auth/methods` | – | | `{ passkey: true, github, google, discord, email }` (booleans) |
-| `GET /me` | yes | | `{ user: { id, name, email, created_at }, org: { id, name, role }, device_id, passkeys: [{ id, name, created_at, last_used_at }], identities: [{ provider, email, created_at, last_used_at }], totp, two_factor, recovery_codes_left }` |
+| `GET /me` | yes | | `{ user: { id, name, email, created_at, avatar_url }, org: { id, name, role }, device_id, passkeys: [{ id, name, created_at, last_used_at }], identities: [{ provider, email, avatar_url, created_at, last_used_at }], totp, two_factor, recovery_codes_left }` |
 | `POST /auth/logout` | yes | `{}` | `{ ok: true }`; ends the session **and revokes the calling device** |
 
 Every browser sign-in, whatever the method, is a **device** (kind `web`), made with the
@@ -165,12 +178,17 @@ address. Tokens are 32 random bytes; Cloud keeps their SHA-256 for 15 minutes, s
 The page asks `link` what the token is for and shows "Sign in as <email>" (or the new
 address to confirm) with a button; only the button posts the token to `verify` or `confirm`.
 
-Emails are transactional: plain text and HTML (what it is, the link, when it expires, and
-"if you didn't ask for this, ignore it"), from `EMAIL_FROM` with replies to
-`EMAIL_REPLY_TO`, no unsubscribe link and no tracking. Each carries a Resend tag `type`
-(`sign_in`, `email_change`, `email_changed_notice`, `security_notice`) and an
-`Idempotency-Key` made from a hash of its challenge (a security notice: of a fresh id), so
-a retried request can't send the same email twice. Resend gets `to` as a one-address
+Emails are transactional: plain text and HTML, from `EMAIL_FROM` with replies to
+`EMAIL_REPLY_TO`, no unsubscribe link, no images and no tracking. One layout
+(`src/email.ts`): a preheader, the Raptr wordmark as text, a heading, one button with the
+link spelled out under it and when it expires, a "didn't ask for this" line, and a footer
+(Raptr Cloud, raptr.dev, support@raptr.dev, and why this address got it); tables and
+inline styles, at most 560px wide, with a dark scheme where the client has one.
+`web/apps/cloud/test/emails/` has every one rendered. Each carries a Resend tag `type`
+(`sign_in`, `email_change`, `email_changed_notice`, `security_notice`, `invite`,
+`account_deleted`) and an `Idempotency-Key` made from a hash of its challenge (a security
+notice: of a fresh id; an invite: its id; the goodbye: the user id), so a retried request
+can't send the same email twice. Resend gets `to` as a one-address
 array. A
 Resend failure (a 429 for `daily_quota_exceeded`, `monthly_quota_exceeded` or the rate
 limit, or anything else) answers `503 email_unavailable` and is logged with Resend's
@@ -180,8 +198,8 @@ whether or not an account has that email.
 | Method and path | Auth | Request | Response |
 |---|---|---|---|
 | `POST /auth/email/start` | – | `{ email, name?, origin?, device_id?, device? }` | `{ ok: true }` always, whether or not an account has that email |
-| `POST /auth/email/link` | – | `{ token }` | `{ kind: "sign_in" \| "email_change", email }` without using the token; `400 invalid_token` |
-| `POST /auth/email/verify` | – | `{ token, device_id?, device? }` | `{ user_id, device_id }` and the cookie, or `{ mfa }`; `400 invalid_token` |
+| `POST /auth/email/link` | – | `{ token }` | `{ kind: "sign_in" \| "email_change", email, new_account, name? }` without using the token; `400 invalid_token` |
+| `POST /auth/email/verify` | – | `{ token, name?, device_id?, device? }` | `{ user_id, device_id }` and the cookie, or `{ mfa }`; `400 invalid_token` |
 | `POST /auth/email/change` | yes | `{ email, origin?, code? \| passkey? }` | `{ ok: true }`; emails a confirm link to the new address. With 2FA on, a fresh check first |
 | `POST /auth/email/confirm` | yes, the same user | `{ token }` | `{ email }`: the email changes now, and the old address is told; `400 invalid_token`, `409 email_in_use` |
 
@@ -192,8 +210,11 @@ An email is a plain ASCII `local@domain` (no display names like `"x" <a@b.c>`, q
 to the address as given. `verify` takes its own `device` fields (or a plain
 "Web browser" with no key), never those sent with `start`.
 
-`verify` signs in to the account with that email, or makes one (named `name`, or the part
-before `@`). If an account took the address between `start` and `verify`, it signs in to
+`verify` signs in to the account with that email, or makes one. `link` says which
+(`new_account`, told only to whoever holds the link), with the name the account would get
+(`name`), so the page can ask for a display name first; `verify`'s `name` (checked like
+[`PATCH /me`](#profile), before the link is used up; ignored for an account that exists)
+wins over `start`'s, then the part before `@`. If an account took the address between `start` and `verify`, it signs in to
 that one. `origin` is where links and redirects go back to: one of `APP_ORIGIN`, default
 the first.
 
@@ -222,8 +243,8 @@ redirect URI is `${CLOUD_URL}/v1/auth/oauth/<provider>/callback`; scopes are Git
   it, and the identity is connected only once the sign-in is complete (after the second
   step, if 2FA is on; `already_linked` up front if that account has another at the
   provider);
-  otherwise a new account is made with that email (named from the profile, up to 100
-  characters). `link` (from Settings) connects the identity to the signed-in user, with
+  otherwise a new account is made with that email, named from the profile (cleaned to a
+  [display name](#profile)), and with a copy of the provider's picture, best effort. `link` (from Settings) connects the identity to the signed-in user, with
   any email or none (`identity_in_use` if it's someone else's, `already_linked` if they
   have another at that provider). Each identity keeps its provider's email for display.
 - Outcomes, as `302` to the app's `/signin`: `?done=1` (signed in: device and cookie
@@ -233,6 +254,9 @@ redirect URI is `${CLOUD_URL}/v1/auth/oauth/<provider>/callback`; scopes are Git
   `cancelled` (the provider sent `error=`), `provider_failed` (the exchange or profile
   failed), `email_unverified`, `identity_in_use`, `already_linked`, `rate_limited`. The
   provider's own text never reaches the app.
+- Every sign-in records the provider's picture URL on the identity (`avatar_url`, at
+  256 pixels: GitHub's `avatar_url`, Google's `picture`, Discord's avatar hash on
+  `cdn.discordapp.com`), only if it's HTTPS on one of the allowed hosts, else null.
 
 **Passkeys** (WebAuthn). Ceremonies take two calls: the first returns
 `{ flow_id, options }` (WebAuthn JSON for `@simplewebauthn/browser`), the second sends
@@ -297,6 +321,53 @@ recovery codes or connected provider is emailed to the account (Resend tag
 A second-step flow lasts 5 minutes and allows 5 wrong tries (the fifth ends it), on top of
 the per-account `mfa-user` limit. A desktop's sign-in (below) is approved from a browser
 that's signed in already, so it has no second step of its own.
+
+### Profile
+
+`users.name` is the display name; the picture is stored by Cloud (`user_avatars`), never
+hotlinked from a provider. `avatar_url` is absolute and versioned,
+`${CLOUD_URL}/v1/avatars/<user_id>?v=<hash>`, or null: the app then shows initials on a
+colour from the user id.
+
+| Method and path | Auth | Request | Response |
+|---|---|---|---|
+| `PATCH /me` | yes | `{ name }` | `{ user }` (as in `GET /me`); audited as `profile_renamed` |
+| `PUT /me/avatar` | yes | the raw image, `Content-Type: image/webp`, `image/png` or `image/jpeg` | `{ avatar_url }` |
+| `POST /me/avatar/from-provider` | yes | `{ provider }` | `{ avatar_url }`; `404 not_found` (not connected), `404 no_avatar`, `502 avatar_fetch_failed` |
+| `DELETE /me/avatar` | yes | | `{ ok: true }` |
+| `GET /avatars/:user_id` | – | | the image; `404 not_found` |
+| `DELETE /me` | yes | `{ email, code? \| passkey? }` | `{ ok: true }`, and the cookie cleared |
+
+- **Names** are trimmed (NFC) and 1 to 60 characters, with no control characters,
+  bidirectional overrides or isolates, or line separators (`400 bad_request`). A personal
+  org still named after its person follows a rename. Names from providers and email
+  addresses are cleaned to fit instead of refused.
+- **Uploads** are at most 200 KB (`413`), read as a stream and never past that; the type
+  comes from the magic bytes (`89 50 4E 47 0D 0A 1A 0A`, `FF D8 FF`, `RIFF…WEBP`) and must
+  match `Content-Type` (`400 bad_image`; other types `415`). The app resizes to a 256×256
+  WebP first.
+- **Copying a provider's picture** fetches the identity's stored `avatar_url` only if it's
+  HTTPS on `avatars.githubusercontent.com`, `lh3.googleusercontent.com` or
+  `cdn.discordapp.com` (no port, no credentials), with no redirects, a 5-second timeout,
+  an `image/*` content type and at most 200 KB (read as a stream), then checks it like an
+  upload. Nothing a client sends is fetched.
+- **`GET /avatars/:user_id`** needs no auth: teammates see pictures, and they're
+  low-sensitivity. It answers with the stored type, `Cache-Control: public,
+  max-age=31536000, immutable` (a new picture gets a new `v`), `X-Content-Type-Options:
+  nosniff`, `Content-Security-Policy: default-src 'none'` and
+  `Cross-Origin-Resource-Policy: cross-origin`.
+
+**Deleting the account** (`DELETE /me`) takes the account's email, typed again, and with
+2FA on a fresh check. It's refused with `409 sole_owner` while the account is the only
+owner of an org that has other members (make someone else owner first). Then, in one
+step: the personal org, and every org the account is alone in, are deleted, their
+machines unlinked (nameless tombstones, so a returning engine still hears it) and their
+relays told; the account leaves every other org (its grants and the invites it made go,
+and those orgs' logs get `member_left`); its pending desktop and pairing codes go; and the
+user row goes, with its devices, sessions, passkeys, authenticator, recovery codes,
+connected providers and picture. Its sessions close on every machine it could reach, the
+address gets an `account_deleted` email, and the audit keeps `account_deleted` with the
+user id only.
 
 ### Desktop sign-in (device authorization, RFC 8628)
 
@@ -453,7 +524,7 @@ All need a signed-in person (no API tokens).
 | `POST /orgs` | yes | `{ name }` | that org (role `owner`) |
 | `PATCH /orgs/:id` | owner/admin | `{ name }` | the org |
 | `DELETE /orgs/:id` | owner | | `{ ok: true }`; not a personal org (`403`); `409 org_not_empty` while it has machines |
-| `GET /orgs/:id/members` | member | | `[{ user_id, name, email, role, created_at, you }]`; `email` is `null` unless the caller is an owner or admin |
+| `GET /orgs/:id/members` | member | | `[{ user_id, name, email, avatar_url, role, created_at, you }]`; `email` is `null` unless the caller is an owner or admin |
 | `PATCH /orgs/:id/members/:user` | owner/admin | `{ role }` | the member |
 | `DELETE /orgs/:id/members/:user` | owner/admin, or the member themselves | | `{ ok: true }` |
 
@@ -466,14 +537,16 @@ every machine of the org.
 ### Invites
 
 A link, `<app>/invite/<token>`, single use, valid 7 days, carrying a role and any grants.
-Cloud keeps only the SHA-256 of `token`. Email invites wait for an email sender.
+Cloud keeps only the SHA-256 of `token`. With `email`, Cloud also emails the link there
+(an `invite` email naming the inviter, the org and the role); `emailed` says whether it
+went, and the invite stands either way.
 
 | Method and path | Who | Request | Response |
 |---|---|---|---|
-| `GET /orgs/:id/invites` | owner/admin | | `[{ id, role, grants, created_by_name, created_at, expires_at }]` (pending) |
-| `POST /orgs/:id/invites` | owner/admin | `{ role, grants?: [{ machine_id, target, permissions }] }` | `{ id, url, token, expires_at }` |
+| `GET /orgs/:id/invites` | owner/admin | | `[{ id, role, grants, created_by_name, created_by_avatar_url, created_at, expires_at }]` (pending) |
+| `POST /orgs/:id/invites` | owner/admin | `{ role, grants?: [{ machine_id, target, permissions }], email? }` | `{ id, url, token, expires_at, emailed }`; with `email` on a Cloud without a sender, `503 email_not_configured` |
 | `DELETE /orgs/:id/invites/:id` | owner/admin | | `{ ok: true }` |
-| `GET /invites/:token` | – | | `{ org: { id, name }, role, inviter: { name }, expires_at }` |
+| `GET /invites/:token` | – | | `{ org: { id, name }, role, inviter: { name, avatar_url }, expires_at }` |
 | `POST /invites/:token/accept` | a signed-in person | `{}` | `{ org: { id, name }, role }` |
 
 Only owners invite owners. Each grant's machine must be a linked machine of the org
@@ -564,8 +637,8 @@ anyway.
 
 `GET /orgs/:id/audit?since=<unix>&format=json|csv&limit=` (owner/admin), newest first:
 
-- `json`: `[{ id, at, action, user_id, user_name, device_id, device_name, machine_id,
-  target, ip, detail }]`.
+- `json`: `[{ id, at, action, user_id, user_name, user_avatar_url, device_id, device_name,
+  machine_id, target, ip, detail }]`.
 - `csv`: `text/csv` with those columns as a header row, CRLF line ends, RFC 4180 quoting,
   and a `'` before any field starting with `=`, `+`, `-`, `@`, a tab or CR (so a name can't
   become a spreadsheet formula).
@@ -581,7 +654,8 @@ Actions: `signed_up`, `signed_in`, `device_revoked`, `machine_paired`, `machine_
 `org_deleted`, `invite_created`, `invite_revoked`, `invite_accepted`,
 `member_role_changed`, `member_removed`, `member_left`, `grants_changed`,
 `service_account_created`, `service_account_deleted`, `api_token_created`,
-`api_token_revoked`, and `session_opened` (when a client socket is accepted). An org's log
+`api_token_revoked`, and `session_opened` (when a client socket is accepted). Account
+events: `profile_renamed`, `avatar_changed`, `avatar_removed`, `account_deleted`. An org's log
 shows the rows about that org; sign-ins and device revocations are account events, kept
 but not shown in org logs (a member's sign-ins would otherwise reach the admins of every
 org they're in).
@@ -931,29 +1005,32 @@ Where the plan left room, these are the choices, kept simple and standard:
 
 ## Deploying
 
-Nothing is deployed until the owner does this. The Worker serves `cloud.raptr.dev`; the web
-app (`app.raptr.dev`) is a separate static deploy from `web/apps/app`.
+Nothing is deployed until the owner does this. One Worker, `raptr-cloud`, serves
+`cloud.raptr.dev`: the web app (`web/apps/app`'s `build:web`, `dist-web/`, as static
+assets with a single-page fallback) and the API (`/v1/*` and `/health` reach the Worker
+first). One `wrangler deploy` from `web/apps/cloud` uploads both.
 
 **Owner checklist**
 
 1. A Cloudflare account with the `raptr.dev` zone on it.
 2. A D1 database: `pnpm --filter @raptr/cloud exec wrangler d1 create raptr-cloud`; put the
    printed `database_id` in `web/apps/cloud/wrangler.jsonc` and commit it (raptr.dev's is
-   there; the deploy refuses the all-zero placeholder). The deploy applies the migrations.
+   there; the deploy refuses the all-zero placeholder). The deploy applies the migrations
+   (`migrations/`, one file for 0.1).
 3. The signing key, made once and **backed up somewhere safe** (every linked machine pins
    it; losing or changing it means re-linking every machine):
    `pnpm --filter @raptr/cloud keygen | pnpm --filter @raptr/cloud exec wrangler secret put LINK_SIGNING_KEY`.
-4. Domains, attached by hand in the dashboard after the first deploy (never in
+4. The domain, attached by hand in the dashboard after the first deploy (never in
    `wrangler.jsonc`: the deploy token has no DNS rights): `cloud.raptr.dev` on the Worker
-   `raptr-cloud`, and `app.raptr.dev` on the web app's static-assets Worker `raptr-app`
-   (`web/apps/app/wrangler.jsonc`, deployed from `dist-web/` by the same workflow).
+   `raptr-cloud`.
 5. The GitHub environment `production` (deployments from `main` only) for
    `.github/workflows/cloud.yml`: the secret `CLOUDFLARE_API_TOKEN`, the Cloudflare token
    `gh-raptr-deploy` (account: Workers Scripts Write, Account Settings Read, D1 Write;
    zone `raptr.dev`: Zone Read, Workers Routes Write), and the variable
    `CLOUDFLARE_ACCOUNT_ID`. With both set, every push to `main` that touches
    `web/apps/cloud`, `web/apps/app` or `web/packages` checks, tests, applies the D1
-   migrations and deploys both Workers; "Run workflow" does it by hand.
+   migrations, builds the web app and deploys the Worker with it; "Run workflow" does it
+   by hand.
 6. A budget: Workers, Durable Objects (billed per request and per connected machine; idle
    machines hibernate) and D1.
 7. **Email** (required: accounts are email-based), through [Resend](https://resend.com):
@@ -992,14 +1069,17 @@ app (`app.raptr.dev`) is a separate static deploy from `web/apps/app`.
    Self-hosters use their own `CLOUD_URL` in those callback URLs. 2FA needs nothing more:
    authenticator secrets are sealed with a key derived from `LINK_SIGNING_KEY`.
 
-**Self-hosting:** the same steps on your own account and domains. Change `CLOUD_URL`,
-`APP_ORIGIN`, `RP_ID`, `EMAIL_FROM`, `EMAIL_REPLY_TO` and `database_id` in `wrangler.jsonc`, attach your
-domains, then set the app's Cloud URL
-setting to yours. Build the web app for your Cloud (its CSP names the Cloud origin):
-`VITE_RAPTR_CLOUD_URL=https://cloud.example.com pnpm --filter @raptr/app build:web`, and
-change the name in `web/apps/app/wrangler.jsonc`. Raptr Cloud is AGPL-3.0.
+**Self-hosting:** the same steps on your own account and domain. Change `CLOUD_URL`,
+`APP_ORIGIN` (the same origin), `RP_ID`, `EMAIL_FROM`, `EMAIL_REPLY_TO` and `database_id`
+in `wrangler.jsonc`, and build the web app for your Cloud before deploying (its CSP and
+API calls name that origin):
+`VITE_RAPTR_CLOUD_URL=https://cloud.example.com pnpm --filter @raptr/app build:web`. Attach
+your domain, then set the desktop app's Cloud URL setting to yours. Raptr Cloud is
+AGPL-3.0.
 
 **Locally:** copy `web/apps/cloud/.dev.vars.example` to `.dev.vars`, fill in a key, and run
-`pnpm cloud` (wrangler dev on `http://localhost:8787`, with a local D1:
-`pnpm --filter @raptr/cloud exec wrangler d1 migrations apply DB --local` first). Sign-in
-emails appear in its log (`[raptr email]`) rather than being sent.
+`pnpm cloud`: it builds the web app for `http://localhost:8787`, then wrangler dev serves
+the app and the API there, as in production, with a local D1
+(`pnpm --filter @raptr/cloud exec wrangler d1 migrations apply DB --local` first). Sign-in
+emails appear in its log (`[raptr email]`) rather than being sent. The Vite dev server
+(`pnpm app`, `http://localhost:5173`) can use the same Cloud through CORS.

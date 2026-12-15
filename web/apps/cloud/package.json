@@ -3,9 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Raptr Cloud (cloud.raptr.dev): accounts, pairing and the remote-access relay.",
+  "description": "Raptr Cloud (cloud.raptr.dev): the web app's host, accounts, pairing and the remote-access relay.",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "VITE_RAPTR_CLOUD_URL=http://localhost:8787 pnpm --filter @raptr/app build:web && wrangler dev",
     "build": "wrangler deploy --dry-run --outdir dist",
     "check": "tsc --noEmit",
     "test": "vitest run",

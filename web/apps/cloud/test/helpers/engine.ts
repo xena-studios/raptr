@@ -47,7 +47,7 @@ export async function openClient(user: User, machine: Machine): Promise<Socket> 
     });
   return mustOpen(`/v1/machines/${machine.id}/session`, {
     cookie: user.api.cookie ?? "",
-    origin: "https://app.raptr.dev",
+    origin: "https://cloud.raptr.dev",
     "cf-connecting-ip": user.api.ip,
   });
 }

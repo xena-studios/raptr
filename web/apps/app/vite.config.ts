@@ -13,14 +13,16 @@ const version: string = JSON.parse(
 ).version;
 
 /**
- * The web app for app.raptr.dev (`build:web`, `--mode web`): its strict CSP (scripts from
- * itself only; connections to the Raptr Cloud origin only), the PWA's manifest and
- * shell-only service worker, `_headers` for the static host, and copies of index.html at
- * /pair, /device, /signin and /signin/email so links from outside load on any static host, and as
- * 404.html for /invite/<token> (hosts that serve it for unknown paths; Cloudflare's
- * single-page fallback serves index.html anyway).
+ * The web app (`build:web`, `--mode web`), served by Raptr Cloud's Worker from its own
+ * origin (cloud.raptr.dev; web/apps/cloud/wrangler.jsonc): its strict CSP (scripts from
+ * itself only; connections to itself only, the WebSocket included), the PWA's manifest and
+ * shell-only service worker, and `_headers` for the static assets. Every page the app has
+ * (/signin, /device, /pair, /invite/<token>, …) is index.html: the Worker's single-page
+ * fallback serves it for any path that isn't a file.
  */
 function webApp(cloudUrl: string): Plugin {
+  // The app and the API share an origin. 'self' covers the API; the WebSocket is named
+  // as well, for browsers whose 'self' doesn't match ws: and wss:.
   const cloud = new URL(cloudUrl);
   const ws = `${cloud.protocol === "https:" ? "wss:" : "ws:"}//${cloud.host}`;
   const csp = [
@@ -31,7 +33,7 @@ function webApp(cloudUrl: string): Plugin {
     "font-src 'self'",
     "worker-src 'self' blob:",
     "manifest-src 'self'",
-    `connect-src ${cloud.origin} ${ws}`,
+    `connect-src 'self' ${ws}`,
     "base-uri 'self'",
     "form-action 'self'",
     "object-src 'none'",
@@ -52,7 +54,7 @@ function webApp(cloudUrl: string): Plugin {
     <link rel="apple-touch-icon" href="/pwa/apple-touch-icon.png" />`,
       );
     },
-    generateBundle(_options, bundle) {
+    generateBundle() {
       const emit = (fileName: string, source: string) =>
         this.emitFile({ type: "asset", fileName, source });
       emit(
@@ -92,11 +94,6 @@ function webApp(cloudUrl: string): Plugin {
         "_headers",
         `/*\n  Content-Security-Policy: ${csp}; frame-ancestors 'none'\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  Permissions-Policy: camera=(), microphone=(), geolocation=()\n/sw.js\n  Cache-Control: no-cache\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n`,
       );
-      const index = bundle["index.html"];
-      if (index && index.type === "asset")
-        for (const page of ["pair", "device", "signin", "signin/email"])
-          emit(`${page}/index.html`, String(index.source));
-      if (index && index.type === "asset") emit("404.html", String(index.source));
     },
   };
 }
@@ -126,7 +123,7 @@ export default defineConfig(({ mode }) => {
     server: { port: 5173, strictPort: true },
     envPrefix: ["VITE_", "TAURI_ENV_"],
     build: {
-      // The web app has its own folder, deployed to app.raptr.dev on its own.
+      // The web app has its own folder, which Raptr Cloud's Worker serves.
       outDir: web ? "dist-web" : "dist",
       // The oldest web views Raptr supports: WebView2 (Chromium) and Safari 15.4 (macOS
       // 12.3+); the web app asks the same of browsers (iOS 15.4+).

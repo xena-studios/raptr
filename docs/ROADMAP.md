@@ -196,7 +196,7 @@ Per-device tokens, roles and per-server grants checked in the engine
 ([0005](decisions/0005-organisations.md)), chunked files; `raptr serve` as a system
 service; SSH remote; Raptr Cloud ([0002](decisions/0002-link-and-tunnel.md)): accounts,
 passkeys, pairing, organisations, audit log, API tokens; the same React app on the web
-(`app.raptr.dev`, `websocket` transport, separate from the Astro site:
+(`cloud.raptr.dev`, `websocket` transport, separate from the Astro site:
 [0004](decisions/0004-website-and-web-app.md)) and phones (installable first; Tauri
 mobile or Capacitor only when push needs it); a live demo on raptr.dev from the fake
 engine; move servers between machines; push notifications; status pages; org templates.

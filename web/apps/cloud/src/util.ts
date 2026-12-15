@@ -165,6 +165,11 @@ export const LIMITS = {
   emailTarget: { bucket: "email-target", max: 5, window: 3600 },
   /** Authenticator and recovery codes per account: signing in, and changing 2FA. */
   mfaUser: { bucket: "mfa-user", max: 10, window: 600 },
+  /** Profile changes per account: the name, and pictures (uploaded or copied from a
+   *  provider). */
+  profile: { bucket: "profile", max: 30, window: 3600 },
+  /** Invites sent by email, per account (each address also counts as `emailTarget`). */
+  inviteEmail: { bucket: "invite-email", max: 20, window: 3600 },
 } satisfies Record<string, Limit>;
 
 /** Throws 429 if `limit` for `who` is already full, without counting a hit. */

@@ -3,16 +3,28 @@
 // trade the code, and how to read who they are from its profile API.
 
 import type { Env } from "./env.ts";
+import { providerAvatarUrl } from "./profile.ts";
 import { normalizeEmail } from "./util.ts";
 
 export const PROVIDERS = ["github", "google", "discord"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
-/** Who the provider says signed in. `email` only when the provider says it's verified. */
+/** Who the provider says signed in. `email` only when the provider says it's verified;
+ *  `avatar` a 256-pixel picture on the provider's image host, if they have one. */
 export interface Profile {
   subject: string;
   name: string;
   email: string | null;
+  avatar: string | null;
+}
+
+/** A picture URL at 256 pixels, if it's on an allowed host. */
+function sized(url: unknown, size: (u: URL) => void): string | null {
+  const ok = providerAvatarUrl(url);
+  if (!ok) return null;
+  const u = new URL(ok);
+  size(u);
+  return u.toString();
 }
 
 interface ProviderInfo {
@@ -47,11 +59,12 @@ export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
     scope: "read:user user:email",
     async profile(token) {
       const headers = { "User-Agent": UA, Accept: "application/vnd.github+json" };
-      const user = await getJson<{ id: number; login: string; name: string | null }>(
-        "https://api.github.com/user",
-        token,
-        headers,
-      );
+      const user = await getJson<{
+        id: number;
+        login: string;
+        name: string | null;
+        avatar_url?: string;
+      }>("https://api.github.com/user", token, headers);
       const emails = await getJson<{ email: string; primary: boolean; verified: boolean }[]>(
         "https://api.github.com/user/emails",
         token,
@@ -63,6 +76,7 @@ export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
         subject: String(user.id),
         name: user.name || user.login,
         email: lower(primary?.email),
+        avatar: sized(user.avatar_url, (u) => u.searchParams.set("s", "256")),
       };
     },
   },
@@ -78,10 +92,19 @@ export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
         name?: string;
         email?: string;
         email_verified?: boolean;
+        picture?: string;
       }>("https://openidconnect.googleapis.com/v1/userinfo", token);
       if (!u.sub) throw new Error("google: no sub");
       const email = u.email_verified === true ? lower(u.email) : null;
-      return { subject: u.sub, name: u.name || email?.split("@")[0] || "Google user", email };
+      return {
+        subject: u.sub,
+        name: u.name || email?.split("@")[0] || "Google user",
+        email,
+        // Google sizes by a suffix: …=s96-c.
+        avatar: sized(u.picture, (x) => {
+          x.pathname = `${x.pathname.replace(/=s\d+(-c)?$/, "")}=s256-c`;
+        }),
+      };
     },
   },
   discord: {
@@ -96,12 +119,19 @@ export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
         global_name?: string | null;
         email?: string | null;
         verified?: boolean;
+        avatar?: string | null;
       }>("https://discord.com/api/users/@me", token, { "User-Agent": UA });
       if (!u.id) throw new Error("discord: no id");
+      // Discord gives a hash; the picture is on its CDN (a still PNG, even when animated).
+      const avatar =
+        typeof u.avatar === "string" && /^(a_)?[0-9a-f]{32}$/.test(u.avatar) && /^\d+$/.test(u.id)
+          ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=256`
+          : null;
       return {
         subject: u.id,
         name: u.global_name || u.username,
         email: u.verified === true ? lower(u.email) : null,
+        avatar: providerAvatarUrl(avatar),
       };
     },
   },

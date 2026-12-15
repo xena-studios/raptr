@@ -8,6 +8,20 @@ export interface FakeProfile {
   name?: string;
   email?: string;
   verified?: boolean;
+  /** GitHub's avatar_url, Google's picture, or (Discord) the avatar hash. */
+  avatar?: string;
+}
+
+/** Answers for picture URLs (by exact URL), and every URL fetched that isn't a provider
+ *  API: the tests check nothing else is ever reached. */
+export const images = new Map<string, () => Response>();
+export const fetchedImages: string[] = [];
+
+/** A tiny valid-looking PNG (its signature and an IHDR), `size` bytes long. */
+export function pngBytes(size = 64): Uint8Array<ArrayBuffer> {
+  const b = new Uint8Array(size);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  return b;
 }
 
 /** What each provider answers for the next code exchange (by code). */
@@ -32,8 +46,6 @@ function providerOfToken(url: string): string | null {
 /** Access tokens handed out, to the profile they read. */
 const tokens = new Map<string, FakeProfile>();
 
-const real = globalThis.fetch;
-
 export function installProviders(): void {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init);
@@ -53,7 +65,12 @@ export function installProviders(): void {
     const p = tokens.get(auth);
     if (url === "https://api.github.com/user") {
       if (!p || !req.headers.get("user-agent")) return json({ message: "Bad" }, 401);
-      return json({ id: Number(p.subject), login: p.name ?? "octo", name: p.name ?? null });
+      return json({
+        id: Number(p.subject),
+        login: p.name ?? "octo",
+        name: p.name ?? null,
+        ...(p.avatar ? { avatar_url: p.avatar } : {}),
+      });
     }
     if (url === "https://api.github.com/user/emails") {
       if (!p) return json({ message: "Bad" }, 401);
@@ -73,6 +90,7 @@ export function installProviders(): void {
         name: p.name,
         email: p.email,
         email_verified: p.verified ?? true,
+        ...(p.avatar ? { picture: p.avatar } : {}),
       });
     }
     if (url === "https://discord.com/api/users/@me") {
@@ -83,9 +101,15 @@ export function installProviders(): void {
         global_name: p.name ?? null,
         email: p.email ?? null,
         verified: p.verified ?? true,
+        avatar: p.avatar ?? null,
       });
     }
-    return real(input, init);
+    // Anything else is a picture (or an attempt to reach somewhere it shouldn't): never
+    // the real network.
+    fetchedImages.push(url);
+    const image = images.get(url);
+    if (image) return image();
+    return new Response("not found", { status: 404 });
   });
 }
 

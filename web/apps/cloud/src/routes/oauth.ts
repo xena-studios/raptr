@@ -40,6 +40,7 @@ import {
   type Provider,
   providerEnabled,
 } from "../oauth.ts";
+import { fetchProviderAvatar, newAccountName, saveAvatar } from "../profile.ts";
 import { sameText } from "../totp.ts";
 import {
   ApiError,
@@ -160,6 +161,7 @@ oauthRoutes.get("/oauth/:provider/callback", async (c) => {
     provider: s.provider,
     subject: profile.subject,
     email: profile.email,
+    avatar: profile.avatar,
   };
   /** Whether the account has a (different) account at this provider connected already. */
   const hasOne = async (userId: string) =>
@@ -186,9 +188,9 @@ oauthRoutes.get("/oauth/:provider/callback", async (c) => {
     userId = known.user_id;
     await db
       .prepare(
-        "UPDATE identities SET last_used_at = ?, email = coalesce(?, email) WHERE provider = ? AND subject = ?",
+        "UPDATE identities SET last_used_at = ?, email = coalesce(?, email), avatar_url = ? WHERE provider = ? AND subject = ?",
       )
-      .bind(now(), profile.email, s.provider, profile.subject)
+      .bind(now(), profile.email, profile.avatar, s.provider, profile.subject)
       .run();
   } else {
     // An account is its email: without one the provider has verified, there's no account
@@ -204,19 +206,28 @@ oauthRoutes.get("/oauth/:provider/callback", async (c) => {
     } else {
       userId = newId("usr");
       orgId = newId("org");
-      const name = profile.name.trim().slice(0, 100) || profile.email.split("@")[0] || "Raptr user";
+      const name = newAccountName(profile.name, profile.email);
       try {
         await db.batch([
           ...newAccount(c, { userId, orgId, name, email: profile.email }),
           db
             .prepare(
-              "INSERT INTO identities (provider, subject, user_id, email, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?)",
+              "INSERT INTO identities (provider, subject, user_id, email, avatar_url, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             )
-            .bind(s.provider, profile.subject, userId, profile.email, now(), now()),
+            .bind(s.provider, profile.subject, userId, profile.email, profile.avatar, now(), now()),
         ]);
       } catch {
         // The same email or identity signed up a moment ago: try again.
         return back(s.origin, { error: "expired" });
+      }
+      // A new account starts with a copy of the provider's picture (best effort).
+      if (profile.avatar) {
+        try {
+          const img = await fetchProviderAvatar(profile.avatar);
+          await saveAvatar(c.env, userId, img.bytes, img.type);
+        } catch {
+          // No picture: the app shows initials.
+        }
       }
     }
   }
