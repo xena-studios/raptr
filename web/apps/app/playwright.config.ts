@@ -2,7 +2,8 @@
 // and Linux) and Chromium (WebView2 on Windows).
 import { defineConfig, devices } from "@playwright/test";
 
-const port = 5199;
+// `RAPTR_E2E_PORT` runs a second copy alongside (another checkout's dev server).
+const port = Number(process.env.RAPTR_E2E_PORT) || 5199;
 const perf = /perf\.spec\.ts$/;
 const webkit = { ...devices["Desktop Safari"], viewport: { width: 1180, height: 760 } };
 const chromium = { ...devices["Desktop Chrome"], viewport: { width: 1180, height: 760 } };
