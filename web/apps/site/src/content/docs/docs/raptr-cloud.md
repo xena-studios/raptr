@@ -4,7 +4,7 @@ description: Reach your machines from any browser or your phone, with no ports t
 ---
 
 Raptr Cloud lets you manage your servers from anywhere: the web app at
-[app.raptr.dev](https://app.raptr.dev), your phone, or the Raptr app on another computer.
+[cloud.raptr.dev](https://cloud.raptr.dev), your phone, or the Raptr app on another computer.
 Your machines connect **out** to Raptr Cloud, so there's nothing to open on your router,
 and everything between you and a machine is **end-to-end encrypted**.
 
@@ -15,7 +15,7 @@ without an account at all (see [Your servers on another machine](/docs/other-mac
 
 Raptr Cloud has no passwords. Your account is your **email**.
 
-- **In a browser or on your phone:** open [app.raptr.dev](https://app.raptr.dev), type your
+- **In a browser or on your phone:** open [cloud.raptr.dev](https://cloud.raptr.dev), type your
   email and choose **Continue with email**. We email you a link; open it and you're in.
   The first time, the link makes your account. Where a Raptr Cloud offers them, you can
   also **Continue with GitHub**, **Google** or **Discord** (with a verified email there:
@@ -90,7 +90,7 @@ forwards sealed messages.
   on a machine. It can't pretend to be a machine you've connected to before either: your
   device remembers each machine's key and refuses a different one.
 - **It can see** who connects to which machine and when, how much is sent, and your
-  account: your name, email if you gave one, your devices' names, your passkeys' public
+  account: your name, email and picture, your devices' names, your passkeys' public
   keys, which GitHub, Google or Discord accounts you connected, and your authenticator
   secret, sealed (never your passwords anywhere, or anything that would let it sign in as
   you on its own).
@@ -99,6 +99,9 @@ forwards sealed messages.
   own, and your machine would accept it. Encryption protects you from a relay that's
   logged or broken into, not from one that's turned against you. If that matters to you,
   run your own (below), or use SSH.
+
+What we keep, for how long, and your rights are in the [Privacy Policy](/privacy/); using
+Raptr Cloud is covered by the [Terms of Service](/terms/).
 
 ## Running your own
 
@@ -111,14 +114,13 @@ D1). To run your own:
 2. Point each Raptr app at it: **Settings → Raptr Cloud → Advanced → Raptr Cloud's
    address**. Changing it signs you out of the old one. On a server, link it with
    `raptr link --cloud https://cloud.example.com`.
-3. For the web app, build it for your Cloud, so its security policy allows it:
-   `VITE_RAPTR_CLOUD_URL=https://cloud.example.com pnpm --filter @raptr/app build:web`,
-   then serve `web/apps/app/dist-web` from your app domain.
+3. The web app comes with it: the same Worker serves it at your Cloud's address, so
+   there's no second domain to set up.
 
 ## Questions
 
 **Does it slow my servers down?** No: players still connect straight to your server.
 Raptr Cloud only carries what you do in the app.
 
-**Can I use it on my phone?** Yes. Open [app.raptr.dev](https://app.raptr.dev) and add it
+**Can I use it on my phone?** Yes. Open [cloud.raptr.dev](https://cloud.raptr.dev) and add it
 to your home screen (Share → Add to Home Screen on iPhone, the menu's Install on Android).

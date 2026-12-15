@@ -50,7 +50,7 @@ export default defineConfig({
       },
       social: [{ icon: "github", label: "Source code", href: "https://github.com/xena-studios/raptr" }],
       editLink: { baseUrl: "https://github.com/xena-studios/raptr/edit/main/web/apps/site/" },
-      plugins: [starlightLinksValidator({ exclude: ["/", "/download", "/download/", "/pricing", "/blog", "/blog/**", "/features", "/privacy", "/legal", "/install.sh"] })],
+      plugins: [starlightLinksValidator({ exclude: ["/", "/download", "/download/", "/pricing", "/blog", "/blog/**", "/features", "/privacy", "/privacy/", "/terms", "/terms/", "/legal", "/legal/", "/install.sh"] })],
       sidebar: [
         {
           label: "Getting started",

@@ -1,13 +1,42 @@
 ---
+// /legal/: the way in to the Privacy Policy and the Terms of Service (Raptr Cloud's
+// sign-in screens and the OAuth consent screens link here), then the licence and marks.
+import Arrow from "../components/Arrow.astro";
 import { REPO_URL } from "../data/release";
 import Base from "../layouts/Base.astro";
+
+const docs: [string, string, string][] = [
+  ["/privacy/", "Privacy Policy", "What the app, this website and Raptr Cloud collect, why, how long it's kept, and your rights."],
+  ["/terms/", "Terms of Service", "The terms for using Raptr Cloud and this website, alongside the software's AGPL-3.0 licence."],
+];
 ---
 
-<Base title="Licence and marks" description="Raptr is free software under the GNU AGPL-3.0. The Raptr name and logos are Xena Studios marks. Fonts, game names and icons, and third-party services.">
-  <article class="wrap pt-14 pb-8 sm:pt-20">
-    <h1 class="h-page">Licence and marks</h1>
-    <div class="prose mt-8">
-      <h2>The code: GNU AGPL-3.0</h2>
+<Base
+  title="Legal"
+  description="Raptr's Privacy Policy and Terms of Service, the GNU AGPL-3.0 licence, the Raptr name and logos, fonts, game names and third-party services."
+>
+  <article class="wrap pt-14 pb-20 sm:pt-20">
+    <h1 class="h-page">Legal</h1>
+    <p class="lede mt-5">The policies for Raptr Cloud and this website, and the licence that keeps Raptr open source.</p>
+
+    <ul class="mt-10 grid max-w-4xl gap-4 sm:grid-cols-2">
+      {
+        docs.map(([href, title, text]) => (
+          <li>
+            <a href={href} class="card group flex h-full flex-col gap-2 p-6 no-underline hover:border-text-muted">
+              <span class="flex items-center gap-2 text-xl font-bold text-text">
+                {title}
+                <Arrow class="text-accent transition-transform group-hover:translate-x-0.5" />
+              </span>
+              <span class="text-[0.9375rem] text-text-muted">{text}</span>
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+
+    <div class="prose mt-14">
+      <h2 id="licence">The code: GNU AGPL-3.0</h2>
       <p>
         Raptr is free and open source under the <a href={`${REPO_URL}/blob/main/LICENSE`}>GNU Affero General Public License v3.0</a>.
         You can use it, study it, change it and share it. If you share a modified version, or run one as a service for other
@@ -15,20 +44,20 @@ import Base from "../layouts/Base.astro";
       </p>
       <p>Contributions are accepted under the Developer Certificate of Origin (every commit signed off).</p>
 
-      <h2>The name and logos</h2>
+      <h2 id="marks">The name and logos</h2>
       <p>
         The licence covers the code, not the brand. “Raptr”, the RAPTR wordmark and the Raptr logo are marks of Xena
         Studios. Forks are welcome; please give yours its own name and icon so people can tell them apart. You may use the
         logos unmodified to refer to Raptr (in articles, videos, listings and links).
       </p>
 
-      <h2>Fonts</h2>
+      <h2 id="fonts">Fonts</h2>
       <p>
         This site and the app use Hanken Grotesk and JetBrains Mono, both under the SIL Open Font License 1.1, served from
         raptr.dev.
       </p>
 
-      <h2>Games, icons and other services</h2>
+      <h2 id="third-parties">Games, icons and other services</h2>
       <p>
         Game names, logos and icons in the server library belong to their owners and are shown only to say which games
         Raptr can host. Raptr isn't affiliated with or endorsed by them. Minecraft is a trademark of Mojang AB; Steam is a
@@ -36,12 +65,12 @@ import Base from "../layouts/Base.astro";
         products and services, with their own terms.
       </p>
       <p>
-        The server library's egg files carry their own licences and credits, listed with each entry in the
+        The server library's egg files carry their own licences and credits, listed with each entry in the{" "}
         <a href={REPO_URL}>repository</a>.
       </p>
 
-      <h2>Website content</h2>
-      <p>&copy; Xena Studios. Questions: <a href="mailto:hello@raptr.dev">hello@raptr.dev</a>.</p>
+      <h2 id="contact">Website content and contact</h2>
+      <p>&copy; Xena Studios. Questions: <a href="mailto:support@raptr.dev">support@raptr.dev</a>.</p>
     </div>
   </article>
 </Base>
