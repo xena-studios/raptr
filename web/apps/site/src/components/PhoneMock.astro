@@ -1,0 +1,95 @@
+---
+// The web app on a phone: a server on a machine reached through Raptr Cloud, with
+// its console. Drawn in HTML and CSS from the app's own server page (on phones the
+// sidebar is a drawer). Decorative to assistive tech; the figure's label says what
+// it shows.
+interface Props {
+  class?: string;
+}
+const { class: className } = Astro.props;
+
+const lines: [time: string, text: string, tone?: "dim" | "ok"][] = [
+  ["21:40:12", "jo joined the game"],
+  ["21:40:31", "<jo> is the event still on?"],
+  ["21:41:02", "<sam> yes! arena opens at 22:00"],
+  ["21:45:00", "Saving the game", "dim"],
+  ["21:45:01", "Saved the game", "ok"],
+];
+---
+
+<figure
+  class:list={["mx-auto w-full max-w-[19rem]", className]}
+  role="img"
+  aria-label="Raptr on a phone: the Lobby server on hetzner-1, reached through Raptr Cloud, running with 38 of 200 players, its Stop and Restart buttons, and the live console, end-to-end encrypted."
+>
+  <div aria-hidden="true" class="rounded-[2.25rem] border border-rule bg-raised p-2 shadow-2xl select-none">
+    <div class="overflow-hidden rounded-[1.75rem] border border-rule bg-bg">
+      <div class="flex items-center justify-between px-5 pt-2.5 pb-1 font-mono text-[0.6875rem] text-text-muted">
+        <span>21:46</span>
+        <span class="h-4 w-16 rounded-full bg-sunken"></span>
+        <span>5G</span>
+      </div>
+      <div class="flex items-center gap-3 border-b border-rule px-4 py-3">
+        <span class="flex flex-col gap-[3px]">
+          <span class="h-[2px] w-4 bg-text"></span>
+          <span class="h-[2px] w-4 bg-text"></span>
+          <span class="h-[2px] w-4 bg-text"></span>
+        </span>
+        <span class="min-w-0">
+          <span class="flex items-baseline gap-2">
+            <span class="truncate text-base font-bold">Lobby</span>
+            <span class="chip text-[0.6875rem] text-ok">RUNNING</span>
+          </span>
+          <span class="block truncate font-mono text-[0.6875rem] text-text-muted">hetzner-1 · Raptr Cloud</span>
+        </span>
+      </div>
+      <div class="px-4 pt-3">
+        <dl class="grid grid-cols-3 gap-2 font-mono text-[0.6875rem] text-text-muted">
+          <div><dt>PLAYERS</dt><dd class="text-[0.75rem] text-text">38/200</dd></div>
+          <div><dt>CPU</dt><dd class="text-[0.75rem] text-text">22%</dd></div>
+          <div><dt>MEMORY</dt><dd class="text-[0.75rem] text-text">5.1 GB</dd></div>
+        </dl>
+        <div class="mt-3 grid grid-cols-2 gap-2 font-mono text-[0.6875rem] tracking-wider">
+          <span class="rounded-sm bg-accent py-2 text-center font-medium text-on-accent">STOP</span>
+          <span class="rounded-sm border border-rule py-2 text-center">RESTART</span>
+        </div>
+        <div class="mt-3 flex gap-4 overflow-hidden border-b border-rule font-mono text-[0.6875rem] tracking-wider whitespace-nowrap">
+          <span class="border-b-2 border-accent pb-2 text-text">CONSOLE</span>
+          <span class="pb-2 text-text-muted">PLAYERS</span>
+          <span class="pb-2 text-text-muted">FILES</span>
+          <span class="pb-2 text-text-muted">BACKUPS</span>
+        </div>
+      </div>
+      <div class="p-3">
+        <div class="term overflow-hidden px-3 py-2.5 text-[0.6875rem] leading-[1.8]">
+          {
+            lines.map(([time, text, tone]) => (
+              <div class="truncate">
+                <span class="text-terminal-dim">{time} </span>
+                <span class:list={[tone === "dim" && "text-terminal-dim", tone === "ok" && "phone-ok"]}>{text}</span>
+              </div>
+            ))
+          }
+          <div class="mt-1.5 flex items-center gap-1.5 border-t border-terminal-rule pt-2">
+            <span class="phone-accent">&gt;</span>
+            <span class="truncate">say arena opens in 15 minutes</span>
+          </div>
+        </div>
+        <p class="mt-2.5 text-center font-mono text-[0.6875rem] tracking-wider text-text-muted uppercase">
+          End-to-end encrypted
+        </p>
+      </div>
+      <div class="flex justify-center pt-1 pb-2"><span class="h-1 w-24 rounded-full bg-rule"></span></div>
+    </div>
+  </div>
+</figure>
+
+<style>
+  /* Inside the terminal (always dark), the Console's colours. */
+  .phone-ok {
+    color: #66da85;
+  }
+  .phone-accent {
+    color: #f05653;
+  }
+</style>

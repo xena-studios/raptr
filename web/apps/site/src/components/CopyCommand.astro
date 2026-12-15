@@ -10,7 +10,7 @@ const { command, label = "Copy the command", class: className } = Astro.props;
 ---
 
 <div class:list={["term flex items-center gap-3 py-2.5 pr-2.5 pl-4", className]} data-copy-root>
-  <code class="min-w-0 flex-1 overflow-x-auto whitespace-nowrap"><span class="text-[#8c8584] select-none">$ </span>{command}</code>
+  <code class="min-w-0 flex-1 overflow-x-auto whitespace-nowrap" tabindex="0"><span class="text-[#8c8584] select-none">$ </span>{command}</code>
   <button
     type="button"
     class="copy-btn hidden shrink-0 rounded-sm border border-terminal-rule px-2.5 py-1.5 font-mono text-[0.6875rem] tracking-wider text-terminal-text hover:border-terminal-dim"

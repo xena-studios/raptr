@@ -17,7 +17,7 @@ const fmt = date.toLocaleDateString("en-GB", { day: "numeric", month: "long", ye
   <article class="wrap pt-14 pb-8 sm:pt-20">
     <header class="max-w-[68ch]">
       <a href="/blog/" class="kicker no-underline hover:text-text">Blog</a>
-      <h1 class="mt-4 text-[clamp(2.1rem,5vw,3.25rem)] leading-[1.08] font-bold">{post.data.title}</h1>
+      <h1 class="h-page mt-4">{post.data.title}</h1>
       <p class="mt-4 font-mono text-xs tracking-wide text-text-muted uppercase">
         <time datetime={date.toISOString().slice(0, 10)}>{fmt}</time> · {post.data.author}
       </p>

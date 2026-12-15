@@ -1,0 +1,18 @@
+---
+// A small arrow after a link's words (→ by default, ↓ for downloads). Decorative.
+interface Props {
+  dir?: "right" | "down";
+  class?: string;
+}
+const { dir = "right", class: className } = Astro.props;
+---
+
+<svg class:list={["size-3.5 shrink-0", className]} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+  {
+    dir === "right" ? (
+      <path d="M2 8h11M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" />
+    ) : (
+      <path d="M8 2v11M4 9l4 4 4-4" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" />
+    )
+  }
+</svg>

@@ -34,18 +34,18 @@ const groups: { title: string; links: [string, string][] }[] = [
 ];
 ---
 
-<footer class="mt-24 border-t border-rule bg-sunken">
-  <div class="wrap grid gap-10 py-14 md:grid-cols-[1.4fr_repeat(3,1fr)]">
+<footer class="mt-0 border-t border-rule">
+  <div class="wrap grid gap-10 py-14 md:grid-cols-[1.3fr_repeat(3,1fr)]">
     <div class="max-w-xs">
       <a href="/" class="inline-flex text-text" aria-label="Raptr home"><Logo class="h-5 w-auto" /></a>
       <p class="mt-4 text-[0.9375rem] text-text-muted">
-        Game servers on your own computer. Free and open source under the AGPL-3.0.
+        Game servers on your computer, your other machines and your phone. Free and open source under the AGPL-3.0.
       </p>
     </div>
     {
       groups.map((g) => (
         <nav aria-label={g.title}>
-          <h2 class="kicker">{g.title}</h2>
+          <p class="kicker">{g.title}</p>
           <ul class="mt-4 space-y-2.5 text-[0.9375rem]">
             {g.links.map(([href, label]) => (
               <li>

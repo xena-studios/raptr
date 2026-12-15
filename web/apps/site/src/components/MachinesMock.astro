@@ -1,0 +1,79 @@
+---
+// The app's sidebar with servers on three machines: this computer, one reached over
+// SSH and one through Raptr Cloud. Drawn in HTML and CSS from the app's own sidebar
+// (machine groups, each with how it's reached). Decorative to assistive tech; the
+// figure's label says what it shows.
+import { Image } from "astro:assets";
+import paper from "../assets/games/minecraft--paper.png";
+import factorio from "../assets/games/standalone--factorio.png";
+import valheim from "../assets/games/steam--valheim.png";
+
+interface Props {
+  class?: string;
+}
+const { class: className } = Astro.props;
+
+type Server = { name: string; icon: ImageMetadata; state: "RUNNING" | "STOPPED"; players?: string };
+const machines: { name: string; via: string; servers: Server[] }[] = [
+  { name: "This Mac", via: "This computer", servers: [{ name: "Survival SMP", icon: paper, state: "RUNNING", players: "3/20" }] },
+  {
+    name: "home-lab",
+    via: "SSH",
+    servers: [
+      { name: "Modded", icon: paper, state: "RUNNING", players: "5/12" },
+      { name: "Valheim", icon: valheim, state: "RUNNING", players: "2/10" },
+    ],
+  },
+  {
+    name: "hetzner-1",
+    via: "Raptr Cloud",
+    servers: [
+      { name: "Lobby", icon: paper, state: "RUNNING", players: "38/200" },
+      { name: "Factorio", icon: factorio, state: "STOPPED" },
+    ],
+  },
+];
+---
+
+<figure
+  class:list={["overflow-hidden rounded-lg border border-rule bg-raised shadow-xl", className]}
+  role="img"
+  aria-label="Raptr's sidebar with servers on three machines: Survival SMP on this Mac; Modded and Valheim on home-lab, reached over SSH; Lobby and Factorio on hetzner-1, reached through Raptr Cloud."
+>
+  <div aria-hidden="true" class="select-none">
+    <div class="flex h-9 items-center gap-2 border-b border-rule px-3.5">
+      <span class="size-3 rounded-full bg-rule"></span>
+      <span class="size-3 rounded-full bg-rule"></span>
+      <span class="size-3 rounded-full bg-rule"></span>
+      <span class="ml-auto font-mono text-[0.6875rem] tracking-wider text-text-muted">RAPTR</span>
+    </div>
+    <div class="space-y-4 p-3 sm:p-4">
+      {
+        machines.map((m) => (
+          <div>
+            <div class="flex items-baseline justify-between gap-3 px-2 pb-1.5">
+              <span class="truncate text-[0.8125rem] font-bold">{m.name}</span>
+              <span class="flex shrink-0 items-center gap-1.5 font-mono text-[0.6875rem] tracking-wider text-text-muted uppercase">
+                <span class="size-1.5 rounded-full bg-ok" />
+                {m.via}
+              </span>
+            </div>
+            <ul class="space-y-0.5">
+              {m.servers.map((s) => (
+                <li class="flex items-center gap-2.5 rounded-sm px-2 py-1.5">
+                  <Image src={s.icon} alt="" width={24} height={24} densities={[1, 2]} class="size-6 shrink-0 rounded-sm" />
+                  <span class="min-w-0 flex-1 truncate text-sm font-semibold">{s.name}</span>
+                  {s.players && <span class="hidden font-mono text-[0.6875rem] text-text-muted xs:inline">{s.players}</span>}
+                  <span class:list={["chip text-[0.6875rem]", s.state === "RUNNING" ? "text-ok" : "text-text-muted"]}>{s.state}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      }
+      <p class="rounded-sm border border-dashed border-rule px-2 py-2 text-center font-mono text-[0.6875rem] tracking-wider text-text-muted">
+        + ADD A MACHINE
+      </p>
+    </div>
+  </div>
+</figure>

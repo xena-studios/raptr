@@ -1,0 +1,11 @@
+---
+// A small check mark for lists of facts. Decorative: the text says it all.
+interface Props {
+  class?: string;
+}
+const { class: className } = Astro.props;
+---
+
+<svg class:list={["size-4 shrink-0 text-accent", className]} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+  <path d="M3 8.5l3 3 7-7" stroke="currentColor" stroke-width="1.75" stroke-linecap="square"></path>
+</svg>

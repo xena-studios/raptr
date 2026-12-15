@@ -45,7 +45,9 @@
     text-wrap: balance;
     letter-spacing: -0.015em;
   }
-  p {
+  p,
+  li,
+  dd {
     text-wrap: pretty;
   }
   code,
@@ -73,7 +75,50 @@
     padding-inline: clamp(1rem, 4vw, 2.5rem);
   }
 
-  /* `// SECTION`: the app's kicker, mono, small, uppercase, after a red //. */
+  /* Page rhythm (after t3.codes' pacing): full-width sections split by hairlines,
+     generous and even vertical space, display type that steps clearly. */
+  .section {
+    border-top: 1px solid var(--raptr-rule);
+    padding-block: clamp(4.5rem, 9vw, 7rem);
+  }
+  .h-display {
+    font-size: clamp(2.5rem, 6.4vw, 4.75rem);
+    font-weight: 700;
+    line-height: 1.02;
+    letter-spacing: -0.035em;
+  }
+  .h-page {
+    font-size: clamp(2.25rem, 5vw, 3.5rem);
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+  }
+  .h-section {
+    font-size: clamp(2rem, 4.2vw, 3rem);
+    font-weight: 700;
+    line-height: 1.06;
+    letter-spacing: -0.03em;
+  }
+  .lede {
+    max-width: 40rem;
+    font-size: 1.125rem;
+    line-height: 1.6;
+    color: var(--raptr-text-muted);
+  }
+
+  /* A faint console grid behind the hero, fading out towards the edges. */
+  .grid-field {
+    background-image:
+      linear-gradient(to right, var(--raptr-rule) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--raptr-rule) 1px, transparent 1px);
+    background-size: 3rem 3rem;
+    background-position: center top;
+    mask-image: radial-gradient(ellipse 70% 60% at 50% 0%, #000 30%, transparent 75%);
+    opacity: 0.55;
+  }
+
+  /* `// LABEL`: the app's label style, mono, small, uppercase, after a red //.
+     For labels in lists, mocks, metadata and the footer; never as an eyebrow over a heading. */
   .kicker {
     font-family: var(--raptr-font-mono);
     font-size: 0.75rem;
@@ -165,6 +210,30 @@
     text-decoration-thickness: 2px;
   }
 
+  /* A link that leads somewhere next: the text colour, an arrow, underlined on hover. */
+  .link-quiet {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-weight: 600;
+    font-size: 0.9375rem;
+    color: var(--raptr-text);
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-underline-offset: 4px;
+    transition: text-decoration-color 160ms var(--ease-out-quint);
+  }
+  .link-quiet:hover {
+    text-decoration-color: var(--raptr-accent);
+  }
+  .link-quiet svg {
+    color: var(--raptr-accent);
+    transition: transform 160ms var(--ease-out-quint);
+  }
+  .link-quiet:hover svg {
+    transform: translateX(2px);
+  }
+
   /* A command to paste, in the terminal's colours in both themes. */
   .term {
     background: var(--raptr-terminal);
@@ -182,7 +251,7 @@
 
   /* Long-form text: blog posts and legal pages. */
   .prose {
-    max-width: 68ch;
+    max-width: 62ch;
     line-height: 1.7;
   }
   .prose > * + * {
@@ -240,6 +309,20 @@
     border-left: 2px solid var(--raptr-accent);
     padding-left: 1rem;
     color: var(--raptr-text-muted);
+  }
+
+  /* The one authored moment: the app rises into place under the hero, from a
+     visible start, once. Nothing moves with reduced motion. */
+  @media (prefers-reduced-motion: no-preference) {
+    .rise {
+      animation: rise 900ms var(--ease-out-quint) 150ms both;
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0.35;
+      transform: translateY(1.5rem) scale(0.985);
+    }
   }
 
   .skip-link {
