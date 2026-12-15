@@ -2,7 +2,6 @@
 # Raptr installer: https://raptr.dev/install.sh
 #
 #   curl -fsSL https://raptr.dev/install.sh | sh
-#   curl -fsSL https://raptr.dev/install.sh | sh -s -- --service
 #
 # Installs the `raptr` command (the engine without a window, for `raptr serve`)
 # from the latest GitHub release of xena-studios/raptr:
@@ -10,12 +9,14 @@
 #   2. downloads raptr-cli-<os>-<arch>.tar.gz and the release's SHA256SUMS,
 #   3. checks the archive's SHA-256 and stops if it doesn't match,
 #   4. installs `raptr` to ~/.local/bin (or /usr/local/bin when run as root).
-# With --service it also sets up `raptr serve` to start with the machine: a
-# systemd user service on Linux, a launchd agent on macOS.
-# It changes nothing else. Source: https://github.com/xena-studios/raptr
+# Then it sets up `raptr serve` to start with the machine: a systemd user service
+# on Linux, a launchd agent on macOS (--no-service skips this). As root, or without
+# systemd, it installs the command and says how to finish instead. It changes
+# nothing else. Source: https://github.com/xena-studios/raptr
 #
 # Options:
-#   --service          also run `raptr serve` as a service (systemd or launchd)
+#   --no-service       just install the command; don't set up the service
+#   --service          require the service (fail rather than skip it)
 #   --dir <path>       install raptr into <path> instead
 #   --version <v>      install release v<v> (e.g. 1.0.0) instead of the latest
 #   -h, --help         show this help
@@ -48,8 +49,11 @@ Raptr installer: installs the `raptr` command from the latest GitHub release.
   curl -fsSL https://raptr.dev/install.sh | sh -s -- [options]
 
 Options:
-  --service        also run `raptr serve` as a service (systemd on Linux,
-                   launchd on macOS), so it starts with the machine
+  --no-service     just install the command; don't run `raptr serve` as a
+                   service (it's set up by default: systemd on Linux,
+                   launchd on macOS, so it starts with the machine)
+  --service        require the service: fail instead of skipping it when it
+                   can't be set up (as root, or without systemd)
   --dir <path>     install raptr into <path> (default: ~/.local/bin, or
                    /usr/local/bin as root)
   --version <v>    install release v<v> (e.g. 1.0.0) instead of the latest
@@ -118,7 +122,7 @@ LAUNCHD_LABEL=dev.raptr.serve
 
 write_launchd() {
 	bin="$1"
-	[ "$(id -u)" -ne 0 ] || die "--service sets up a launchd agent for you: run the installer as the user who should own the servers, without sudo"
+	[ "$(id -u)" -ne 0 ] || die "the service runs as you: run the installer as the user who should own the servers, without sudo"
 	plist="$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"
 	logs="$HOME/Library/Logs"
 	step "Writing $plist"
@@ -178,9 +182,9 @@ write_service() {
 		write_launchd "$bin"
 		return
 	fi
-	[ "$(uname -s)" = Linux ] || die "--service supports Linux (systemd) and macOS (launchd)"
-	[ "$(id -u)" -ne 0 ] || die "--service sets up a user service: run the installer as the user who should own the servers, without sudo"
-	has systemctl || die "--service needs systemd (systemctl not found)"
+	[ "$(uname -s)" = Linux ] || die "the service needs Linux (systemd) or macOS (launchd)"
+	[ "$(id -u)" -ne 0 ] || die "the service runs as you: run the installer as the user who should own the servers, without sudo"
+	has systemctl || die "the service needs systemd (systemctl not found); use --no-service"
 
 	unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 	unit="$unit_dir/raptr.service"
@@ -212,13 +216,15 @@ EOF
 }
 
 main() {
-	service=0
+	# auto: set up the service when this machine can (default); yes: required; no: skip.
+	service=auto
 	dir="${RAPTR_INSTALL_DIR:-}"
 	version="${RAPTR_VERSION:-}"
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
-		--service) service=1 ;;
+		--service) service=yes ;;
+		--no-service) service=no ;;
 		--dir)
 			[ $# -ge 2 ] || die "--dir needs a folder"
 			dir="$2"
@@ -284,7 +290,23 @@ main() {
 	mv -f "$dir/.raptr.new" "$dir/raptr"
 	bin="$dir/raptr"
 
-	if [ "$service" -eq 1 ]; then
+	# The default sets the service up only where it can work, and says why when it can't.
+	if [ "$service" = auto ]; then
+		if [ "$(id -u)" -eq 0 ]; then
+			service=no
+			skipped="you ran this as root. Raptr runs your game servers as a normal user, not root"
+		elif [ "$os" = linux ] && ! has systemctl; then
+			service=no
+			skipped="this machine has no systemd"
+		elif [ "$os" = linux ] && ! systemctl --user show-environment >/dev/null 2>&1; then
+			service=no
+			skipped="there's no systemd user session here (log in over SSH as this user, not with su)"
+		else
+			service=yes
+		fi
+	fi
+
+	if [ "$service" = yes ]; then
 		write_service "$bin"
 	elif has systemctl && systemctl --user is-active --quiet raptr.service 2>/dev/null; then
 		say "    The raptr service is still running the old version. To switch, run:"
@@ -305,16 +327,25 @@ main() {
 		;;
 	esac
 	say ""
-	if [ "$service" -eq 1 ] && [ "$os" = macos ]; then
+	if [ "$service" = yes ] && [ "$os" = macos ]; then
 		say "raptr serve is set up as a service. Next:"
 		say "  launchctl print gui/$(id -u)/$LAUNCHD_LABEL    # is it up?"
 		say "  tail -f ~/Library/Logs/raptr.log               # its log"
-	elif [ "$service" -eq 1 ]; then
+	elif [ "$service" = yes ]; then
 		say "raptr serve is running as a service. Next:"
 		say "  systemctl --user status raptr    # is it up?"
 		say "  journalctl --user -u raptr -f    # its log"
 	else
-		say "Next, start the engine (in tmux or screen, or re-run with --service):"
+		if [ -n "${skipped:-}" ]; then
+			say "Not set up as a service: $skipped."
+			if [ "$(id -u)" -eq 0 ]; then
+				say "To have it start with the machine, make a user for it and install as that user:"
+				say "  adduser raptr && su - raptr    # or log in as your own user over SSH"
+				say "  curl -fsSL https://raptr.dev/install.sh | sh"
+				say ""
+			fi
+		fi
+		say "Next, start the engine (in tmux or screen):"
 		say "  raptr serve"
 	fi
 	say "Then, in another terminal:"

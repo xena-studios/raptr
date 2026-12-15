@@ -35,7 +35,7 @@ Raptr doesn't need to be on the other machine yet: it offers to install it for y
 3. Click **Add machine**. Raptr signs in and checks for Raptr there:
    - **Ready**: its servers show in the sidebar.
    - **Raptr isn't on it yet**: click **Install Raptr there**. Raptr runs the
-     [install script](/docs/headless/) on that machine with `--service`, so Raptr starts
+     [install script](/docs/headless/) on that machine, which sets Raptr up as a service, so it starts
      again by itself, and you see what it's doing as it goes. Whether it keeps running
      with nobody signed in depends on the machine:
      - **Linux**: the script turns on *lingering* for your user, so the service runs
