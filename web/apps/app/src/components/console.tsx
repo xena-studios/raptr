@@ -32,6 +32,30 @@ function terminalTheme() {
   };
 }
 
+/** Whether WebGL here runs on a GPU rather than in software (SwiftShader, llvmpipe and
+ *  the like, or a context the browser itself calls slow). Asked once. */
+let gpu: boolean | undefined;
+function hardwareWebgl(): boolean {
+  if (gpu !== undefined) return gpu;
+  gpu = false;
+  try {
+    const gl = document
+      .createElement("canvas")
+      .getContext("webgl2", { failIfMajorPerformanceCaveat: true });
+    if (gl) {
+      const info = gl.getExtension("WEBGL_debug_renderer_info");
+      const renderer = String(
+        info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+      );
+      gpu = !/swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer);
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+  } catch {
+    // No WebGL: the DOM renderer.
+  }
+  return gpu;
+}
+
 /** Lines Raptr itself wrote (installs, starts, stops) are dimmed, the game's are plain. */
 function render(line: ConsoleLine): string {
   const text = line.text.replace(/\r?\n/g, "\r\n");
@@ -90,16 +114,19 @@ export default function Console({
     t.loadAddon(fit);
     t.open(el);
     let gone = false;
-    // WebGL draws far faster on busy consoles; without it (or if the context is lost)
-    // xterm keeps its DOM renderer.
-    void import("@xterm/addon-webgl")
-      .then(({ WebglAddon }) => {
-        if (gone) return;
-        const gl = new WebglAddon();
-        gl.onContextLoss(() => gl.dispose());
-        t.loadAddon(gl);
-      })
-      .catch(() => {});
+    // WebGL draws far faster on busy consoles, on a GPU. Without one (WebGL in software:
+    // a VM, a remote desktop, a headless browser) every frame is drawn on the CPU and then
+    // read back for the page, which costs more the taller the console; xterm's DOM
+    // renderer is the faster one there. It's also the fallback if the context is lost.
+    if (hardwareWebgl())
+      void import("@xterm/addon-webgl")
+        .then(({ WebglAddon }) => {
+          if (gone) return;
+          const gl = new WebglAddon();
+          gl.onContextLoss(() => gl.dispose());
+          t.loadAddon(gl);
+        })
+        .catch(() => {});
     const refit = () => {
       try {
         fit.fit();
