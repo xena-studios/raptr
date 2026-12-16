@@ -4,13 +4,12 @@
 // with its power button and the sidebar's right-click menu.
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, FolderInput, Play, Plus, Server, Square, Users } from "lucide-react";
+import { AlertTriangle, FolderInput, Play, Plus, Square, Users } from "lucide-react";
 import { Failed } from "@/components/empty";
-import { ScreenHeader, Section } from "@/components/page";
+import { ScreenHeader } from "@/components/page";
 import { useAskIfPlaying } from "@/components/power";
 import { ServerContextMenu } from "@/components/server-menu";
 import { HomeSkeleton } from "@/components/skeleton";
-import { Stat } from "@/components/stat";
 import { StateLabel } from "@/components/state";
 import { Tip } from "@/components/tip";
 import { buttonVariants } from "@/components/ui/button";
@@ -72,30 +71,57 @@ export function Home() {
       </ScreenHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-6xl flex-col gap-8 px-6 pt-6 pb-12">
-          <div className="grid grid-cols-3 gap-3">
-            <Stat icon={Server} label="Running" value={`${running.length} / ${list.length}`} />
-            <Stat icon={Users} label="Playing" value={String(players)} />
-            <Stat
-              icon={AlertTriangle}
-              label="Need attention"
-              value={String(trouble.length)}
-              hint={trouble.map((s) => s.name).join(", ") || undefined}
-            />
-          </div>
-
+        <div className="flex w-full max-w-6xl flex-col gap-8 px-6 pt-6 pb-12 max-md:px-4">
+          {trouble.length > 0 && <Attention servers={trouble} />}
           {sections.map(([name, members]) => (
-            <Section key={name || "servers"} title={name || undefined}>
+            <section
+              key={name || "servers"}
+              aria-label={name || "Servers"}
+              className="flex flex-col gap-3"
+            >
+              {name && <h2 className="kicker">{name}</h2>}
               <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {members.map((s) => (
                   <ServerCard key={s.id} server={s} groups={groupNames} />
                 ))}
               </ul>
-            </Section>
+            </section>
           ))}
         </div>
       </div>
     </div>
+  );
+}
+
+/** What needs a look (a server that crashed or failed to install), at the top: what
+ *  happened and the way to it. Nothing at all while everything is fine. */
+function Attention({ servers }: { servers: ServerSummary[] }) {
+  return (
+    <section
+      aria-label="Needs a look"
+      className="overflow-hidden rounded-md border border-danger/35 bg-danger-wash"
+    >
+      <ul className="divide-y divide-danger/20">
+        {servers.map((s) => (
+          <li key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+            <AlertTriangle className="size-4 shrink-0 text-danger" aria-hidden="true" />
+            <p className="min-w-0 flex-1 text-sm">
+              <span className="font-medium">{s.name}</span>{" "}
+              <span className="text-muted-foreground">
+                {s.state === "crashed" ? "crashed." : "didn't finish installing."}
+              </span>
+            </p>
+            <Link
+              to="/servers/$id/$tab"
+              params={{ id: s.id, tab: "console" }}
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              See why
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -112,7 +138,7 @@ function ServerCard({ server: s, groups }: { server: ServerSummary; groups: stri
       <ServerContextMenu server={s} groups={groups}>
         <div
           className={cn(
-            "group/card relative flex h-full flex-col gap-4 rounded-lg border bg-card p-4 transition-colors hover:border-brand/50",
+            "group/card relative flex h-full flex-col gap-4 rounded-md border bg-card p-4 transition-colors duration-150 hover:border-[color-mix(in_oklab,var(--raptr-text-muted)_55%,transparent)]",
             failed(s) && "border-danger/40",
           )}
         >
@@ -121,7 +147,8 @@ function ServerCard({ server: s, groups }: { server: ServerSummary; groups: stri
               <Link
                 to="/servers/$id"
                 params={{ id: s.id }}
-                className="block truncate font-medium outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                title={s.name}
+                className="line-clamp-2 font-medium [overflow-wrap:anywhere] outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring"
               >
                 {s.name}
               </Link>
@@ -137,7 +164,7 @@ function ServerCard({ server: s, groups }: { server: ServerSummary; groups: stri
                     else if (await ask("stop")) power.mutate("stop");
                   }}
                   disabled={power.isPending}
-                  className="relative z-10 grid size-8 shrink-0 place-items-center rounded-md border text-muted-foreground transition-colors hover:border-brand/50 hover:text-foreground disabled:opacity-50"
+                  className="relative z-10 grid size-8 shrink-0 place-items-center rounded-sm border text-muted-foreground transition-[color,border-color,scale] duration-150 ease-out hover:border-brand/50 hover:text-foreground active:scale-[0.94] disabled:opacity-50 coarse:size-10"
                 >
                   {startable ? <Play className="size-3.5" /> : <Square className="size-3.5" />}
                 </button>

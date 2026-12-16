@@ -91,7 +91,7 @@ export function ListSkeleton({
     <Busy
       label={label}
       bare={bare}
-      className={cn("divide-y overflow-hidden rounded-xl border bg-card", className)}
+      className={cn("divide-y overflow-hidden rounded-lg border bg-card", className)}
     >
       {Array.from({ length: rows }, (_, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: fixed placeholder rows
@@ -100,7 +100,7 @@ export function ListSkeleton({
             <Bone className="h-3" style={{ width: NARROW[i % NARROW.length] }} />
             <Bone className="h-2.5" style={{ width: WIDE[i % WIDE.length] }} />
           </div>
-          {action === "button" && <Bone className="h-7 w-16 rounded-md" />}
+          {action === "button" && <Bone className="h-7 w-16 rounded-sm" />}
           {action === "switch" && <Bone className="h-5 w-8 rounded-full" />}
         </div>
       ))}
@@ -125,7 +125,7 @@ function ScreenHeaderBones({ actions = 0 }: { actions?: number }) {
           <div className="flex shrink-0 items-center gap-1.5">
             {Array.from({ length: actions }, (_, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: fixed placeholder buttons
-              <Bone key={i} className={cn("h-8 rounded-md", i ? "w-28" : "w-20")} />
+              <Bone key={i} className={cn("h-8 rounded-sm", i ? "w-28" : "w-20")} />
             ))}
           </div>
         )}
@@ -134,48 +134,32 @@ function ScreenHeaderBones({ actions = 0 }: { actions?: number }) {
   );
 }
 
-/** Home (routes/home.tsx): the header, the three figures, and the server cards. */
+/** Home (routes/home.tsx): the header and the server cards. */
 export function HomeSkeleton() {
   return (
     <Busy label="Loading your servers" className="flex h-full flex-col">
       <ScreenHeaderBones actions={2} />
       <div className="min-h-0 flex-1 overflow-hidden">
-        <div className="mx-auto flex max-w-6xl flex-col gap-8 px-6 pt-6 pb-12">
-          <div className="grid grid-cols-3 gap-3">
+        <div className="flex w-full max-w-6xl flex-col gap-8 px-6 pt-6 pb-12 max-md:px-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {[0, 1, 2].map((i) => (
               <div
                 key={i}
-                className="flex h-[4.625rem] flex-col justify-center gap-3 rounded-lg border bg-card px-4"
+                className="flex h-[6.75rem] flex-col gap-4 rounded-md border bg-card p-4"
               >
-                <Bone className="h-2.5 w-16 max-w-full" />
-                <Bone className="h-4 w-10" />
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 flex-col gap-2.5 pt-1">
+                    <Bone className="h-3.5" style={{ width: NARROW[i] }} />
+                    <Bone className="h-3" style={{ width: WIDE[i] }} />
+                  </div>
+                  <Bone className="size-8 rounded-sm coarse:size-10" />
+                </div>
+                <div className="mt-auto flex items-center justify-between">
+                  <Bone className="h-2.5 w-16" />
+                  <Bone className="h-2.5 w-12" />
+                </div>
               </div>
             ))}
-          </div>
-          <div className="flex flex-col gap-3">
-            <div className="flex h-6 items-center">
-              <Bone className="h-3.5 w-28" />
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {[0, 1, 2].map((i) => (
-                <div
-                  key={i}
-                  className="flex h-[6.75rem] flex-col gap-4 rounded-lg border bg-card p-4"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 flex-1 flex-col gap-2.5 pt-1">
-                      <Bone className="h-3.5" style={{ width: NARROW[i] }} />
-                      <Bone className="h-3" style={{ width: WIDE[i] }} />
-                    </div>
-                    <Bone className="size-8 rounded-md" />
-                  </div>
-                  <div className="mt-auto flex items-center justify-between">
-                    <Bone className="h-2.5 w-16" />
-                    <Bone className="h-2.5 w-12" />
-                  </div>
-                </div>
-              ))}
-            </div>
           </div>
         </div>
       </div>
@@ -188,7 +172,7 @@ export function ScreenSkeleton({ label }: { label?: string }) {
   return (
     <Busy label={label} className="flex h-full flex-col">
       <ScreenHeaderBones />
-      <div className="mx-auto w-full max-w-5xl p-6 max-md:p-4">
+      <div className="w-full max-w-5xl p-6 max-md:p-4">
         <ListSkeleton bare />
       </div>
     </Busy>
@@ -207,7 +191,7 @@ export function ConsoleSkeleton({
   const lines = [64, 81, 47, 73, 58, 88, 39, 69, 52, 77, 61, 44];
   return (
     <Busy label={label} bare={bare} className="@container flex h-full gap-4 p-4">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-terminal-rule bg-terminal">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-terminal-rule bg-terminal">
         <div className="flex h-10 shrink-0 items-center gap-3 border-b border-terminal-rule pr-1.5 pl-3.5">
           <Bone terminal className="h-2.5 w-20" />
         </div>
@@ -235,7 +219,7 @@ export function ConsoleSkeleton({
             <Bone className="h-4 w-16" />
           </div>
         ))}
-        <div className="flex min-h-0 flex-1 flex-col gap-3 rounded-lg border bg-card px-4 pt-3.5">
+        <div className="flex h-[8.4rem] flex-col gap-3 rounded-md border bg-card px-4 pt-3.5">
           <Bone className="h-2.5 w-20" />
         </div>
       </div>
@@ -291,13 +275,13 @@ export function FilesSkeleton({
 }) {
   return (
     <Busy label={label} bare={bare} className="flex h-full flex-col p-4">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card">
         <div className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
           <Bone className="h-3 w-10" />
           <span className="flex-1" />
-          <Bone className="hidden h-7 w-44 rounded-md sm:block" />
-          <Bone className="h-7 w-16 rounded-md" />
-          <Bone className="size-7 rounded-md" />
+          <Bone className="hidden h-7 w-44 rounded-sm sm:block" />
+          <Bone className="h-7 w-16 rounded-sm" />
+          <Bone className="size-7 rounded-sm" />
         </div>
         <div className="flex min-h-0 flex-1">
           <div className="flex w-60 shrink-0 flex-col border-r bg-sunken/40 max-md:hidden">
@@ -361,7 +345,7 @@ export function EditorPaneSkeleton({ name }: { name?: string }) {
           <Bone className="h-3 w-32" />
         )}
         <span className="flex-1" />
-        <Bone className="h-7 w-16 rounded-md" />
+        <Bone className="h-7 w-16 rounded-sm" />
       </div>
       <div className="min-h-0 flex-1">
         <EditorSkeleton bare />
@@ -415,7 +399,7 @@ export function SettingsSkeleton() {
 /** One settings section's body, inside the popup's column. */
 export function SectionSkeleton({ bare }: { bare?: boolean }) {
   return (
-    <Busy bare={bare} className="mx-auto flex max-w-3xl flex-col gap-8 px-6 pt-6 pb-12 max-md:px-4">
+    <Busy bare={bare} className="flex max-w-3xl flex-col gap-8 px-6 pt-6 pb-12 max-md:px-4">
       {[4, 3].map((rows, s) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: fixed placeholder sections
         <div key={s} className="flex flex-col gap-3">
@@ -435,8 +419,8 @@ export function ServerSkeleton({ tab }: { tab?: string }) {
   return (
     <Busy label="Loading the server" className="flex h-full flex-col">
       <div className={cn("shrink-0 border-b px-6 max-md:px-4", inDesktop ? "pt-3" : "pt-5")}>
-        <div className="title-row flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0 flex-1">
+        <div className="title-row flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+          <div className="min-w-0 flex-[1_1_16rem]">
             <div className="flex h-7 min-w-0 items-center gap-3">
               <Bone className="h-5 w-44 max-w-full" />
               <Bone className="h-2.5 w-14 shrink-0" />
@@ -446,15 +430,15 @@ export function ServerSkeleton({ tab }: { tab?: string }) {
             </div>
           </div>
           <div className="flex items-center gap-1.5">
-            <Bone className="size-8 rounded-md" />
-            <Bone className="h-8 w-24 rounded-md" />
-            <Bone className="h-8 w-24 rounded-md" />
+            <Bone className="size-8 rounded-sm" />
+            <Bone className="h-8 w-24 rounded-sm" />
+            <Bone className="h-8 w-24 rounded-sm" />
           </div>
         </div>
         <div className="mt-3 flex gap-1 overflow-hidden">
           {[52, 38, 50, 46, 56, 48].map((w, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: fixed placeholder tabs
-            <div key={i} className="flex h-6 items-start px-2.5 pt-1">
+            <div key={i} className="flex h-6 items-start px-2.5 pt-1 coarse:h-9 coarse:pt-2">
               <Bone className="h-2" style={{ width: w }} />
             </div>
           ))}
@@ -478,22 +462,17 @@ function TabBody({ tab }: { tab?: string }) {
  *  copies are kept. */
 export function BackupsSkeleton({ bare }: { bare?: boolean }) {
   return (
-    <Busy
-      label="Loading the backups"
-      bare={bare}
-      className="mx-auto flex max-w-5xl flex-col gap-8 p-6"
-    >
-      <div className="overflow-hidden rounded-xl border bg-card">
-        <div className="flex flex-wrap items-center gap-5 p-5">
-          <Bone className="size-12 rounded-lg" />
-          <div className="flex min-h-[5.5rem] min-w-0 flex-1 flex-col justify-center gap-2.5">
-            <Bone className="h-2.5 w-24" />
-            <Bone className="h-5 w-32" />
+    <Busy label="Loading the backups" bare={bare} className="page-body">
+      <div className="overflow-hidden rounded-lg border bg-card">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-4 p-5 max-sm:p-4">
+          <Bone className="size-12 rounded-md max-sm:hidden" />
+          <div className="flex min-h-[3.125rem] min-w-0 flex-[1_1_16rem] flex-col justify-center gap-2.5">
+            <Bone className="h-5 w-56 max-w-full" />
             <Bone className="h-3 w-80 max-w-full" />
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <Bone className="h-7 w-24 rounded-md" />
-            <Bone className="h-7 w-32 rounded-md" />
+            <Bone className="h-7 w-24 rounded-sm" />
+            <Bone className="h-7 w-32 rounded-sm" />
           </div>
         </div>
         <div className="flex h-[3.8125rem] items-center gap-4 border-t px-5">
@@ -539,13 +518,17 @@ export function TabSkeleton({ tab }: { tab: string }) {
 /** Most tabs: a heading with what the tab is for and its action, then a list. */
 function SectionTabSkeleton({ label, bare }: { label?: string; bare?: boolean }) {
   return (
-    <Busy label={label} bare={bare} className="mx-auto flex max-w-5xl flex-col gap-3 p-6">
+    <Busy
+      label={label}
+      bare={bare}
+      className="flex w-full max-w-5xl flex-col gap-3 p-6 max-md:px-4"
+    >
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex min-w-0 flex-1 flex-col gap-2.5 pb-0.5">
           <Bone className="h-3.5 w-28" />
           <Bone className="h-3 w-96 max-w-full" />
         </div>
-        <Bone className="h-8 w-32 rounded-md" />
+        <Bone className="h-8 w-32 rounded-sm" />
       </div>
       <ListSkeleton bare />
     </Busy>

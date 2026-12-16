@@ -12,7 +12,7 @@ export function Welcome() {
     >
       <div className="max-w-lg text-center">
         <Logo className="mx-auto size-14 text-brand" />
-        <p className="mt-6 font-mono text-[0.7rem] tracking-[0.32em] text-brand">RAPTR</p>
+        <p className="mt-6 font-mono text-[0.6875rem] tracking-[0.08em] text-brand">RAPTR</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight text-balance">
           Game servers on your own computer
         </h1>
