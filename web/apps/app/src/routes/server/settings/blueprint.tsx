@@ -448,7 +448,7 @@ function Linked({
 
 function Heading({ children }: { children: ReactNode }) {
   return (
-    <h3 className="mt-2 font-mono text-[0.65rem] tracking-wider text-muted-foreground uppercase">
+    <h3 className="mt-2 font-mono text-[0.6875rem] tracking-wider text-muted-foreground uppercase">
       {children}
     </h3>
   );

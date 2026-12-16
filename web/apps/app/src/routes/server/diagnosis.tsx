@@ -24,7 +24,10 @@ export function DiagnosisBanner({ id, diagnosis }: { id: string; diagnosis: Diag
     ],
   });
   return (
-    <div role="alert" className="shrink-0 border-b border-danger/30 bg-danger-wash px-6 py-3">
+    <div
+      role="alert"
+      className="shrink-0 border-b border-danger/30 bg-danger-wash px-6 py-3 max-md:px-4"
+    >
       <div className="flex items-start gap-3">
         <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
         <div className="min-w-0 flex-1">
@@ -36,7 +39,7 @@ export function DiagnosisBanner({ id, diagnosis }: { id: string; diagnosis: Diag
             <>
               <button
                 type="button"
-                className="mt-1.5 inline-flex items-center gap-1 font-mono text-[0.65rem] tracking-wider text-muted-foreground uppercase hover:text-foreground"
+                className="mt-1.5 inline-flex items-center gap-1 font-mono text-[0.6875rem] tracking-wider text-muted-foreground uppercase hover:text-foreground"
                 onClick={() => setOpen(!open)}
                 aria-expanded={open}
               >

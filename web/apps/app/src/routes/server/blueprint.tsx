@@ -471,7 +471,7 @@ function fileName(path: string): string {
 function Group({ title, help, children }: { title: string; help?: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-1.5">
-      <h3 className="font-mono text-[0.65rem] tracking-wider text-muted-foreground uppercase">
+      <h3 className="font-mono text-[0.6875rem] tracking-wider text-muted-foreground uppercase">
         {title}
       </h3>
       {help && <p className="text-xs text-muted-foreground">{help}</p>}

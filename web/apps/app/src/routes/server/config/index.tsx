@@ -77,7 +77,7 @@ function MinecraftConfig({ server }: { server: ServerDetails }) {
   const missing = props.file.data.text === null;
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-10 p-6">
+    <div className="page-body">
       {has(server, "tuning") && <OptimizeCard server={server} onOpen={setOptimizing} />}
 
       <Section
@@ -154,13 +154,13 @@ function MinecraftConfig({ server }: { server: ServerDetails }) {
 function OptimizeCard({ server, onOpen }: { server: ServerDetails; onOpen: (m: Mode) => void }) {
   const answers = useAnswers(server.id);
   return (
-    <section className="relative overflow-hidden rounded-xl border bg-card">
+    <section className="relative overflow-hidden rounded-lg border bg-card">
       <div className="flex flex-wrap items-center gap-5 p-5">
         <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-brand-wash text-brand">
           <Gauge className="size-6" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+          <p className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
             Optimize
           </p>
           <h2 className="mt-0.5 text-base font-semibold tracking-tight">

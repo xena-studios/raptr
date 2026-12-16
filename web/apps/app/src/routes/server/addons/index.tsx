@@ -60,7 +60,7 @@ export default function AddonsTab({ server }: { server: ServerDetails }) {
   const installed = useInstalled(server.id, kind, checking);
   const ids = new Set((installed.data ?? []).map((a) => a.project_id).filter(Boolean));
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-8 p-6">
+    <div className="page-body">
       {kinds.length > 1 && (
         <div
           role="tablist"
@@ -75,7 +75,7 @@ export default function AddonsTab({ server }: { server: ServerDetails }) {
               aria-selected={k === kind}
               onClick={() => setKind(k)}
               className={cn(
-                "h-7 rounded-md px-3 font-mono text-[0.7rem] tracking-wider uppercase",
+                "h-7 rounded-md px-3 font-mono text-[0.6875rem] tracking-wider uppercase",
                 k === kind
                   ? "bg-card text-foreground shadow-sm ring-1 ring-border"
                   : "text-muted-foreground hover:text-foreground",
@@ -411,7 +411,7 @@ function Browse({
           return (
             <li
               key={h.project_id}
-              className="group relative flex gap-3 rounded-xl border bg-card p-4 transition-colors hover:border-brand/40"
+              className="group relative flex gap-3 rounded-lg border bg-card p-4 transition-colors hover:border-brand/40"
             >
               <AddonIcon url={h.icon_url} color={h.color} size={52} />
               <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -421,7 +421,7 @@ function Browse({
                       to="/servers/$id/addons/$project"
                       params={{ id, project: h.slug || h.project_id }}
                       search={{ kind }}
-                      className="block truncate font-medium after:absolute after:inset-0 after:rounded-xl"
+                      className="block truncate font-medium after:absolute after:inset-0 after:rounded-lg"
                     >
                       {h.title}
                     </Link>
@@ -469,7 +469,7 @@ function Browse({
                   </span>
                   <span>Updated {since(h.updated)}</span>
                   {h.categories.slice(0, 2).map((c) => (
-                    <CategoryChip key={c} name={c} className="h-5 px-2 text-[0.7rem]" />
+                    <CategoryChip key={c} name={c} className="h-5 px-2 text-[0.6875rem]" />
                   ))}
                 </div>
               </div>

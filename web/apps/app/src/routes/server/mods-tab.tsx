@@ -18,7 +18,7 @@ import { AddonIcon, compact } from "./addons/shared";
 
 export default function ModsTab({ server }: { server: ServerDetails }) {
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-10 p-6">
+    <div className="page-body">
       {server.workshop && <WorkshopSection server={server} />}
       {server.mods && <ModsSection server={server} />}
     </div>

@@ -16,9 +16,9 @@ export function RestartBanner({ server }: { server: ServerDetails }) {
   }, [up, server.id]);
   if (!waiting || !up) return null;
   return (
-    <div className="flex shrink-0 items-center gap-3 border-b bg-brand-wash/60 px-6 py-1.5 text-sm">
+    <div className="flex shrink-0 items-center gap-3 border-b bg-brand-wash/60 px-6 py-1.5 text-sm max-md:px-4">
       <RotateCw className="size-4 shrink-0 text-brand" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate">
+      <span className="min-w-0 flex-1 text-pretty sm:truncate">
         Settings changed.{" "}
         <span className="text-muted-foreground">They're used once the server restarts.</span>
       </span>

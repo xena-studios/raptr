@@ -54,7 +54,7 @@ export default function DatabasesTab({ server }: { server: ServerDetails }) {
     );
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-10 p-6">
+    <div className="page-body">
       {hostsInUse.map((h) => (
         <HostNotice key={h.id} host={h} linkToHost />
       ))}

@@ -84,7 +84,7 @@ export function PowerButtons({
       </Button>
       <div className="flex">
         <Button
-          variant="destructive"
+          variant="outline"
           className={cn(canKill && "rounded-r-none")}
           onClick={() => void guarded("stop")}
           disabled={pending || state === "stopping"}
@@ -96,9 +96,9 @@ export function PowerButtons({
             <DropdownMenuTrigger
               render={
                 <Button
-                  variant="destructive"
+                  variant="outline"
                   size="icon"
-                  className="rounded-l-none border-l border-l-danger/30"
+                  className="-ml-px rounded-l-none"
                   aria-label="More ways to stop"
                 />
               }

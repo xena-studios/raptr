@@ -42,7 +42,7 @@ export function Tree(props: TreeProps) {
   return (
     <div className="flex w-60 shrink-0 flex-col border-r bg-sunken/40">
       <div className="flex h-9 items-center justify-between border-b pr-1.5 pl-3">
-        <span className="font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+        <span className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
           Folders
         </span>
         <Tip label="Hide the folders">

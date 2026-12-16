@@ -143,7 +143,7 @@ export function CheckSection({
                   )}
                 >
                   <span className="mt-0.5 flex items-center gap-2">
-                    <span className="w-4 text-right font-mono text-[0.65rem] text-muted-foreground tabular-nums">
+                    <span className="w-4 text-right font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
                       {i + 1}
                     </span>
                     <StatusIcon status={s.status} />

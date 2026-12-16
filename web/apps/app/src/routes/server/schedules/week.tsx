@@ -33,7 +33,7 @@ export function Week({ schedules, now = new Date() }: { schedules: View[]; now?:
       </div>
       <div className="grid grid-cols-[3.5rem_1fr] items-center gap-x-3 gap-y-1">
         <span />
-        <div className="relative h-4 font-mono text-[0.6rem] text-muted-foreground">
+        <div className="relative h-4 font-mono text-[0.6875rem] text-muted-foreground">
           {[0, 6, 12, 18].map((h) => (
             <span
               key={h}

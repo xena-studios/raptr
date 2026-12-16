@@ -155,7 +155,7 @@ export default function PlayersTab({ server }: { server: ServerDetails }) {
   const online = people.filter((x) => x.online);
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-8 p-6">
+    <div className="page-body">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat
           icon={Users}
@@ -265,7 +265,7 @@ function Head({
     <span
       className={cn(
         box,
-        "grid shrink-0 place-items-center rounded-md bg-brand-wash font-mono text-[0.65rem] font-semibold text-brand uppercase",
+        "grid shrink-0 place-items-center rounded-md bg-brand-wash font-mono text-[0.6875rem] font-semibold text-brand uppercase",
       )}
       aria-hidden="true"
     >

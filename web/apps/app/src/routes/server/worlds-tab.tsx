@@ -112,14 +112,14 @@ function MinecraftWorlds({ server }: { server: ServerDetails }) {
   }
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-8 p-6">
-      <section className="overflow-hidden rounded-xl border bg-card">
+    <div className="page-body">
+      <section className="overflow-hidden rounded-lg border bg-card">
         <div className="flex flex-wrap items-start gap-4 p-5">
           <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-brand-wash text-brand">
             <Globe className="size-6" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+            <p className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
               {running ? "Playing now" : "Plays at the next start"}
             </p>
             <h2 className="mt-0.5 truncate text-xl font-semibold tracking-tight">{w.active}</h2>

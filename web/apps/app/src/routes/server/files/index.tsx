@@ -37,6 +37,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { useNativeLocked, usePerm } from "@/lib/caller";
+import { usePhone } from "@/lib/chrome";
 import { EditorPane, preloadEditor } from "@/lib/chunks";
 import { cn } from "@/lib/cn";
 import { useNavigate } from "@/lib/link";
@@ -66,7 +67,14 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
   const machine = useMachine();
   const { q } = machine;
   const id = server.id;
-  const settings = useFileSettings();
+  const saved = useFileSettings();
+  // A phone has no room for the folders beside the list: they start hidden there (the
+  // button in the toolbar brings them), whatever the desktop remembers.
+  const phone = usePhone();
+  const [phoneTree, setPhoneTree] = useState(false);
+  const settings = phone ? { ...saved, treeOpen: phoneTree } : saved;
+  const showTree = (open: boolean) =>
+    phone ? setPhoneTree(open) : setFileSettings({ treeOpen: open });
   const fileManager = useFileManagerName();
   const { confirm } = useConfirm();
   const write = usePerm()("files.write", id);
@@ -224,12 +232,12 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
 
   const crumbs = ancestors(file ?? dir);
   const tool =
-    "grid size-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
+    "grid size-7 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground coarse:size-9";
 
   return (
     <div className={cn("flex h-full flex-col p-4", full && "fixed inset-0 z-40 bg-background p-3")}>
       {locked && <NativeNotice className="mb-3" />}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card">
         <div className="flex h-11 shrink-0 items-center gap-1.5 border-b px-2">
           {!settings.treeOpen && (
             <Tip label="Show the folders">
@@ -237,7 +245,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
                 type="button"
                 className={tool}
                 aria-label="Show the folders"
-                onClick={() => setFileSettings({ treeOpen: true })}
+                onClick={() => showTree(true)}
               >
                 <PanelLeft className="size-4" />
               </button>
@@ -383,7 +391,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
                   setTrash(true);
                 })
               }
-              hide={() => setFileSettings({ treeOpen: false })}
+              hide={() => showTree(false)}
               refresh={() => refreshFiles(machine, id)}
               dropInto={dropInto}
             />
@@ -458,7 +466,7 @@ export default function FilesTab({ server }: { server: ServerDetails }) {
               </>
             )}
             {dropping !== null && (
-              <div className="pointer-events-none absolute inset-3 grid place-items-center rounded-xl border-2 border-dashed border-brand bg-brand-wash/80 text-sm font-medium text-brand">
+              <div className="pointer-events-none absolute inset-3 grid place-items-center rounded-lg border-2 border-dashed border-brand bg-brand-wash/80 text-sm font-medium text-brand">
                 Drop to copy into {dropping ? join("", dropping) : "the server's folder"}
               </div>
             )}

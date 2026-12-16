@@ -163,7 +163,7 @@ export function FileList({
           className="w-full table-fixed border-separate border-spacing-0 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         >
           <thead className="sticky top-0 z-10 bg-card">
-            <tr className="text-left font-mono text-[0.65rem] tracking-[0.14em] text-muted-foreground uppercase">
+            <tr className="text-left font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
               <th className="w-10 border-b py-2 pl-3 font-normal">
                 <Checkbox
                   aria-label="Select everything here"
