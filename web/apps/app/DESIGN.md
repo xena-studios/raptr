@@ -30,6 +30,9 @@ truth is in web/apps/site/PRODUCT.md.
   (`ScreenHeader`). A server's header adds its state, its facts line (loader and version,
   the address to copy) and the tabs. The title keeps a basis of its own: when the actions
   don't fit beside it they wrap under it, never squeeze it away.
+- **Home** is titled for the computer ("This Mac", "This PC"); its servers are labelled as
+  in the sidebar (SERVERS for the ones not in a group, only when there are groups, then
+  each group), never "Other" with nothing above to contrast with.
 - **Body:** `page-body`: left-aligned under the title (same edge as the header), at most
   64rem, 1.5rem gutter (1rem on phones), 2rem between sections. Tools that want the room
   (console, files, editor) run the full width.
@@ -67,6 +70,12 @@ the phone's sidebar.
   reveals, loops other than a spinner and the skeletons' sheen.
 - **Reduced motion:** nothing moves, slides or scales; colour and opacity still ease, so a
   change still reads as one.
+
+## Console
+
+xterm draws with WebGL on a GPU. Where WebGL runs in software (SwiftShader, llvmpipe: VMs,
+remote desktops, headless browsers) it uses the DOM renderer instead: software WebGL is
+read back for every frame, at a cost that grows with the console's height.
 
 ## Floor
 

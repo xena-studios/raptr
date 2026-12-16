@@ -48,7 +48,7 @@ test("the overview lists the servers", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/");
   await expect(
-    page.getByRole("main").getByRole("heading", { name: "Servers", exact: true }),
+    page.getByRole("main").getByRole("heading", { level: 1, name: /^This (Mac|PC)$/ }),
   ).toBeVisible();
   await expect(
     page.getByRole("navigation", { name: "Servers" }).getByText("Survival SMP"),
@@ -107,7 +107,7 @@ test("hide the sidebar, and go back and forward", async ({ page }) => {
   await page.waitForURL(/servers\/valheim/);
   await page.getByRole("button", { name: "Back" }).click();
   await expect(
-    page.getByRole("main").getByRole("heading", { name: "Servers", exact: true }),
+    page.getByRole("main").getByRole("heading", { level: 1, name: /^This (Mac|PC)$/ }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Forward" }).click();
   await page.waitForURL(/servers\/valheim/);

@@ -18,6 +18,7 @@ import { usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
 import { canStart, isUp, playerCount } from "@/lib/format";
 import { useMachine } from "@/lib/machine";
+import { thisComputer } from "@/lib/machine-list";
 import { serverLine, sidebarOrder } from "@/lib/servers";
 import type { ServerSummary } from "@/lib/types";
 import { Welcome } from "./welcome";
@@ -42,15 +43,17 @@ export function Home() {
   const trouble = list.filter(failed);
   const { loose, groups } = sidebarOrder(list);
   const groupNames = groups.map(([g]) => g);
-  // Servers not in a group first (titled only when there are groups too), then each group.
+  // Servers not in a group first, then each group, labelled as in the sidebar (the ones not
+  // in a group only when there are groups to tell them from).
   const sections: [string, ServerSummary[]][] = loose.length
-    ? [[groups.length ? "Other servers" : "", loose], ...groups]
+    ? [[groups.length ? "Servers" : "", loose], ...groups]
     : groups;
 
   return (
     <div className="flex h-full flex-col">
       <ScreenHeader
-        title="Servers"
+        // The page is this computer's servers; "Servers" labels them below, as in the sidebar.
+        title={thisComputer()}
         actions={
           <>
             <Link
@@ -66,7 +69,7 @@ export function Home() {
           </>
         }
       >
-        {list.length} on this computer · {running.length} running
+        {list.length} {list.length === 1 ? "server" : "servers"} · {running.length} running
         {players > 0 && ` · ${players} playing`}
       </ScreenHeader>
 
