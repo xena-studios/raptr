@@ -31,9 +31,18 @@ export default defineConfig({
       // Our own 404 page (src/pages/404.astro) covers the whole site.
       disable404Route: true,
       customCss: ["./src/styles/starlight.css"],
+      // Download beside GitHub in the docs header, as on every other page.
+      components: { SocialIcons: "./src/components/docs/SocialIcons.astro" },
       head: [
         { tag: "meta", attrs: { property: "og:image", content: "https://raptr.dev/og.png" } },
         { tag: "meta", attrs: { name: "twitter:card", content: "summary_large_image" } },
+        // Keyboard access: a code block that scrolls sideways takes focus (so arrow keys
+        // scroll it), and the search button's name includes the shortcut it shows.
+        {
+          tag: "script",
+          content:
+            'addEventListener("DOMContentLoaded",()=>{const f=()=>{for(const p of document.querySelectorAll(".expressive-code pre"))p.scrollWidth>p.clientWidth?p.setAttribute("tabindex","0"):p.removeAttribute("tabindex")};f();addEventListener("resize",f);const b=document.querySelector("button[data-open-modal]"),k=b&&b.querySelector(":scope>kbd");if(k&&getComputedStyle(k).display!=="none")b.setAttribute("aria-label","Search "+[...k.querySelectorAll("kbd")].map(x=>x.textContent).join(" "))})',
+        },
       ],
       // Commands look like the terminal they're pasted into, in both themes.
       expressiveCode: {
@@ -42,6 +51,8 @@ export default defineConfig({
           borderRadius: "6px",
           codeBackground: "#0a0c11",
           frames: {
+            // Flat, like the rest of the site: tone and a hairline, no drop shadow.
+            frameBoxShadowCssValue: "none",
             terminalBackground: "#0a0c11",
             terminalTitlebarBackground: "#0a0c11",
             editorTabBarBackground: "#0a0c11",

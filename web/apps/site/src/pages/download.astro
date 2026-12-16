@@ -28,10 +28,10 @@ const notes: Record<OsId, string> = {
   description="Download Raptr for macOS (Apple Silicon and Intel), Windows and Linux (.deb and AppImage), or install the raptr command on a server with one line."
 >
   <section class="wrap pt-14 pb-6 sm:pt-20">
-    <h1 class="h-page">Get Raptr</h1>
+    <h1 class="h-page enter">Get Raptr</h1>
     {
       release ? (
-        <p class="lede mt-5">
+        <p class="lede enter mt-5" style="--d: 80ms">
           Version <span class="font-mono text-text">{release.version}</span>, released {release.date}. Free and open source.{" "}
           <a class="link" href={release.url}>
             Release notes
@@ -92,7 +92,7 @@ const notes: Record<OsId, string> = {
         ))
       }
     </div>
-    <p class="mt-5 text-sm text-text-muted">
+    <p class="mt-5 max-w-3xl text-sm text-text-muted">
       Early builds may not be signed yet: on macOS, the first time, open System Settings → Privacy &amp; Security and press Open Anyway; on Windows, choose
       More info → Run anyway. <a class="link" href="/docs/getting-started/install/">Install guide</a> ·{" "}
       <a class="link" href={RELEASES_URL}>All releases and checksums</a>
@@ -118,7 +118,7 @@ const notes: Record<OsId, string> = {
     </div>
   </section>
 
-  <section class="wrap py-4" aria-labelledby="source-title">
+  <section class="wrap pt-4 pb-20" aria-labelledby="source-title">
     <h2 id="source-title" class="text-xl font-bold">Build it yourself</h2>
     <p class="mt-2 max-w-2xl text-[0.9375rem] text-text-muted">
       Raptr is open source. With Rust and Node installed, <code class="font-mono text-text">pnpm --dir web install &amp;&amp; pnpm --dir web desktop</code>{" "}

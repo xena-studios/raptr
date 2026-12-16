@@ -8,6 +8,7 @@ import MachinesMock from "../components/MachinesMock.astro";
 import Mark from "../components/Mark.astro";
 import PhoneMock from "../components/PhoneMock.astro";
 import Screenshot from "../components/Screenshot.astro";
+import StartSequence from "../components/StartSequence.astro";
 import TeamMock from "../components/TeamMock.astro";
 import serverDark from "../assets/screens/server-dark.png";
 import serverLight from "../assets/screens/server-light.png";
@@ -127,42 +128,93 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
   title="Raptr"
   description={`Raptr is the easiest way to host a game server: Minecraft and ${roughCount}+ other games on your own computer, on your other machines over SSH, or from anywhere through Raptr Cloud, with backups, schedules, mods, sharing online and teams. Free and open source for macOS, Windows and Linux.`}
 >
-  <!-- Hero: the promise, one action, then the real app -->
+  <!-- Hero: the promise, one action, and the three moves it takes, played once -->
   <section class="relative overflow-hidden" aria-labelledby="hero-title">
-    <div class="grid-field pointer-events-none absolute inset-x-0 top-0 h-[44rem]" aria-hidden="true"></div>
-    <div class="wrap relative pt-16 pb-16 text-center sm:pt-24 sm:pb-20">
-      <Mark class="mx-auto h-auto w-16 text-accent sm:w-20" />
-      <h1 id="hero-title" class="h-display mx-auto mt-8 max-w-4xl">
-        Your own game server,<br class="hidden sm:inline" /> <span class="text-accent">in a couple of clicks.</span>
-      </h1>
-      <p class="lede mx-auto mt-6 sm:text-xl">
-        Pick a game and press Start. Raptr downloads the server and everything it needs, then gives you a console, backups,
-        mods and a way for friends to join. Minecraft and {roughCount}+ more, on this computer, your other machines and your
-        phone.
-      </p>
-      <div class="mt-9 flex flex-wrap items-center justify-center gap-x-6 gap-y-4">
-        <a href="/download/" class="btn btn-primary btn-lg" data-os-href data-os-cta>Download Raptr</a>
-        <a href="/docs/getting-started/install/" class="link-quiet">Read the docs <Arrow /></a>
+    <div class="grid-field pointer-events-none absolute inset-x-0 top-0 h-[48rem]" aria-hidden="true"></div>
+    <div class="wrap relative grid gap-12 pt-12 pb-20 sm:pt-16 lg:min-h-[min(calc(100svh-4rem),56rem)] lg:grid-cols-2 lg:items-center lg:gap-10 lg:py-16">
+      <div>
+        <h1 id="hero-title" class="h-display hero-title enter">
+          Your own game server,<br class="hidden sm:inline" /> <span class="text-accent">in a couple of clicks.</span>
+        </h1>
+        <p class="lede enter mt-6" style="--d: 80ms">
+          Pick a game and press Start. Raptr downloads the server and everything it needs, then gives you a console, backups,
+          mods and a way for friends to join. Minecraft and {roughCount}+ more, on this computer, your other machines and your
+          phone.
+        </p>
+        <div class="enter mt-9 flex flex-wrap items-center gap-x-6 gap-y-4" style="--d: 140ms">
+          <a href="/download/" class="btn btn-primary btn-lg" data-os-href data-os-cta>Download Raptr</a>
+          <a href="/docs/getting-started/install/" class="link-quiet">Read the docs <Arrow /></a>
+        </div>
+        <p class="enter mt-6 font-mono text-xs tracking-wide text-balance text-text-muted uppercase" style="--d: 200ms">
+          {
+            release ? (
+              <>
+                Version {release.version} · <span class="text-text">Free</span> · macOS · Windows · Linux
+              </>
+            ) : (
+              <>
+                <span class="chip text-warn">0.1 beta coming soon</span> · Free and open source · macOS · Windows · Linux
+              </>
+            )
+          }
+        </p>
       </div>
-      <p class="mt-6 font-mono text-xs tracking-wide text-text-muted uppercase">
-        {
-          release ? (
-            <>
-              Version {release.version} · <span class="text-text">Free</span> · macOS · Windows · Linux
-            </>
-          ) : (
-            <>
-              <span class="chip text-warn">0.1 beta coming soon</span> · Free and open source · macOS · Windows · Linux
-            </>
-          )
-        }
+      <StartSequence class="w-full max-w-xl lg:max-w-none" />
+    </div>
+  </section>
+
+  <!-- The whole app: the real screenshot settles in as it scrolls into view, then the tools -->
+  <section class="section overflow-hidden" aria-labelledby="tools-title">
+    <div class="wrap">
+      <h2 id="tools-title" class="h-section max-w-3xl">Simple by default. Every tool there when you need it.</h2>
+      <p class="lede mt-5">
+        One window for each server: its console, players, worlds, files, add-ons, backups, schedules and network.
       </p>
       <Screenshot
-        class="rise mx-auto mt-14 max-w-6xl text-left sm:mt-16"
+        class="scroll-in mt-12"
         dark={serverDark}
         light={serverLight}
         label="Raptr's server page: a sidebar of servers (Survival SMP running with 2 of 20 players, Vikings stopped, Uptime Kuma crashed), the server's name, state and address, Restart and Stop, tabs for Console, Files, Players, Worlds, Add-ons, Backups, Schedules, Network, Activity and Settings, a notice offering a new build, CPU, memory and players with small graphs, and the live Minecraft console."
       />
+      <dl class="mt-16 grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
+        {
+          tools.map((t) => (
+            <div class="border-t border-rule py-6">
+              <dt>
+                <span class="kicker block text-[0.6875rem]">{t.kicker}</span>
+                <span class="mt-2 block text-lg font-bold">{t.title}</span>
+              </dt>
+              <dd class="mt-2 text-[0.9375rem] text-text-muted">{t.text}</dd>
+            </div>
+          ))
+        }
+      </dl>
+      <a href="/features/" class="link-quiet mt-4">Every feature <Arrow /></a>
+    </div>
+  </section>
+
+  <!-- Library -->
+  <section class="section" aria-labelledby="library-title">
+    <div class="wrap">
+      <h2 id="library-title" class="h-section max-w-3xl">{library.count} games and apps, ready to go.</h2>
+      <p class="lede mt-5">
+        Minecraft is first-class, with the right Java downloaded for you. Steam games, voice servers and self-hosted apps come
+        from the same library.
+      </p>
+      <GameGrid limit={16} class="mt-10" />
+      <div class="mt-6 flex flex-col gap-4 border-t border-rule pt-6 md:flex-row md:items-center md:justify-between">
+        <ul class="flex flex-wrap gap-x-7 gap-y-2 text-[0.9375rem] text-text-muted">
+          {
+            ["Paper, Purpur, Fabric, Forge, NeoForge, Vanilla, Bedrock", "Modrinth modpacks", "Any Pterodactyl egg"].map((t) => (
+              <li class="flex items-center gap-2.5">
+                <Check />
+                {t}
+              </li>
+            ))
+          }
+        </ul>
+        <a href="/features/#library" class="link-quiet shrink-0">All {more} more <Arrow /></a>
+      </div>
     </div>
   </section>
 
@@ -200,52 +252,6 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
           }
         </ol>
       </div>
-    </div>
-  </section>
-
-  <!-- Library -->
-  <section class="section" aria-labelledby="library-title">
-    <div class="wrap">
-      <h2 id="library-title" class="h-section max-w-3xl">{library.count} games and apps, ready to go.</h2>
-      <p class="lede mt-5">
-        Minecraft is first-class, with the right Java downloaded for you. Steam games, voice servers and self-hosted apps come
-        from the same library.
-      </p>
-      <GameGrid limit={16} class="mt-10" />
-      <div class="mt-6 flex flex-col gap-4 border-t border-rule pt-6 md:flex-row md:items-center md:justify-between">
-        <ul class="flex flex-wrap gap-x-7 gap-y-2 text-[0.9375rem] text-text-muted">
-          {
-            ["Paper, Purpur, Fabric, Forge, NeoForge, Vanilla, Bedrock", "Modrinth modpacks", "Any Pterodactyl egg"].map((t) => (
-              <li class="flex items-center gap-2.5">
-                <Check />
-                {t}
-              </li>
-            ))
-          }
-        </ul>
-        <a href="/features/#library" class="link-quiet shrink-0">All {more} more <Arrow /></a>
-      </div>
-    </div>
-  </section>
-
-  <!-- Everything a server needs: a spec sheet, not a card grid -->
-  <section class="section" aria-labelledby="tools-title">
-    <div class="wrap">
-      <h2 id="tools-title" class="h-section max-w-3xl">Simple by default. Every tool there when you need it.</h2>
-      <dl class="mt-12 grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
-        {
-          tools.map((t) => (
-            <div class="border-t border-rule py-6">
-              <dt>
-                <span class="kicker block text-[0.6875rem]">{t.kicker}</span>
-                <span class="mt-2 block text-lg font-bold">{t.title}</span>
-              </dt>
-              <dd class="mt-2 text-[0.9375rem] text-text-muted">{t.text}</dd>
-            </div>
-          ))
-        }
-      </dl>
-      <a href="/features/" class="link-quiet mt-4">Every feature <Arrow /></a>
     </div>
   </section>
 
@@ -373,6 +379,10 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
               ))
             }
           </div>
+          <div class="mt-auto flex items-center gap-2 border-t border-terminal-rule px-5 py-3 text-[0.8125rem]" aria-hidden="true">
+            <span class="text-[#f05653]">&gt;</span>
+            <span class="inline-block h-3.5 w-[0.45rem] bg-terminal-dim"></span>
+          </div>
         </div>
         <div class="card flex flex-col p-6 sm:p-7">
           <ul class="space-y-3.5 text-[0.9375rem]">
@@ -423,10 +433,12 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
 
   <!-- Close -->
   <section class="section relative overflow-hidden text-center" aria-labelledby="cta-title">
-    <div class="wrap">
-      <h2 id="cta-title" class="h-display mx-auto max-w-3xl">Start your first server tonight.</h2>
+    <div class="grid-field grid-field-up pointer-events-none absolute inset-x-0 bottom-0 h-[32rem]" aria-hidden="true"></div>
+    <div class="wrap relative">
+      <Mark class="mx-auto h-auto w-14 text-accent sm:w-16" />
+      <h2 id="cta-title" class="h-display mx-auto mt-8 max-w-3xl">Start your first server tonight.</h2>
       <p class="lede mx-auto mt-6">Free, open source, and a few minutes from download to your first “Done”.</p>
-      <div class="mt-9 flex flex-wrap justify-center gap-3">
+      <div class="mt-9 flex flex-col justify-center gap-3 xs:flex-row">
         <a href="/download/" class="btn btn-primary btn-lg" data-os-href data-os-cta>Download Raptr</a>
         <a href="/download/" class="btn btn-lg">Other platforms</a>
       </div>

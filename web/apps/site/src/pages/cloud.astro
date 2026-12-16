@@ -102,25 +102,25 @@ const faq: { q: string; a: string; href?: string; link?: string }[] = [
   <!-- Hero: what it is, one action, the phone -->
   <section class="relative overflow-hidden" aria-labelledby="hero-title">
     <div class="grid-field pointer-events-none absolute inset-x-0 top-0 h-[40rem]" aria-hidden="true"></div>
-    <div class="wrap relative grid gap-14 pt-14 pb-16 sm:pt-20 sm:pb-20 md:grid-cols-[1.35fr_1fr] md:items-center lg:gap-20">
+    <div class="wrap relative grid gap-14 pt-14 pb-16 sm:pt-20 sm:pb-20 md:grid-cols-[1.35fr_1fr] md:items-center lg:min-h-[min(calc(100svh-4rem),56rem)] lg:gap-20 lg:py-16">
       <div>
-        <h1 id="hero-title" class="h-display max-w-2xl">
+        <h1 id="hero-title" class="h-display enter max-w-2xl">
           Raptr Cloud.<br /> <span class="text-accent">Your servers, anywhere.</span>
         </h1>
-        <p class="lede mt-6">
+        <p class="lede enter mt-6" style="--d: 80ms">
           Link a machine once, then open every server on it from anywhere: a browser, your phone's home screen, or the Raptr
           app on another computer. There are no ports to open, and everything between you and your machine is end-to-end
           encrypted.
         </p>
-        <div class="mt-9 flex flex-wrap items-center gap-x-6 gap-y-4">
+        <div class="enter mt-9 flex flex-wrap items-center gap-x-6 gap-y-4" style="--d: 140ms">
           <a href={CLOUD_URL} class="btn btn-primary btn-lg">Open Raptr Cloud</a>
           <a href="#how" class="link-quiet">How it works <Arrow dir="down" /></a>
         </div>
-        <p class="mt-6 font-mono text-xs tracking-wide text-text-muted uppercase">
+        <p class="enter mt-6 font-mono text-xs tracking-wide text-text-muted uppercase" style="--d: 200ms">
           <span class="text-text">Free in 0.1</span> · Optional · Open source
         </p>
       </div>
-      <PhoneMock />
+      <PhoneMock class="enter" style="--d: 120ms" />
     </div>
   </section>
 
@@ -183,14 +183,18 @@ const faq: { q: string; a: string; href?: string; link?: string }[] = [
       <div class="card w-full max-w-xl overflow-hidden">
         <div class="border-b border-rule px-5 py-4 sm:px-6">
           <p class="kicker text-[0.6875rem]">Raptr Cloud · what it handles</p>
-          <p class="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[0.8125rem]">
-            <span>Your phone</span>
-            <Arrow class="text-text-muted" /><span class="sr-only">to</span>
-            <span>Raptr Cloud</span>
-            <Arrow class="text-text-muted" /><span class="sr-only">to</span>
-            <span>hetzner-1</span>
-          </p>
-          <p class="chip mt-2 block text-[0.6875rem] text-ok">Sealed end to end</p>
+          <p class="sr-only">Your phone, to Raptr Cloud, to hetzner-1: sealed end to end.</p>
+          <!-- The sealed path draws from the phone to the machine as the card scrolls in. -->
+          <div class="relay mt-5" aria-hidden="true">
+            <div class="relative flex items-center justify-between font-mono text-[0.75rem]">
+              <span class="absolute inset-x-6 top-1/2 h-px -translate-y-1/2 bg-rule"></span>
+              <span class="relay-line absolute inset-x-6 top-1/2 h-px -translate-y-1/2 origin-left bg-ok"></span>
+              <span class="relative rounded-sm border border-rule bg-raised px-2.5 py-1.5">Your phone</span>
+              <span class="relative rounded-sm border border-dashed border-rule bg-raised px-2.5 py-1.5 text-text-muted">Raptr Cloud</span>
+              <span class="relative rounded-sm border border-rule bg-raised px-2.5 py-1.5">hetzner-1</span>
+            </div>
+          </div>
+          <p class="chip mt-4 block text-[0.6875rem] text-ok">Sealed end to end</p>
         </div>
         <div class="grid xs:grid-cols-2">
           {
@@ -373,7 +377,7 @@ const faq: { q: string; a: string; href?: string; link?: string }[] = [
     <div class="wrap">
       <h2 id="cta-title" class="h-display mx-auto max-w-3xl">Take your servers with you.</h2>
       <p class="lede mx-auto mt-6">Sign in, link a machine, and it's on your phone.</p>
-      <div class="mt-9 flex flex-wrap justify-center gap-3">
+      <div class="mt-9 flex flex-col justify-center gap-3 xs:flex-row">
         <a href={CLOUD_URL} class="btn btn-primary btn-lg">Open Raptr Cloud</a>
         <a href="/download/" class="btn btn-lg">Download Raptr</a>
       </div>
