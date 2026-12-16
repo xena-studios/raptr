@@ -45,7 +45,7 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
     <div className="flex h-full flex-col">
       <ScreenHeader title={title} />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-md flex-col gap-4 px-4 pt-6 pb-12 sm:px-6">
+        <div className="flex w-full max-w-md flex-col gap-4 px-4 pt-6 pb-12 sm:px-6">
           {children}
         </div>
       </div>
@@ -151,7 +151,7 @@ function AuthCard({
                 </p>
               )}
             </div>
-            <div className="flex flex-col gap-4 rounded-xl border bg-card p-5 shadow-sm sm:p-6">
+            <div className="flex flex-col gap-4 rounded-lg border bg-card p-5 shadow-sm sm:p-6">
               {children}
             </div>
             <p className="text-center text-xs text-pretty text-muted-foreground">
@@ -414,6 +414,10 @@ export function PairPage() {
   return (
     <Page title="Add a machine">
       <SignedIn why="Sign in to add this machine to your account.">
+        <p className="text-sm text-pretty text-muted-foreground">
+          The machine joins your Raptr Cloud account, and you can open its servers from here. Only
+          use a code your own machine is showing right now.
+        </p>
         <ClaimCodeForm initialCode={code} onDone={() => void navigate({ to: "/" })} />
       </SignedIn>
     </Page>
@@ -588,7 +592,7 @@ export function WebHome() {
         {list.length === 1 ? "1 machine" : `${list.length} machines`} on Raptr Cloud
       </ScreenHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 pt-6 pb-12 sm:px-6">
+        <div className="flex w-full max-w-6xl flex-col gap-4 px-4 pt-6 pb-12 sm:px-6">
           {list.length === 0 ? (
             <Empty
               icon={Server}

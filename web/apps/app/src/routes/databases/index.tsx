@@ -56,7 +56,7 @@ export function DatabasesPage() {
           : "For plugins that keep their data in a database, like LuckPerms."}
       </ScreenHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-5xl flex-col gap-4 px-6 pt-6 pb-12">
+        <div className="flex w-full max-w-5xl flex-col gap-4 px-6 pt-6 pb-12 max-md:px-4">
           {hosts.isPending ? (
             <Loading />
           ) : hosts.isError ? (
@@ -92,7 +92,7 @@ function HostCard({ host: h }: { host: DbHost }) {
         <Link
           to="/databases/$host"
           params={{ host: h.id }}
-          className="group min-w-0 flex-1 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="group min-w-0 flex-[1_1_14rem] rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           <span className="flex items-center gap-2">
             <span className="truncate font-medium group-hover:underline group-hover:underline-offset-4">
@@ -112,7 +112,7 @@ function HostCard({ host: h }: { host: DbHost }) {
             {h.reach === "internet" && " · open to the internet"}
           </span>
         </Link>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5 max-sm:w-full max-sm:pl-[3.25rem]">
           <HostPower host={h} />
           <Button
             variant="ghost"

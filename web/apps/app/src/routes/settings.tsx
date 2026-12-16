@@ -193,7 +193,7 @@ export function SettingsPanel({ section, onClose }: { section: string; onClose: 
         aria-label="Settings"
         className="flex w-56 shrink-0 flex-col gap-3 overflow-y-auto border-r border-sidebar-border bg-sidebar p-2 pt-3 text-sidebar-foreground max-md:hidden"
       >
-        <label className="flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-sm text-sidebar-muted focus-within:bg-sidebar-row-hover focus-within:ring-1 focus-within:ring-ring/60 focus-within:ring-inset hover:bg-sidebar-row-hover">
+        <label className="flex h-8 shrink-0 items-center gap-2 rounded-sm px-2 text-sm text-sidebar-muted focus-within:bg-sidebar-row-hover focus-within:ring-1 focus-within:ring-ring/60 focus-within:ring-inset hover:bg-sidebar-row-hover">
           <Search className="size-4 shrink-0" />
           <input
             value={find}
@@ -205,7 +205,7 @@ export function SettingsPanel({ section, onClose }: { section: string; onClose: 
         </label>
         {groups.map((g) => (
           <div key={g} className="flex flex-col gap-px">
-            <p aria-hidden="true" className="px-2.5 pb-1 text-xs font-medium text-sidebar-muted">
+            <p aria-hidden="true" className="kicker px-2.5 pb-1">
               {g}
             </p>
             {shown
@@ -217,9 +217,8 @@ export function SettingsPanel({ section, onClose }: { section: string; onClose: 
                   onClick={() => openSettings(s.id)}
                   aria-current={s.id === current?.id ? "page" : undefined}
                   className={cn(
-                    "flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                    s.id === current?.id &&
-                      "bg-sidebar-row-active font-medium text-sidebar-foreground",
+                    "flex h-8 items-center gap-2.5 rounded-sm px-2.5 text-left text-sm text-sidebar-muted transition-colors duration-150 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                    s.id === current?.id && "bg-brand-wash! font-medium text-sidebar-foreground",
                   )}
                 >
                   <s.icon className="size-4 shrink-0" />
@@ -266,7 +265,7 @@ export function SettingsPanel({ section, onClose }: { section: string; onClose: 
           </Tip>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex max-w-3xl flex-col gap-8 px-6 pt-6 pb-12 max-md:px-4">
+          <div className="flex max-w-3xl flex-col gap-8 px-6 pt-6 pb-12 max-md:px-4">
             {settings.isPending && <Loading />}
             {settings.isError && (
               <Failed error={settings.error} retry={() => void settings.refetch()} />
@@ -1027,7 +1026,7 @@ function Checks() {
           <li key={c.title} className="flex gap-3 px-4 py-3">
             <span
               className={cn(
-                "w-10 shrink-0 font-mono text-[0.7rem] tracking-wider uppercase",
+                "w-10 shrink-0 font-mono text-[0.6875rem] tracking-wider uppercase",
                 tone[c.status],
               )}
             >

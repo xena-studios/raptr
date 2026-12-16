@@ -301,7 +301,7 @@ function Connect({ host: h, reach: r }: { host: DbHost; reach: Reach }) {
 function CopyLine({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex min-w-0 items-center gap-2">
-      <span className="w-16 shrink-0 font-mono text-[0.7rem] tracking-[0.18em] text-muted-foreground uppercase">
+      <span className="w-16 shrink-0 font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
         {label}
       </span>
       <code className="min-w-0 flex-1 truncate font-mono text-xs selectable" title={value}>

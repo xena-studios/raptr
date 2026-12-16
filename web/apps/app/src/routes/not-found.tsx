@@ -1,20 +1,20 @@
 import { Link } from "@tanstack/react-router";
-import { Empty } from "@/components/empty";
+import { TriangleAlert } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 
 export function NotFound() {
   return (
-    <div className="grid h-full place-items-center p-8">
-      <Empty
-        title="Nothing here"
-        action={
-          <Link to="/" className={buttonVariants({ variant: "outline" })}>
-            Back to your servers
-          </Link>
-        }
-      >
-        That server or screen doesn't exist (any more).
-      </Empty>
+    <div className="grid h-full place-items-center p-8 max-md:p-4">
+      <div className="flex max-w-sm flex-col items-center text-center">
+        <h1 className="text-xl font-semibold tracking-tight text-balance">Nothing here</h1>
+        <p className="mt-2 text-sm text-pretty text-muted-foreground">
+          That server or screen doesn't exist (any more). It may have been deleted, or the link is
+          old.
+        </p>
+        <Link to="/" className={`${buttonVariants({ variant: "outline" })} mt-5`}>
+          Back to your servers
+        </Link>
+      </div>
     </div>
   );
 }
@@ -24,10 +24,10 @@ export function Crashed({ error, reset }: { error: unknown; reset: () => void })
   return (
     <div className="grid h-full place-items-center p-8">
       <div className="max-w-md">
-        <p className="font-mono text-[0.7rem] tracking-[0.2em] text-danger uppercase">
-          Something broke
-        </p>
-        <h1 className="mt-1 text-xl font-semibold">This screen hit a bug</h1>
+        <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+          <TriangleAlert className="size-5 shrink-0 text-danger" aria-hidden="true" />
+          This screen hit a bug
+        </h1>
         <p className="mt-2 text-sm text-muted-foreground">
           Your servers are fine: they run in the engine, not in this window. The error is in Raptr's
           log.
