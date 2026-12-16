@@ -32,6 +32,30 @@ function terminalTheme() {
   };
 }
 
+/** Whether WebGL here runs on a GPU rather than in software (SwiftShader, llvmpipe and
+ *  the like, or a context the browser itself calls slow). Asked once. */
+let gpu: boolean | undefined;
+function hardwareWebgl(): boolean {
+  if (gpu !== undefined) return gpu;
+  gpu = false;
+  try {
+    const gl = document
+      .createElement("canvas")
+      .getContext("webgl2", { failIfMajorPerformanceCaveat: true });
+    if (gl) {
+      const info = gl.getExtension("WEBGL_debug_renderer_info");
+      const renderer = String(
+        info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+      );
+      gpu = !/swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer);
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+  } catch {
+    // No WebGL: the DOM renderer.
+  }
+  return gpu;
+}
+
 /** Lines Raptr itself wrote (installs, starts, stops) are dimmed, the game's are plain. */
 function render(line: ConsoleLine): string {
   const text = line.text.replace(/\r?\n/g, "\r\n");
@@ -90,16 +114,19 @@ export default function Console({
     t.loadAddon(fit);
     t.open(el);
     let gone = false;
-    // WebGL draws far faster on busy consoles; without it (or if the context is lost)
-    // xterm keeps its DOM renderer.
-    void import("@xterm/addon-webgl")
-      .then(({ WebglAddon }) => {
-        if (gone) return;
-        const gl = new WebglAddon();
-        gl.onContextLoss(() => gl.dispose());
-        t.loadAddon(gl);
-      })
-      .catch(() => {});
+    // WebGL draws far faster on busy consoles, on a GPU. Without one (WebGL in software:
+    // a VM, a remote desktop, a headless browser) every frame is drawn on the CPU and then
+    // read back for the page, which costs more the taller the console; xterm's DOM
+    // renderer is the faster one there. It's also the fallback if the context is lost.
+    if (hardwareWebgl())
+      void import("@xterm/addon-webgl")
+        .then(({ WebglAddon }) => {
+          if (gone) return;
+          const gl = new WebglAddon();
+          gl.onContextLoss(() => gl.dispose());
+          t.loadAddon(gl);
+        })
+        .catch(() => {});
     const refit = () => {
       try {
         fit.fit();
@@ -184,13 +211,13 @@ export default function Console({
     <section
       aria-label="Console"
       className={cn(
-        "flex min-h-0 flex-col overflow-hidden rounded-xl border border-terminal-rule bg-terminal text-terminal-text",
+        "flex min-h-0 flex-col overflow-hidden rounded-lg border border-terminal-rule bg-terminal text-terminal-text",
         full && "fixed inset-3 z-40 shadow-2xl",
         className,
       )}
     >
       <div className="flex h-10 shrink-0 items-center gap-3 border-b border-terminal-rule pr-1.5 pl-3.5">
-        <span className="flex items-center gap-2 font-mono text-[0.7rem] tracking-[0.18em] uppercase">
+        <span className="flex items-center gap-2 font-mono text-[0.6875rem] tracking-[0.08em] uppercase">
           <span
             aria-hidden="true"
             className={cn(
@@ -344,7 +371,7 @@ function CommandLine({
           className="h-full min-w-0 flex-1 bg-transparent font-mono text-[0.8rem] text-terminal-text outline-none placeholder:text-terminal-dim disabled:cursor-not-allowed"
         />
         {enabled ? (
-          <span className="hidden items-center gap-1.5 font-mono text-[0.7rem] text-terminal-dim sm:flex">
+          <span className="hidden items-center gap-1.5 font-mono text-[0.6875rem] text-terminal-dim sm:flex">
             <kbd className="rounded border border-terminal-rule px-1">↑↓</kbd> history
             <kbd className="rounded border border-terminal-rule px-1">↵</kbd> send
           </span>

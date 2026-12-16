@@ -81,7 +81,7 @@ export default function SettingsTab({ server }: { server: ServerDetails }) {
   ];
 
   return (
-    <div className="mx-auto flex max-w-5xl gap-10 p-6">
+    <div className="flex w-full max-w-5xl gap-10 p-6 max-md:flex-col max-md:gap-6 max-md:px-4">
       <Nav parts={parts} />
       <div className="flex min-w-0 flex-1 flex-col gap-10">
         <Identity server={server} s={s} />
@@ -128,6 +128,53 @@ function Nav({ parts }: { parts: Part[] }) {
   }, [parts.map((p) => p.id).join()]);
 
   return (
+    <>
+      {/* A phone: the parts as a row along the top, staying in view. */}
+      <nav
+        aria-label="Settings"
+        className="sticky top-0 z-10 -mx-4 -mt-6 mb-[-1.5rem] flex gap-1 overflow-x-auto border-b bg-background px-4 py-2 [scrollbar-width:none] md:hidden"
+      >
+        {parts.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            aria-current={current === p.id ? "location" : undefined}
+            onClick={() => {
+              goTo(p.id);
+              setCurrent(p.id);
+            }}
+            className={cn(
+              "h-9 shrink-0 rounded-sm px-3 font-mono text-[0.6875rem] tracking-[0.05em] whitespace-nowrap uppercase transition-colors",
+              current === p.id ? "bg-brand-wash text-brand" : "text-muted-foreground",
+            )}
+          >
+            {p.label}
+          </button>
+        ))}
+      </nav>
+      <DesktopNav parts={parts} current={current} setCurrent={setCurrent} />
+    </>
+  );
+}
+
+/** Scrolls a part to the top: smoothly, unless motion is reduced. */
+function goTo(id: string) {
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document
+    .getElementById(id)
+    ?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+}
+
+function DesktopNav({
+  parts,
+  current,
+  setCurrent,
+}: {
+  parts: Part[];
+  current: string | undefined;
+  setCurrent: (id: string) => void;
+}) {
+  return (
     <nav aria-label="Settings" className="sticky top-6 hidden h-fit w-44 shrink-0 md:block">
       <ul className="flex flex-col gap-0.5">
         {parts.map((p) => (
@@ -136,15 +183,13 @@ function Nav({ parts }: { parts: Part[] }) {
               type="button"
               aria-current={current === p.id ? "location" : undefined}
               onClick={() => {
-                document
-                  .getElementById(p.id)
-                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                goTo(p.id);
                 setCurrent(p.id);
               }}
               className={cn(
-                "flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors",
+                "flex w-full items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-left text-sm transition-colors",
                 current === p.id
-                  ? "bg-muted font-medium text-foreground"
+                  ? "bg-brand-wash font-medium text-foreground"
                   : "text-muted-foreground hover:text-foreground",
                 p.id === "danger" && current !== p.id && "text-danger-text/80",
               )}

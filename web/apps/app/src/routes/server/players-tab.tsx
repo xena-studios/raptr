@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 import { useConfirm } from "@/components/confirm";
-import { Empty, Failed } from "@/components/empty";
+import { Failed } from "@/components/empty";
 import { CheckRow, Rows, SwitchRow } from "@/components/form";
 import { Section } from "@/components/page";
 import { TabSkeleton } from "@/components/skeleton";
@@ -67,6 +67,10 @@ interface Person {
   op: number | null;
   banned: string | null;
 }
+
+/** A one-line note where people would be: as tall as a row of them. */
+const QUIET =
+  "flex min-h-[3.875rem] items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-3 text-center text-sm text-pretty text-muted-foreground";
 
 export default function PlayersTab({ server }: { server: ServerDetails }) {
   const { raptr, q } = useMachine();
@@ -155,7 +159,7 @@ export default function PlayersTab({ server }: { server: ServerDetails }) {
   const online = people.filter((x) => x.online);
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-8 p-6">
+    <div className="page-body">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat
           icon={Users}
@@ -173,15 +177,20 @@ export default function PlayersTab({ server }: { server: ServerDetails }) {
 
       <Section title="Online now">
         {!p.running ? (
-          <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-            The server isn't running. Start it to see who's on.
-          </p>
+          <p className={QUIET}>The server isn't running. Start it to see who's on.</p>
         ) : online.length === 0 ? (
-          <Empty icon={Users} title={p.online_count ? `${p.online_count} on` : "Nobody's on"}>
-            {p.online_count
-              ? "The server doesn't share their names."
-              : "Share the address in the header to invite people."}
-          </Empty>
+          // The same height as a row of people, so nothing below moves as they come and go.
+          <p className={QUIET}>
+            <Users className="size-4 shrink-0" aria-hidden="true" />
+            <span>
+              <span className="font-medium text-foreground">
+                {p.online_count ? `${p.online_count} on.` : "Nobody's on."}
+              </span>{" "}
+              {p.online_count
+                ? "The server doesn't share their names."
+                : "Share the address in the header to invite people."}
+            </span>
+          </p>
         ) : (
           <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {online.map((person) => (
@@ -265,7 +274,7 @@ function Head({
     <span
       className={cn(
         box,
-        "grid shrink-0 place-items-center rounded-md bg-brand-wash font-mono text-[0.65rem] font-semibold text-brand uppercase",
+        "grid shrink-0 place-items-center rounded-md bg-brand-wash font-mono text-[0.6875rem] font-semibold text-brand uppercase",
       )}
       aria-hidden="true"
     >

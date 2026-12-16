@@ -270,7 +270,12 @@ function TextFile({
         fileManager={fileManager}
       >
         {!readOnly && !file.data?.binary && (
-          <Button size="sm" onClick={() => doSave(true)} disabled={!dirty || save.isPending}>
+          <Button
+            size="sm"
+            variant={dirty ? "default" : "outline"}
+            onClick={() => doSave(true)}
+            disabled={!dirty || save.isPending}
+          >
             <Save data-icon="inline-start" /> Save
           </Button>
         )}
@@ -357,7 +362,7 @@ function TextFile({
         </div>
       )}
 
-      <div className="flex h-7 shrink-0 items-center gap-4 border-t px-3 font-mono text-[0.65rem] text-muted-foreground">
+      <div className="flex h-7 shrink-0 items-center gap-4 border-t px-3 font-mono text-[0.6875rem] text-muted-foreground">
         <span>{languageOf(path).label}</span>
         <span className="tabular-nums">
           Ln {cursor.line}, Col {cursor.column}
@@ -401,7 +406,7 @@ function Header({
       {status && (
         <span
           className={cn(
-            "rounded px-1.5 py-0.5 font-mono text-[0.6rem] tracking-wider uppercase",
+            "rounded px-1.5 py-0.5 font-mono text-[0.6875rem] tracking-wider uppercase",
             dirty ? "bg-warn/15 text-warn-text" : "text-muted-foreground",
           )}
         >

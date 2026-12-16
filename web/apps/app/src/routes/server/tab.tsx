@@ -22,7 +22,7 @@ export function ServerTab() {
   if (!found) return <Navigate to="/servers/$id/$tab" params={{ id, tab: "console" }} replace />;
   if (locked && found.perm && NATIVE_LOCKED.has(found.perm))
     return (
-      <div className="mx-auto max-w-3xl p-6">
+      <div className="max-w-3xl p-6 max-md:px-4">
         <NativeNotice />
       </div>
     );

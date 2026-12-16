@@ -5,6 +5,7 @@ import { Suspense, useEffect } from "react";
 import { SettingsSkeleton } from "@/components/skeleton";
 import { TOPBAR } from "@/lib/chrome";
 import { SettingsPanel } from "@/lib/chunks";
+import { inDesktop } from "@/lib/raptr";
 import { closeSettings, settingsClosed, useSettingsSection } from "@/lib/settings-modal";
 
 export function SettingsModal() {
@@ -15,14 +16,16 @@ export function SettingsModal() {
   return (
     <DialogPrimitive.Root open={section !== undefined} onOpenChange={(o) => !o && closeSettings()}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-background/60 backdrop-blur-[4px] transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/35 transition-opacity duration-200 ease-out supports-backdrop-filter:backdrop-blur-[2px] data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:opacity-0 dark:bg-black/60" />
         <DialogPrimitive.Viewport
-          style={{ paddingTop: `max(1.5rem, ${TOPBAR}px)` }}
-          className="fixed inset-0 z-50 flex items-center justify-center sm:p-6 lg:p-10"
+          // The desktop window keeps its title strip (the window buttons) clear; a phone
+          // gets the whole screen, inside its safe area.
+          style={inDesktop ? { paddingTop: `max(1.5rem, ${TOPBAR}px)` } : undefined}
+          className="fixed inset-0 z-50 flex items-center justify-center pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] sm:p-6 lg:p-10"
         >
           <DialogPrimitive.Popup
             aria-label="Settings"
-            className="flex size-full flex-col overflow-hidden bg-background shadow-2xl outline-none transition-[opacity,scale] duration-150 ease-out data-ending-style:scale-[0.985] data-ending-style:opacity-0 data-starting-style:scale-[0.985] data-starting-style:opacity-0 sm:max-h-[52rem] sm:max-w-[68rem] sm:rounded-2xl sm:border"
+            className="flex size-full flex-col overflow-hidden bg-background shadow-2xl outline-none transition-[opacity,scale] duration-200 ease-out data-ending-style:scale-[0.985] data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:scale-[0.985] data-starting-style:opacity-0 sm:max-h-[52rem] sm:max-w-[68rem] sm:rounded-2xl sm:border"
           >
             {section !== undefined && (
               <Suspense fallback={<SettingsSkeleton />}>

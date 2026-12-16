@@ -62,7 +62,7 @@ export default function GameWorlds({ server }: { server: ServerDetails }) {
   const made = worlds.some((w) => w.active);
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-10 p-6">
+    <div className="page-body">
       <Section
         title="Worlds"
         description={`It plays ${active}${made ? "" : ", which it makes at its next start"}. Switching sets ${setting} and is used from the next start.`}

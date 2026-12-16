@@ -78,14 +78,14 @@ export function AddonPage() {
 
   if (page.isPending)
     return (
-      <div className="mx-auto flex max-w-5xl flex-col gap-4 p-6">
+      <div className="flex w-full max-w-5xl flex-col gap-4 p-6 max-md:px-4">
         {back}
         <Loading />
       </div>
     );
   if (page.isError)
     return (
-      <div className="mx-auto flex max-w-5xl flex-col gap-4 p-6">
+      <div className="flex w-full max-w-5xl flex-col gap-4 p-6 max-md:px-4">
         {back}
         <Failed error={page.error} retry={() => void page.refetch()} />
       </div>
@@ -94,10 +94,10 @@ export function AddonPage() {
   const tint = p.color != null ? `#${p.color.toString(16).padStart(6, "0")}` : null;
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6 p-6">
+    <div className="page-body">
       {back}
       <header
-        className="relative overflow-hidden rounded-xl border bg-card"
+        className="relative overflow-hidden rounded-lg border bg-card"
         style={
           tint ? { backgroundImage: `linear-gradient(135deg, ${tint}22, transparent 55%)` } : {}
         }
@@ -180,9 +180,9 @@ export function AddonPage() {
                   aria-selected={tab === t}
                   onClick={() => setTab(t)}
                   className={cn(
-                    "-mb-px border-b-2 px-3 py-2 text-sm",
+                    "-mb-px border-b-2 px-3 py-2 font-mono text-[0.6875rem] tracking-[0.05em] uppercase transition-colors duration-150 coarse:py-3",
                     tab === t
-                      ? "border-brand font-medium text-foreground"
+                      ? "border-brand text-foreground"
                       : "border-transparent text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -349,7 +349,7 @@ function Gallery({ images }: { images: Project["gallery"] }) {
                 alt={img.title ?? ""}
                 loading="lazy"
                 referrerPolicy="no-referrer"
-                className="aspect-video w-full object-cover transition-transform group-hover:scale-[1.02]"
+                className="aspect-video w-full object-cover"
               />
               {(img.title || img.description) && (
                 <span className="block px-3 py-2">
@@ -572,7 +572,7 @@ function Aside({ p }: { p: Project }) {
                     className="size-6 rounded-full bg-muted"
                   />
                 ) : (
-                  <span className="grid size-6 place-items-center rounded-full bg-muted text-[0.65rem] font-medium uppercase">
+                  <span className="grid size-6 place-items-center rounded-full bg-muted text-[0.6875rem] font-medium uppercase">
                     {a.name.slice(0, 1)}
                   </span>
                 )}
@@ -621,7 +621,7 @@ function Aside({ p }: { p: Project }) {
 function Box({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="font-mono text-[0.65rem] tracking-[0.2em] text-muted-foreground uppercase">
+      <h2 className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
         {title}
       </h2>
       {children}

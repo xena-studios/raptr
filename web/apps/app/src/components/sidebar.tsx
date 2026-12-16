@@ -87,7 +87,7 @@ export function Sidebar({ drawer = false }: { drawer?: boolean }) {
       <TitleStrip />
 
       <div className="flex items-center gap-1 px-2 pb-2">
-        <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-sm text-sidebar-muted transition-colors focus-within:bg-sidebar-row-hover focus-within:ring-1 focus-within:ring-ring/60 focus-within:ring-inset hover:bg-sidebar-row-hover">
+        <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-sm px-2 text-sm text-sidebar-muted coarse:h-10 transition-colors focus-within:bg-sidebar-row-hover focus-within:ring-1 focus-within:ring-ring/60 focus-within:ring-inset hover:bg-sidebar-row-hover">
           <Search className="size-4 shrink-0" />
           <input
             value={query}
@@ -113,7 +113,7 @@ export function Sidebar({ drawer = false }: { drawer?: boolean }) {
             <Link
               to="/new"
               aria-label="New server"
-              className="grid size-8 shrink-0 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+              className="grid size-8 shrink-0 place-items-center rounded-sm text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground coarse:size-10"
               activeProps={{ className: "bg-sidebar-row-active text-sidebar-foreground" }}
             >
               <Plus className="size-4" />
@@ -295,7 +295,7 @@ function TitleStrip() {
   const left = useControlsLeft();
   const { canBack, canForward } = useHistoryPosition();
   const nav =
-    "grid size-7 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-35";
+    "grid size-7 place-items-center rounded-sm text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-35 coarse:size-9";
   return (
     <div
       data-tauri-drag-region="deep"
@@ -360,12 +360,12 @@ function Section({
       type="button"
       aria-expanded={open}
       onClick={onToggle}
-      className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-xs font-medium text-sidebar-muted transition-colors hover:text-sidebar-foreground"
+      className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-sidebar-muted transition-colors hover:text-sidebar-foreground coarse:h-10"
     >
-      <span className="truncate">{label}</span>
+      <span className="kicker truncate">{label}</span>
       <span className="h-px flex-1 bg-sidebar-border" />
       {running > 0 && (
-        <span className="tabular-nums" title={`${running} of ${count} running`}>
+        <span className="text-xs tabular-nums" title={`${running} of ${count} running`}>
           {running} running
         </span>
       )}
@@ -419,16 +419,18 @@ function ServerRow({
   const up = s.state === "running" && mayPower;
   const startable = canStart(s.state) && mayPower;
   const quick =
-    "grid size-6 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-control hover:text-sidebar-foreground";
+    "grid size-6 place-items-center rounded-sm text-sidebar-muted transition-colors hover:bg-sidebar-control hover:text-sidebar-foreground";
   return (
     <li className="group/row relative">
       <ServerContextMenu server={s} groups={groups}>
         <Link
           to="/servers/$id"
           params={{ id: s.id }}
-          className="flex items-center gap-2.5 rounded-md px-2.5 py-2 transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset data-popup-open:bg-sidebar-row-hover"
-          activeProps={{ className: "bg-sidebar-row-active! [&_.name]:text-sidebar-foreground" }}
-          title={index >= 0 && index < 9 ? `${s.name} (${modKey}${index + 1})` : undefined}
+          className="flex items-center gap-2.5 rounded-sm px-2.5 py-2 transition-colors duration-150 hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset data-popup-open:bg-sidebar-row-hover coarse:py-2.5"
+          activeProps={{
+            className: "bg-brand-wash! [&_.name]:font-medium [&_.name]:text-sidebar-foreground",
+          }}
+          title={index >= 0 && index < 9 ? `${s.name} (${modKey}${index + 1})` : s.name}
           {...intent}
         >
           <span className="grid size-4 shrink-0 place-items-center">
@@ -441,7 +443,7 @@ function ServerRow({
               {s.port ? ` · :${s.port}` : ""}
             </span>
           </span>
-          <span className="min-w-8 text-right text-xs tabular-nums transition-opacity group-focus-within/row:opacity-0 group-hover/row:opacity-0">
+          <span className="flex min-w-8 shrink-0 flex-col items-end text-xs leading-4 tabular-nums transition-opacity duration-150 group-focus-within/row:opacity-0 group-hover/row:opacity-0">
             <Status server={s} />
           </span>
         </Link>
@@ -483,25 +485,22 @@ function Status({ server: s }: { server: ServerSummary }) {
   switch (s.state) {
     case "running":
       return (
-        <span
-          className="inline-flex items-center gap-1 whitespace-nowrap text-ok-text"
-          title={
-            s.players
-              ? s.players.max > 0
-                ? `${s.players.online} of ${s.players.max} playing`
-                : `${s.players.online} playing`
-              : undefined
-          }
-        >
-          Running
+        <>
+          <span className="whitespace-nowrap text-ok-text">Running</span>
           {s.players && (
-            <>
-              <span aria-hidden="true">·</span>
+            <span
+              className="inline-flex items-center gap-1 whitespace-nowrap text-sidebar-muted"
+              title={
+                s.players.max > 0
+                  ? `${s.players.online} of ${s.players.max} playing`
+                  : `${s.players.online} playing`
+              }
+            >
               <Users className="size-3" aria-label="Players" />
               {playerCount(s.players)}
-            </>
+            </span>
           )}
-        </span>
+        </>
       );
     case "starting":
       return <span className="text-warn-text">Starting</span>;
@@ -519,7 +518,7 @@ function Status({ server: s }: { server: ServerSummary }) {
 }
 
 const FOOT_BUTTON =
-  "flex h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 text-[0.7rem] leading-none text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "flex h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-sm px-1 text-[0.6875rem] leading-none text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
 /** Databases, with a dot for its hosts (the one that needs a look, else the first). */
 function DatabasesButton() {
@@ -705,7 +704,7 @@ function FlavorPill() {
       side="top"
       label={`${flavor === "Dev" ? "Development" : "Beta"} build: the Develop menu has the Web Inspector`}
     >
-      <span className="self-start rounded-md border border-brand/40 bg-brand-wash px-1.5 py-0.5 font-mono text-[0.7rem] font-semibold tracking-[0.16em] text-brand uppercase">
+      <span className="self-start rounded-md border border-brand/40 bg-brand-wash px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold tracking-[0.08em] text-brand uppercase">
         {flavor}
       </span>
     </Tip>

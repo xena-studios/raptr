@@ -157,7 +157,7 @@ export function RouterSection({
             ) : (
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="text-left font-mono text-[0.6rem] tracking-[0.18em] text-muted-foreground uppercase">
+                  <tr className="text-left font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
                     <th className="px-4 py-2 font-normal">Port</th>
                     <th className="px-2 py-2 font-normal">Goes to</th>
                     <th className="hidden px-2 py-2 font-normal sm:table-cell">Note</th>
@@ -252,7 +252,7 @@ export function RouterSection({
                   ["Name", `Raptr ${server.name}`],
                 ].map(([k, v]) => (
                   <div key={k} className="bg-card px-3 py-2">
-                    <dt className="font-mono text-[0.6rem] tracking-[0.18em] text-muted-foreground uppercase">
+                    <dt className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
                       {k}
                     </dt>
                     <dd>

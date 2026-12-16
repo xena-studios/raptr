@@ -7,6 +7,9 @@
 /* The theme follows <html data-theme>, which lib/theme.ts always sets (System resolves
    to light or dark there), so `dark:` matches exactly when the dark tokens apply. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+/* A touch screen (the phone and tablet app): controls grow to a finger's size there,
+   and keep the desktop's density everywhere else. */
+@custom-variant coarse (@media (pointer: coarse));
 
 /* Every colour comes from @raptr/tokens. The UI kit speaks shadcn's names (primary,
    card, muted…); they're mapped here onto Raptr's, plus Raptr's own (ok, warn, rule,
@@ -72,7 +75,12 @@
   --font-sans: var(--raptr-font-sans);
   --font-heading: var(--raptr-font-sans);
   --font-mono: var(--raptr-font-mono);
-  --ease-out-quint: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* Motion: one set of curves for the whole app. Strong ease-out for anything entering,
+     leaving or answering a press; ease-in-out for things moving on screen; the drawer's
+     curve for the phone's sidebar. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
   --radius-sm: var(--raptr-radius-sm);
   --radius-md: var(--raptr-radius-md);
@@ -113,8 +121,26 @@
     outline: 2px solid var(--raptr-accent);
     outline-offset: 2px;
   }
+  /* The browser's own surfaces in the theme's colours. */
+  html {
+    scrollbar-color: color-mix(in oklab, var(--raptr-text) 22%, transparent) transparent;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--raptr-accent) 32%, transparent);
+  }
+  input,
+  textarea {
+    caret-color: var(--raptr-accent);
+  }
 }
 
+/* Reduced motion: nothing moves, slides or scales, but colour and opacity still ease, so a
+   state change still reads as one (as on raptr.dev). Keyframe movement stops. */
+:root {
+  --calm-properties:
+    color, background-color, border-color, outline-color, text-decoration-color, fill, stroke,
+    opacity, box-shadow;
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -122,7 +148,11 @@
     /* biome-ignore lint/complexity/noImportantStyles: reduced motion has to win */
     animation-duration: 0.01ms !important;
     /* biome-ignore lint/complexity/noImportantStyles: reduced motion has to win */
-    transition-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion has to win */
+    transition-property: var(--calm-properties) !important;
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion has to win */
+    scroll-behavior: auto !important;
   }
 }
 
@@ -239,7 +269,79 @@
    toggle while the sidebar is folded away (app-shell sets --titlebar-inset). */
 @utility title-row {
   padding-left: max(0px, calc(var(--titlebar-inset, 0px) - 1.5rem));
-  transition: padding-left 150ms ease-out;
+}
+
+/* Labels, as on raptr.dev: the machine's voice (mono, small caps, a little tracking).
+   `kicker` adds the accent `// ` for labels on lists and figures; it never sits above a
+   page's or section's heading. Functional text never goes under 11px. */
+@utility mono-label {
+  font-family: var(--raptr-font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--raptr-text-muted);
+}
+@utility kicker {
+  font-family: var(--raptr-font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--raptr-text-muted);
+  /* Decoration, not words: the slashes are left out of what a screen reader says. */
+  &::before {
+    content: "// ";
+    /* biome-ignore lint/suspicious/noDuplicateProperties: the line above is the fallback */
+    content: "// " / "";
+    color: var(--raptr-accent);
+  }
+}
+/* `[ RUNNING ]`: a state spelled out, never colour alone (components/state.tsx). */
+@utility chip {
+  font-family: var(--raptr-font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  &::before {
+    content: "[";
+    /* biome-ignore lint/suspicious/noDuplicateProperties: the line above is the fallback */
+    content: "[" / "";
+    margin-inline-end: 0.3em;
+    opacity: 0.55;
+  }
+  &::after {
+    content: "]";
+    /* biome-ignore lint/suspicious/noDuplicateProperties: the line above is the fallback */
+    content: "]" / "";
+    margin-inline-start: 0.3em;
+    opacity: 0.55;
+  }
+}
+
+/* A screen's or tab's body: one width and one edge, lined up with the header above it
+   (left-aligned, as the title is), the same gutter as the header on phones. */
+@utility page-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  width: 100%;
+  max-width: 64rem;
+  padding: 1.5rem;
+  @media (width < 48rem) {
+    padding-inline: 1rem;
+  }
+}
+
+/* A row that scrolls sideways (the server's tabs on a phone): fades at the far edge so
+   it's plain there's more. */
+@utility scroll-fade-x {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
 }
 
 /* Markdown from elsewhere (components/markdown.tsx): add-on descriptions, changelogs. */

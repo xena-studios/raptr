@@ -79,7 +79,7 @@ export function PropertyRow({
         </span>
       )}
       {showKey && (
-        <span className="mt-0.5 block font-mono text-[0.65rem] text-muted-foreground selectable">
+        <span className="mt-0.5 block font-mono text-[0.6875rem] text-muted-foreground selectable">
           {setting.key}
         </span>
       )}

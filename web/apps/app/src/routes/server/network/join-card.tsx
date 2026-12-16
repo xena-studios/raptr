@@ -140,13 +140,13 @@ export function JoinCard({
 }) {
   const b = best(net, rs);
   return (
-    <section className="overflow-hidden rounded-xl border bg-card">
-      <div className="flex flex-wrap items-center gap-5 p-5">
-        <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-brand-wash text-brand">
+    <section className="overflow-hidden rounded-md border bg-card">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-4 p-5 max-sm:p-4">
+        <span className="grid size-12 shrink-0 place-items-center rounded-md bg-brand-wash text-brand max-sm:hidden">
           <Globe className="size-6" />
         </span>
-        <div className="min-w-0 flex-1">
-          <p className="font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+        <div className="min-w-0 flex-[1_1_16rem]">
+          <p className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
             People join with
           </p>
           <div className="mt-1.5">
@@ -164,7 +164,7 @@ export function JoinCard({
             </p>
           )}
         </div>
-        <div className="flex shrink-0 flex-col items-end gap-1.5">
+        <div className="flex shrink-0 flex-col items-end gap-1.5 max-sm:w-full max-sm:flex-row max-sm:flex-wrap max-sm:items-center">
           <Button size="sm" variant="outline" onClick={onCheck} disabled={checking}>
             <Stethoscope data-icon="inline-start" />
             {checking ? "Checking…" : "Check the connection"}

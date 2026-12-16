@@ -75,7 +75,7 @@ export default function NetworkTab({ server }: { server: ServerDetails }) {
   const n = net.data;
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-8 p-6">
+    <div className="page-body">
       <JoinCard
         server={server}
         net={n}

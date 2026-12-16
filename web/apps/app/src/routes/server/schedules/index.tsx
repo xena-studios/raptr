@@ -92,7 +92,7 @@ export default function SchedulesTab({ server }: { server: ServerDetails }) {
   };
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6 p-6">
+    <div className="page-body">
       <Section
         title="Schedules"
         description="Restarts, backups, updates, messages: on a timetable or when something happens. Times are this computer's; Raptr has to be running (the menu bar is enough)."
@@ -218,7 +218,7 @@ function ScheduleRow({
         >
           {s.name}
           {s.running && (
-            <span className="inline-flex items-center gap-1 font-mono text-[0.65rem] text-warn-text uppercase">
+            <span className="inline-flex items-center gap-1 font-mono text-[0.6875rem] text-warn-text uppercase">
               <LoaderCircle className="size-3 animate-spin" /> running
             </span>
           )}
@@ -235,7 +235,7 @@ function ScheduleRow({
               <span
                 // biome-ignore lint/suspicious/noArrayIndexKey: steps have no ids
                 key={i}
-                className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[0.7rem] text-muted-foreground"
+                className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground"
               >
                 <info.icon className="size-3" />
                 {chip(step)}

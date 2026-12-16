@@ -82,7 +82,7 @@ export function ReaderSection({ db }: { db: Database }) {
         <CopyFact label="User" value={r.user} />
       </dl>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+        <span className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
           Password
         </span>
         {shown ? (

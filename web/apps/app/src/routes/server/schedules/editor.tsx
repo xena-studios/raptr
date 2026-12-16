@@ -149,8 +149,8 @@ export function Editor({
 function Part({ n, title, children }: { n: number; title: string; children: ReactNode }) {
   return (
     <fieldset className="flex flex-col gap-2.5">
-      <legend className="mb-2.5 flex items-center gap-2 font-mono text-[0.7rem] tracking-[0.2em] text-muted-foreground uppercase">
-        <span className="grid size-5 place-items-center rounded-full bg-brand-wash text-[0.65rem] text-brand">
+      <legend className="mb-2.5 flex items-center gap-2 font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
+        <span className="grid size-5 place-items-center rounded-full bg-brand-wash text-[0.6875rem] text-brand">
           {n}
         </span>
         {title}

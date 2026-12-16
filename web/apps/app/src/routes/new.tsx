@@ -165,7 +165,7 @@ function NewServerForm() {
       {header}
       {fromBlueprint && <FromBlueprintDialog onClose={() => setFromBlueprint(false)} />}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-5xl flex-col gap-6 px-6 pt-6 pb-12">
+        <div className="flex w-full max-w-5xl flex-col gap-6 px-6 pt-6 pb-12 max-md:px-4">
           {!picked && <MachinePicker />}
           {picked ? (
             <Configure
@@ -223,7 +223,7 @@ function Picker({ onPick }: { onPick: (entry: Entry, preset?: Preset) => void })
               aria-selected={category === c.id}
               onClick={() => setCategory(c.id)}
               className={cn(
-                "h-8 rounded-md px-2.5 font-mono text-[0.7rem] tracking-wider uppercase transition-colors",
+                "h-8 rounded-sm px-2.5 font-mono text-[0.6875rem] tracking-[0.05em] uppercase transition-colors coarse:h-10 coarse:px-3",
                 category === c.id
                   ? "bg-brand-wash text-brand"
                   : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -240,9 +240,7 @@ function Picker({ onPick }: { onPick: (entry: Entry, preset?: Preset) => void })
 
       {shownPresets.length > 0 && (
         <section>
-          <h2 className="mb-2 font-mono text-[0.7rem] tracking-[0.2em] text-muted-foreground uppercase">
-            Ready-made
-          </h2>
+          <h2 className="kicker mb-2">Ready-made</h2>
           <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {shownPresets.map((p) => {
               const entry = byEgg.get(p.egg);
@@ -252,7 +250,7 @@ function Picker({ onPick }: { onPick: (entry: Entry, preset?: Preset) => void })
                     type="button"
                     disabled={!entry}
                     onClick={() => entry && onPick(entry, p)}
-                    className="flex h-full w-full flex-col gap-1 rounded-lg border border-brand/25 bg-brand-wash/40 p-3 text-left transition-colors hover:border-brand/60 disabled:opacity-50"
+                    className="flex h-full w-full flex-col gap-1 rounded-lg border bg-card p-3 text-left transition-[border-color,scale] duration-150 ease-out hover:border-brand/60 active:scale-[0.985] disabled:opacity-50"
                   >
                     <span className="font-medium">{p.name}</span>
                     <span className="text-sm text-muted-foreground">{p.description}</span>
@@ -277,7 +275,7 @@ function Picker({ onPick }: { onPick: (entry: Entry, preset?: Preset) => void })
               onClick={() => onPick(e)}
               disabled={e.can_run === false}
               title={e.note ?? undefined}
-              className="flex h-full w-full flex-col gap-1.5 rounded-lg border bg-card p-3 text-left transition-colors hover:border-brand/50 disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex h-full w-full flex-col gap-1.5 rounded-lg border bg-card p-3 text-left transition-[border-color,scale] duration-150 ease-out hover:border-brand/50 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <span className="flex items-start justify-between gap-2">
                 <span className="font-medium">{e.name}</span>

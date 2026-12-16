@@ -67,7 +67,7 @@ export function DatabasePage() {
         {db.size_bytes != null && ` · ${bytes(db.size_bytes)}`}
       </ScreenHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-6xl flex-col gap-10 px-6 pt-6 pb-12">
+        <div className="flex w-full max-w-6xl flex-col gap-10 px-6 pt-6 pb-12 max-md:px-4">
           {h && <HostNotice host={h} linkToHost />}
           <Browse db={db} />
           <Section

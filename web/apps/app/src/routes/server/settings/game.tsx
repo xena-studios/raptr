@@ -385,7 +385,7 @@ function MemoryField({
           />
           {advice && advice.recommended_mb >= min && advice.recommended_mb <= max && (
             <span
-              className="pointer-events-none absolute top-6 -translate-x-1/2 text-[0.65rem] whitespace-nowrap text-muted-foreground"
+              className="pointer-events-none absolute top-6 -translate-x-1/2 text-[0.6875rem] whitespace-nowrap text-muted-foreground"
               style={{ left: pct(advice.recommended_mb) }}
             >
               ▲ suggested

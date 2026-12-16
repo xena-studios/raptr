@@ -141,22 +141,20 @@ export default function BackupsTab({ server }: { server: ServerDetails }) {
 
   const next = untilWords(o?.next);
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-8 p-6">
+    <div className="page-body">
       {/* The summary: last backup, next one, and the way to make one now. */}
-      <section className="overflow-hidden rounded-xl border bg-card">
-        <div className="flex flex-wrap items-center gap-5 p-5">
-          <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-brand-wash text-brand">
+      <section className="overflow-hidden rounded-lg border bg-card">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-4 p-5 max-sm:p-4">
+          <span className="grid size-12 shrink-0 place-items-center rounded-md bg-brand-wash text-brand max-sm:hidden">
             <Archive className="size-6" />
           </span>
-          <div className="min-w-0 flex-1">
-            <p className="font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
-              Last backup
-            </p>
+          <div className="min-w-0 flex-[1_1_16rem]">
             <h2
-              className="mt-0.5 text-lg font-semibold tracking-tight"
+              className="text-lg font-semibold tracking-tight"
               title={newest ? dateTime(newest.created) : undefined}
             >
-              {newest ? ago(newest.created) : "None yet"}
+              <span className="font-normal text-muted-foreground">Last backup </span>
+              {newest ? ago(newest.created) : "none yet"}
             </h2>
             <p className="mt-0.5 text-sm text-muted-foreground">
               {o?.every_hours
@@ -496,8 +494,8 @@ function PlaceCard({
           aria-valuemax={100}
         >
           <div
-            className="h-full rounded-full bg-brand transition-[width] duration-300"
-            style={{ width: `${Math.max(3, progress * 100)}%` }}
+            className="h-full w-full origin-left rounded-full bg-brand transition-transform duration-300 ease-out"
+            style={{ transform: `scaleX(${Math.max(0.03, progress)})` }}
           />
         </div>
       )}
@@ -738,7 +736,7 @@ function HeldDatabase({ db }: { db: NonNullable<Backup["databases"]>[number] }) 
   if (db.skipped)
     return (
       <span
-        className="inline-flex items-center gap-1 text-[0.7rem] text-warn-text"
+        className="inline-flex items-center gap-1 text-[0.6875rem] text-warn-text"
         title={`Not in this backup: ${db.skipped}`}
       >
         <TriangleAlert className="size-3" aria-hidden="true" />
@@ -748,7 +746,7 @@ function HeldDatabase({ db }: { db: NonNullable<Backup["databases"]>[number] }) 
     );
   return (
     <span
-      className="inline-flex items-center gap-1 text-[0.7rem]"
+      className="inline-flex items-center gap-1 text-[0.6875rem]"
       title={`With the ${db.name} database`}
     >
       <DatabaseIcon className="size-3" aria-hidden="true" />
@@ -763,7 +761,7 @@ function Where({ location, destination }: { location: string; destination?: Dest
   const Icon = local ? Laptop : destination?.kind === "folder" ? HardDrive : Cloud;
   return (
     <span
-      className="inline-flex items-center gap-1 rounded border px-1.5 py-px text-[0.7rem] text-foreground/80"
+      className="inline-flex items-center gap-1 rounded border px-1.5 py-px text-[0.6875rem] text-foreground/80"
       title={local ? "On this computer" : `At ${destination?.name ?? location}`}
     >
       <Icon className="size-3" />

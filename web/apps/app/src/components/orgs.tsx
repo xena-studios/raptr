@@ -18,6 +18,7 @@ import {
 } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import {
+  ChevronRight,
   Copy,
   Download,
   KeyRound,
@@ -177,7 +178,7 @@ function NoTeamYet() {
   const [making, setMaking] = useState(false);
   const [inviting, setInviting] = useState(false);
   return (
-    <div className="flex flex-col gap-5 rounded-xl border bg-card p-5 sm:p-6">
+    <div className="flex flex-col gap-5 rounded-lg border bg-card p-5 sm:p-6">
       <div className="flex items-start gap-3">
         <span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-wash text-brand">
           <Users className="size-5" aria-hidden="true" />
@@ -448,7 +449,10 @@ function MemberList({ org }: { org: CloudOrg }) {
 function RoleGuide() {
   return (
     <details className="group rounded-lg border px-4 py-2.5 text-sm">
-      <summary className="cursor-pointer font-medium select-none">What each role can do</summary>
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 font-medium select-none [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-3.5 text-muted-foreground transition-transform duration-150 group-open:rotate-90" />
+        What each role can do
+      </summary>
       <dl className="mt-2 grid gap-x-4 gap-y-1.5 pb-1 sm:grid-cols-[8rem_1fr]">
         {ROLES.map((r) => (
           <div key={r} className="contents">

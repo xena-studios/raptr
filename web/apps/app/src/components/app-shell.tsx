@@ -22,6 +22,7 @@ import {
 } from "@/lib/chrome";
 import { preloadAfterStart } from "@/lib/chunks";
 import { useCloudMe } from "@/lib/cloud";
+import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { onServerDeleted } from "@/lib/live";
 import { q, queryClient } from "@/lib/queries";
@@ -65,14 +66,25 @@ export function AppShell() {
   return (
     <div className="relative flex h-full">
       {docked && <Sidebar />}
-      {phone && drawer && !bare && (
+      {phone && !bare && (
+        // The phone's sidebar slides over the screen from the left and back the same way.
+        // It stays mounted (inert while shut), so a tap mid-slide turns it around.
         <>
           <div
             aria-hidden="true"
             onClick={() => setDrawer(false)}
-            className="fixed inset-0 z-30 bg-background/60 backdrop-blur-[2px]"
+            className={cn(
+              "fixed inset-0 z-30 bg-black/35 transition-opacity duration-300 ease-out dark:bg-black/60",
+              drawer ? "opacity-100" : "pointer-events-none opacity-0",
+            )}
           />
-          <div className="fixed inset-y-0 left-0 z-30 flex shadow-2xl">
+          <div
+            inert={!drawer}
+            className={cn(
+              "fixed inset-y-0 left-0 z-30 flex shadow-2xl transition-[translate,visibility] duration-300 ease-(--ease-drawer)",
+              drawer ? "translate-x-0" : "invisible -translate-x-full",
+            )}
+          >
             <Sidebar drawer />
           </div>
         </>
@@ -130,7 +142,7 @@ function SidebarToggle() {
           type="button"
           onClick={toggleSidebar}
           aria-label={open ? "Hide the sidebar" : "Show the sidebar"}
-          className="grid size-7 place-items-center rounded-md text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+          className="grid size-7 place-items-center rounded-sm text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground coarse:size-9"
         >
           {open ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
         </button>

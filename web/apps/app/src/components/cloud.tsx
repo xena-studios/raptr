@@ -6,7 +6,7 @@
 // /pair and /device pages use the code forms on their own.
 import { type CloudDevice, looksLikeCode, normalizeCode, toCloudError } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
-import { ExternalLink, Laptop, Loader2, Monitor, Smartphone } from "lucide-react";
+import { ChevronRight, ExternalLink, Laptop, Loader2, Monitor, Smartphone } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { useConfirm } from "@/components/confirm";
 import { Empty, Failed, Loading } from "@/components/empty";
@@ -60,7 +60,7 @@ export function SignIn({ className, framed = false }: { className?: string; fram
   if (!backend) return <Loading />;
   if (backend.kind === "desktop") return <DesktopSignInCard className={className} />;
   return framed ? (
-    <div className={cn("w-full max-w-md rounded-xl border bg-card p-5 sm:p-6", className)}>
+    <div className={cn("w-full max-w-md rounded-lg border bg-card p-5 sm:p-6", className)}>
       <WebSignIn />
     </div>
   ) : (
@@ -99,7 +99,7 @@ function DesktopSignInCard({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        "flex w-full max-w-md flex-col items-center gap-4 rounded-xl border bg-card px-5 py-6 text-center",
+        "flex w-full max-w-md flex-col items-center gap-4 rounded-lg border bg-card px-5 py-6 text-center",
         className,
       )}
     >
@@ -113,7 +113,7 @@ function DesktopSignInCard({ className }: { className?: string }) {
               approve this computer:
             </p>
           </div>
-          <p className="rounded-lg bg-muted px-4 py-2 font-mono text-2xl font-semibold tracking-[0.2em] selectable">
+          <p className="rounded-lg bg-muted px-4 py-2 font-mono text-2xl font-semibold tracking-[0.08em] selectable">
             <span className="sr-only">Sign-in code: </span>
             {code.user_code}
           </p>
@@ -292,7 +292,10 @@ export function CloudUrl() {
   };
   return (
     <details className="group rounded-lg border bg-card px-4 py-3">
-      <summary className="cursor-pointer text-sm font-medium select-none">Advanced</summary>
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-sm font-medium select-none [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-3.5 text-muted-foreground transition-transform duration-150 group-open:rotate-90" />
+        Advanced
+      </summary>
       {backend?.canSetUrl ? (
         <form onSubmit={(e) => void save(e)} className="mt-3 flex flex-col gap-3">
           <Field
@@ -393,7 +396,7 @@ export function ClaimCodeForm({
           autoComplete="off"
           autoCorrect="off"
           spellCheck={false}
-          className="font-mono tracking-[0.15em]"
+          className="font-mono tracking-[0.08em]"
         />
       </Field>
       <Field label="Name (optional)" htmlFor="pair-name">
@@ -525,7 +528,7 @@ export function DeviceApproval() {
           autoCapitalize="characters"
           autoComplete="off"
           spellCheck={false}
-          className="font-mono tracking-[0.15em]"
+          className="font-mono tracking-[0.08em]"
         />
       </Field>
       {error && (

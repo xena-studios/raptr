@@ -127,7 +127,7 @@ export function PlayitSection({
                 )}
                 <span
                   className={cn(
-                    "ml-auto flex items-center gap-1.5 font-mono text-[0.65rem] tracking-[0.18em] uppercase",
+                    "ml-auto flex items-center gap-1.5 font-mono text-[0.6875rem] tracking-[0.08em] uppercase",
                     p.phase === "online"
                       ? "text-ok-text"
                       : p.phase === "problem"

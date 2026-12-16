@@ -60,7 +60,7 @@ export function StepsEditor({
                 key={i}
                 className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-2.5 py-2"
               >
-                <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted font-mono text-[0.65rem] text-muted-foreground">
+                <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted font-mono text-[0.6875rem] text-muted-foreground">
                   {i + 1}
                 </span>
                 <info.icon className="size-4 shrink-0 text-muted-foreground" />

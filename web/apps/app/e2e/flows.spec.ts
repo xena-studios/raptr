@@ -13,14 +13,15 @@ function watchErrors(page: Page): string[] {
 
 /**
  * Opens one of Survival SMP's pages once it has settled. The fake engine is still starting
- * it when a page opens; once it runs, a banner (an update is ready) comes in above the tab
- * and moves everything under it down. Playwright checks what's under the pointer only at
- * the press, so a click whose press and release straddle that move lands on whatever is
- * there by the release (another row, or nothing), and the flow goes on as if it worked.
+ * it when a page opens; once it runs, its power buttons change (Start becomes Stop and
+ * Restart) and its update check answers, which puts "Update ready" with the header's
+ * actions. Wait for that, so a flow doesn't start on a page that's still changing.
  */
 async function openSmp(page: Page, path: string) {
   await page.goto(`/#/servers/smp/${path}`);
-  await expect(page.getByRole("main").getByText(/^An update for .+ is ready\./)).toBeVisible({
+  await expect(
+    page.getByRole("main").getByRole("button", { name: "Update ready", exact: true }),
+  ).toBeVisible({
     timeout: 10_000,
   });
 }
@@ -47,7 +48,7 @@ test("the overview lists the servers", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/");
   await expect(
-    page.getByRole("main").getByRole("heading", { name: "Servers", exact: true }),
+    page.getByRole("main").getByRole("heading", { level: 1, name: /^This (Mac|PC)$/ }),
   ).toBeVisible();
   await expect(
     page.getByRole("navigation", { name: "Servers" }).getByText("Survival SMP"),
@@ -106,7 +107,7 @@ test("hide the sidebar, and go back and forward", async ({ page }) => {
   await page.waitForURL(/servers\/valheim/);
   await page.getByRole("button", { name: "Back" }).click();
   await expect(
-    page.getByRole("main").getByRole("heading", { name: "Servers", exact: true }),
+    page.getByRole("main").getByRole("heading", { level: 1, name: /^This (Mac|PC)$/ }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Forward" }).click();
   await page.waitForURL(/servers\/valheim/);
@@ -375,7 +376,7 @@ test("settings: memory advice, a taken port, the list message, a group", async (
   await expect(page.getByText("Stop the server to change these.")).toBeVisible();
   // Once people are playing, stopping asks first.
   await expect(
-    page.getByRole("navigation", { name: "Servers" }).getByText(/Running\s*·\s*[12]\/20/),
+    page.getByRole("navigation", { name: "Servers" }).getByText(/Running\s*[12]\/20/),
   ).toBeVisible({ timeout: 10_000 });
   await page.getByRole("button", { name: "Stop it" }).click();
   const ask = page.getByRole("dialog");
@@ -1719,5 +1720,21 @@ test("blueprints: dev mode for a blueprint in a folder", async ({ page }) => {
   await part.getByRole("switch", { name: "Dev mode" }).click();
   await expect(page.getByText("Dev mode is on")).toBeVisible();
   await expect(page.locator("header").getByText("Dev", { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("an update waits with the header's actions, and says what it does first", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/terraria/console");
+  const main = page.getByRole("main");
+  // It takes no room of its own: no banner pushes the tab down when the check answers.
+  await main.getByRole("button", { name: "Update ready", exact: true }).click();
+  const popup = page.getByRole("dialog");
+  await expect(popup.getByText(/^An update for Terraria .*is ready\./)).toBeVisible();
+  await expect(
+    popup.getByText("Raptr backs it up first and undoes it if the server won't start."),
+  ).toBeVisible();
+  await popup.getByRole("button", { name: "Update now" }).click();
+  await expect(page.getByText("Updating to build 132")).toBeVisible();
   expect(errors).toEqual([]);
 });

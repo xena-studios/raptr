@@ -149,7 +149,7 @@ export function DomainSection({ server, net }: { server: ServerDetails; net: Net
                   </div>
                   <span
                     className={cn(
-                      "w-14 shrink-0 text-right font-mono text-[0.6rem] tracking-[0.18em] uppercase",
+                      "w-14 shrink-0 text-right font-mono text-[0.6875rem] tracking-[0.08em] uppercase",
                       r.status === "ok" ? "text-ok-text" : "text-muted-foreground",
                     )}
                   >
@@ -179,7 +179,7 @@ function Field({ label, value }: { label: string; value: string }) {
       className="flex min-w-0 flex-col items-start rounded-md border bg-sunken px-2 py-1 text-left hover:border-brand/50"
       title="Copy"
     >
-      <span className="font-mono text-[0.55rem] tracking-[0.18em] text-muted-foreground uppercase">
+      <span className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
         {label}
       </span>
       <span className="w-full truncate font-mono text-xs">{value}</span>

@@ -75,9 +75,9 @@ export function TabRow<T extends string>({
           aria-selected={tab === t}
           onClick={() => onChange(t)}
           className={cn(
-            "-mb-px border-b-2 px-3 py-2 text-sm",
+            "-mb-px border-b-2 px-3 py-2 font-mono text-[0.6875rem] tracking-[0.05em] uppercase transition-colors duration-150 coarse:py-3",
             tab === t
-              ? "border-brand font-medium text-foreground"
+              ? "border-brand text-foreground"
               : "border-transparent text-muted-foreground hover:text-foreground",
           )}
         >

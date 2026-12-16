@@ -39,10 +39,16 @@ export default function ConsoleTab({ server }: { server: ServerDetails }) {
         className="min-w-0 flex-1"
         toolbar={
           running && (
-            <span className="flex min-w-0 items-center gap-3 truncate font-mono text-[0.7rem] text-terminal-dim tabular-nums @4xl:hidden">
-              <span>CPU {cpu}</span>
-              <span>MEM {memory}</span>
-              {hasPlayers && <span>{players} players</span>}
+            <span className="flex min-w-0 items-center gap-3 overflow-hidden font-mono text-[0.6875rem] whitespace-nowrap text-terminal-dim tabular-nums @4xl:hidden">
+              <span className="shrink-0">CPU {cpu}</span>
+              <span className="shrink-0">MEM {memory}</span>
+              {hasPlayers && (
+                <span className="inline-flex shrink-0 items-center gap-1 max-@md:hidden">
+                  <Users className="size-3" aria-hidden="true" />
+                  {players}
+                  <span className="sr-only">players</span>
+                </span>
+              )}
             </span>
           )
         }
@@ -66,10 +72,10 @@ function Players({ server }: { server: ServerDetails }) {
   const running = server.state === "running";
   const names = running ? (server.players?.names ?? []) : [];
   return (
-    <div className="flex min-h-0 flex-1 flex-col rounded-lg border bg-card">
+    <div className="flex min-h-0 flex-col rounded-md border bg-card">
       <div className="flex items-center justify-between px-4 pt-3 pb-2">
-        <p className="flex items-center gap-1.5 font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
-          <Users className="size-3" aria-hidden="true" /> Players
+        <p className="flex items-center gap-1.5 font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
+          <Users className="size-3 text-brand" aria-hidden="true" /> Players
         </p>
         {running && server.players && (
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
@@ -82,7 +88,7 @@ function Players({ server }: { server: ServerDetails }) {
           <li key={name} className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm">
             <span
               aria-hidden="true"
-              className="grid size-6 shrink-0 place-items-center rounded-md bg-brand-wash font-mono text-[0.65rem] font-semibold text-brand uppercase"
+              className="grid size-6 shrink-0 place-items-center rounded-md bg-brand-wash font-mono text-[0.6875rem] font-semibold text-brand uppercase"
             >
               {name.slice(0, 1)}
             </span>

@@ -134,7 +134,7 @@ function Week({ summary }: { summary: ActivitySummaryResult }) {
   const peaks = days.map((d) => d.peak_players).filter((p): p is number => p != null);
   const peak = peaks.length ? Math.max(...peaks) : null;
   return (
-    <section className="overflow-hidden rounded-xl border bg-card">
+    <section className="overflow-hidden rounded-lg border bg-card">
       <div className="grid grid-cols-2 divide-y sm:grid-cols-5 sm:divide-y-0 sm:divide-x">
         <Figure label="Uptime" value={`${pct >= 99.95 ? 100 : pct.toFixed(pct >= 10 ? 0 : 1)}%`}>
           {hours(up)} this week
@@ -169,7 +169,7 @@ function Week({ summary }: { summary: ActivitySummaryResult }) {
                 <span className="relative flex h-12 w-full items-end overflow-hidden rounded-md bg-muted">
                   <span
                     className={cn(
-                      "w-full rounded-md transition-[height]",
+                      "w-full rounded-md",
                       d.crashes ? "bg-warn/80" : "bg-ok/70",
                       future && "opacity-0",
                     )}
@@ -179,7 +179,7 @@ function Week({ summary }: { summary: ActivitySummaryResult }) {
                     <TriangleAlert className="absolute top-1 left-1/2 size-3 -translate-x-1/2 text-danger" />
                   )}
                 </span>
-                <span className="font-mono text-[0.6rem] tracking-wider text-muted-foreground uppercase">
+                <span className="font-mono text-[0.6875rem] tracking-wider text-muted-foreground uppercase">
                   {d.date === days.at(-1)?.date ? "Today" : shortDay.format(date)}
                 </span>
               </li>
@@ -204,7 +204,7 @@ function Figure({
 }) {
   return (
     <div className="px-5 py-4">
-      <p className="font-mono text-[0.6rem] tracking-[0.18em] text-muted-foreground uppercase">
+      <p className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
         {label}
       </p>
       <p
@@ -358,7 +358,7 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
   const filtered = only != null || needle !== "";
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6 p-6">
+    <div className="page-body">
       {summary.data && <Week summary={summary.data} />}
 
       <div className="flex flex-col gap-3">
@@ -408,7 +408,7 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
                 aria-pressed={only === k}
                 onClick={() => setOnly(k)}
                 className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 font-mono text-[0.65rem] tracking-wider uppercase",
+                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 font-mono text-[0.6875rem] tracking-wider uppercase",
                   only === k ? "bg-brand-wash text-brand" : "text-muted-foreground hover:bg-muted",
                 )}
               >
@@ -434,7 +434,7 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
 
       {groups.map((g) => (
         <section key={g.date.toDateString()}>
-          <h2 className="sticky top-0 z-[1] -mx-2 mb-1 bg-background/90 px-2 py-1.5 font-mono text-[0.7rem] tracking-[0.2em] text-muted-foreground uppercase backdrop-blur">
+          <h2 className="sticky top-0 z-[1] -mx-2 mb-1 bg-background/90 px-2 py-1.5 font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase backdrop-blur">
             {dayLabel(g.date)}
           </h2>
           <ol className="relative flex flex-col border-l pl-5">
@@ -456,7 +456,7 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
       <div ref={end} className="h-px" />
       {list.isFetchingNextPage && <ListSkeleton rows={2} action={false} />}
       {list.isSuccess && !list.hasNextPage && entries.length > 20 && (
-        <p className="text-center font-mono text-[0.65rem] tracking-[0.2em] text-muted-foreground uppercase">
+        <p className="text-center font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
           That's everything
         </p>
       )}
@@ -483,7 +483,7 @@ function Actor({ actor, by }: { actor: string | null; by: string | null }) {
   const a = actor ? ACTORS[actor] : undefined;
   if (!a) return null;
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[0.65rem] text-muted-foreground">
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[0.6875rem] text-muted-foreground">
       <a.icon className="size-2.5" /> {by ?? a.label}
     </span>
   );
@@ -576,14 +576,14 @@ function Group({ entries }: { entries: Entry[] }) {
           className="inline-flex min-w-0 items-center gap-1.5 text-left hover:underline"
         >
           {groupText(entries)}
-          <span className="rounded-full bg-muted px-1.5 font-mono text-[0.6rem] text-muted-foreground tabular-nums">
+          <span className="rounded-full bg-muted px-1.5 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
             {entries.length}
           </span>
           <ChevronRight
             className={cn("size-3 text-muted-foreground transition-transform", open && "rotate-90")}
           />
         </button>
-        <span className="ml-auto hidden font-mono text-[0.65rem] text-muted-foreground sm:block">
+        <span className="ml-auto hidden font-mono text-[0.6875rem] text-muted-foreground sm:block">
           from {time.format(new Date(last.time))}
         </span>
       </div>

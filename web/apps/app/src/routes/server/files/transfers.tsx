@@ -462,10 +462,12 @@ function TransferRow({
           <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
             <div
               className={cn(
-                "h-full rounded-full bg-brand transition-[width]",
-                pct === null && "w-1/3 animate-pulse",
+                "h-full rounded-full bg-brand",
+                pct === null
+                  ? "w-1/3 animate-pulse"
+                  : "w-full origin-left transition-transform duration-300 ease-out",
               )}
-              style={pct !== null ? { width: `${pct}%` } : undefined}
+              style={pct !== null ? { transform: `scaleX(${pct / 100})` } : undefined}
             />
           </div>
         )}

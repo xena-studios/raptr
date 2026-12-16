@@ -87,7 +87,7 @@ function Host({ host: h }: { host: DbHost }) {
         {h.size_bytes != null && ` · ${bytes(h.size_bytes)}`}
       </ScreenHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-5xl flex-col gap-10 px-6 pt-6 pb-12">
+        <div className="flex w-full max-w-5xl flex-col gap-10 px-6 pt-6 pb-12 max-md:px-4">
           <HostNotice host={h} />
           <HostHealth host={h} />
           <Databases host={h} />

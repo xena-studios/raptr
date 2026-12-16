@@ -146,7 +146,7 @@ function Ask({
           ))}
         </div>
         <DialogHeader>
-          <p className="font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+          <p className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
             Question {index + 1} of {total}
           </p>
           <DialogTitle className="text-lg">{question.title}</DialogTitle>
@@ -331,7 +331,7 @@ function Review({
                 if (!mine.length) return null;
                 return (
                   <section key={g.id}>
-                    <h3 className="mb-1.5 font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+                    <h3 className="mb-1.5 font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
                       {g.title}
                     </h3>
                     <ul className="divide-y rounded-lg border bg-card">
@@ -489,12 +489,12 @@ function ChangeRow({
             · {row.planned.source}
           </span>
         </p>
-        <p className="mt-1 font-mono text-[0.65rem] text-muted-foreground">
+        <p className="mt-1 font-mono text-[0.6875rem] text-muted-foreground">
           {row.where?.file} · {row.where?.path}
         </p>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1">
-        <span className="font-mono text-[0.7rem] text-muted-foreground line-through decoration-muted-foreground/50">
+        <span className="font-mono text-[0.6875rem] text-muted-foreground line-through decoration-muted-foreground/50">
           {shown(row, row.now)}
         </span>
         <div className="flex items-center gap-1">
@@ -572,7 +572,7 @@ function ValueInput({
         aria-invalid={k.type === "number" && value !== "" && Number.isNaN(Number(value))}
       />
       {unit && (
-        <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-[0.65rem] text-muted-foreground">
+        <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-[0.6875rem] text-muted-foreground">
           {unit}
         </span>
       )}

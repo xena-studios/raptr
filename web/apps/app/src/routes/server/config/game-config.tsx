@@ -15,7 +15,7 @@ type ConfigFile = ServerDetails["config_files"][number];
 export default function GameConfig({ server }: { server: ServerDetails }) {
   const files = server.config_files;
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-10 p-6">
+    <div className="page-body">
       <Section
         title="Config files"
         description={`${server.game ?? "This game"}'s settings files. Open one in the editor; changes are used from the next start.`}
@@ -54,7 +54,7 @@ function FileRow({ server, file }: { server: ServerDetails; file: ConfigFile }) 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="truncate font-mono text-xs font-medium">{file.path}</span>
-            <Badge variant="outline" className="text-[0.65rem] uppercase">
+            <Badge variant="outline" className="text-[0.6875rem] uppercase">
               {file.format}
             </Badge>
           </div>

@@ -153,7 +153,7 @@ function DayPicker({ days, onChange }: { days: Day[]; onChange: (d: Day[]) => vo
               )
             }
             className={cn(
-              "h-8 w-10 rounded-md border font-mono text-[0.7rem] uppercase",
+              "h-8 w-10 rounded-md border font-mono text-[0.6875rem] uppercase",
               on ? "border-brand/60 bg-brand-wash text-brand" : "text-muted-foreground",
             )}
           >
@@ -476,7 +476,7 @@ function Cron({ value, onChange }: { value: string; onChange: (w: When) => void 
         autoCapitalize="off"
         autoComplete="off"
       />
-      <div className="grid grid-cols-5 gap-1 text-center font-mono text-[0.6rem] tracking-wider text-muted-foreground uppercase">
+      <div className="grid grid-cols-5 gap-1 text-center font-mono text-[0.6875rem] tracking-wider text-muted-foreground uppercase">
         <span>minute</span>
         <span>hour</span>
         <span>day</span>
@@ -532,7 +532,7 @@ function Preview({ server, value }: { server: string; value: When }) {
         <span className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           Next:
           {p.upcoming.map((t) => (
-            <span key={t} className="rounded bg-card px-1.5 py-0.5 font-mono text-[0.7rem]">
+            <span key={t} className="rounded bg-card px-1.5 py-0.5 font-mono text-[0.6875rem]">
               {whenText(t)}
             </span>
           ))}

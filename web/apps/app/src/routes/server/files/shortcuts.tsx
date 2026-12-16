@@ -67,7 +67,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
         <div className="grid max-h-[60vh] gap-5 overflow-y-auto sm:grid-cols-2">
           {GROUPS.map((g) => (
             <section key={g.title}>
-              <h3 className="mb-1.5 font-mono text-[0.65rem] tracking-[0.18em] text-muted-foreground uppercase">
+              <h3 className="mb-1.5 font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
                 {g.title}
               </h3>
               <ul className="flex flex-col gap-1">
@@ -78,7 +78,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
                       {keys.map((combo) => (
                         <kbd
                           key={combo}
-                          className="rounded border bg-muted px-1.5 font-mono text-[0.7rem]"
+                          className="rounded border bg-muted px-1.5 font-mono text-[0.6875rem]"
                         >
                           {combo}
                         </kbd>
