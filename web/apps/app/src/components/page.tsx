@@ -19,8 +19,10 @@ export function ScreenHeader({
       data-tauri-drag-region="deep"
       className={cn("shrink-0 border-b px-6 pb-4 max-md:px-4", inDesktop ? "pt-3" : "pt-5")}
     >
-      <div className="title-row flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
+      {/* The title keeps a basis of its own, so on a narrow window the actions always sit
+          under it (not beside it on one load and under it on the next, as fonts arrive). */}
+      <div className="title-row flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div className="min-w-0 flex-[1_1_16rem]">
           <h1 className="truncate text-xl font-semibold tracking-tight">{title}</h1>
           {children && <p className="mt-0.5 text-sm text-muted-foreground">{children}</p>}
         </div>

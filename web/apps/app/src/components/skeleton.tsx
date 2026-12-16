@@ -112,8 +112,8 @@ export function ListSkeleton({
 function ScreenHeaderBones({ actions = 0 }: { actions?: number }) {
   return (
     <div className={cn("shrink-0 border-b px-6 pb-4 max-md:px-4", inDesktop ? "pt-3" : "pt-5")}>
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div className="min-w-0 flex-[1_1_16rem]">
           <div className="flex h-7 items-center">
             <Bone className="h-5 w-28" />
           </div>

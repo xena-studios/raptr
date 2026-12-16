@@ -53,7 +53,8 @@ export function DatabasesPage() {
       >
         {hosts.isSuccess
           ? `${list.length} ${list.length === 1 ? "host" : "hosts"} · ${count} ${count === 1 ? "database" : "databases"}`
-          : "For plugins that keep their data in a database, like LuckPerms."}
+          : // One line until the count is known, so the header doesn't change height.
+            "\u00a0"}
       </ScreenHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex w-full max-w-5xl flex-col gap-4 px-6 pt-6 pb-12 max-md:px-4">
