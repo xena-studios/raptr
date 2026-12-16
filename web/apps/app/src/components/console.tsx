@@ -184,13 +184,13 @@ export default function Console({
     <section
       aria-label="Console"
       className={cn(
-        "flex min-h-0 flex-col overflow-hidden rounded-xl border border-terminal-rule bg-terminal text-terminal-text",
+        "flex min-h-0 flex-col overflow-hidden rounded-lg border border-terminal-rule bg-terminal text-terminal-text",
         full && "fixed inset-3 z-40 shadow-2xl",
         className,
       )}
     >
       <div className="flex h-10 shrink-0 items-center gap-3 border-b border-terminal-rule pr-1.5 pl-3.5">
-        <span className="flex items-center gap-2 font-mono text-[0.7rem] tracking-[0.18em] uppercase">
+        <span className="flex items-center gap-2 font-mono text-[0.6875rem] tracking-[0.08em] uppercase">
           <span
             aria-hidden="true"
             className={cn(
@@ -344,7 +344,7 @@ function CommandLine({
           className="h-full min-w-0 flex-1 bg-transparent font-mono text-[0.8rem] text-terminal-text outline-none placeholder:text-terminal-dim disabled:cursor-not-allowed"
         />
         {enabled ? (
-          <span className="hidden items-center gap-1.5 font-mono text-[0.7rem] text-terminal-dim sm:flex">
+          <span className="hidden items-center gap-1.5 font-mono text-[0.6875rem] text-terminal-dim sm:flex">
             <kbd className="rounded border border-terminal-rule px-1">↑↓</kbd> history
             <kbd className="rounded border border-terminal-rule px-1">↵</kbd> send
           </span>

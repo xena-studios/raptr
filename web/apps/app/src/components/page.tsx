@@ -50,7 +50,7 @@ export function PageHeader({
     >
       <div className="min-w-0">
         {eyebrow && (
-          <p className="font-mono text-[0.7rem] tracking-[0.2em] text-muted-foreground uppercase">
+          <p className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
             {eyebrow}
           </p>
         )}
@@ -98,7 +98,7 @@ export function Section({
 export function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
-      <dt className="font-mono text-[0.7rem] tracking-[0.18em] text-muted-foreground uppercase">
+      <dt className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
         {label}
       </dt>
       <dd className="mt-1 truncate text-sm selectable">{children}</dd>

@@ -10,9 +10,9 @@ const dot: Record<Tone, string> = {
 };
 
 const text: Record<Tone, string> = {
-  ok: "text-ok",
-  warn: "text-warn",
-  danger: "text-danger",
+  ok: "text-ok-text",
+  warn: "text-warn-text",
+  danger: "text-danger-text",
   idle: "text-muted-foreground",
 };
 
@@ -25,16 +25,13 @@ export function StateDot({ state, className }: { state: ServerState; className?:
   );
 }
 
-/** The state as a word with its dot: "● Running". */
+/** The state spelled out, as on raptr.dev: `[ RUNNING ]`, in its colour. A state on its
+ *  way somewhere (starting, stopping…) carries its pulsing dot as well. */
 export function StateLabel({ state, busy }: { state: ServerState; busy?: string | null }) {
+  const tone = stateTone(state);
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 font-mono text-[0.7rem] tracking-wider uppercase",
-        text[stateTone(state)],
-      )}
-    >
-      <StateDot state={state} />
+    <span className={cn("chip inline-flex items-center", text[tone])}>
+      {tone === "warn" && <StateDot state={state} className="mr-1.5 size-1.5" />}
       {busy ?? stateLabel[state]}
     </span>
   );

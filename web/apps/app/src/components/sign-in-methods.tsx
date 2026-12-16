@@ -369,7 +369,7 @@ export function SecondStepForm({ flowId, onDone }: { flowId: string; onDone: () 
                 onChange={(e) => setCode(e.target.value)}
                 autoComplete="one-time-code"
                 placeholder="123456"
-                className="font-mono tracking-[0.2em]"
+                className="font-mono tracking-[0.08em]"
               />
             </Field>
           )}
@@ -925,7 +925,7 @@ export function Security({ me }: { me: CloudMe }) {
             autoComplete="one-time-code"
             onChange={(e) => setCode(e.target.value)}
             placeholder="123456"
-            className="font-mono tracking-[0.2em]"
+            className="font-mono tracking-[0.08em]"
           />
         </Field>
         <ErrorLine text={error} />

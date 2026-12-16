@@ -42,7 +42,7 @@ function Toasts() {
         toast={t}
         className={cn(
           "flex items-start gap-3 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-md outline-none",
-          "transition-[opacity,translate] duration-200 ease-out data-ending-style:translate-y-2 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0 data-limited:hidden motion-reduce:transition-none",
+          "transition-[opacity,translate] duration-300 ease-out data-ending-style:translate-y-2 data-ending-style:opacity-0 data-ending-style:duration-200 data-starting-style:translate-y-2 data-starting-style:opacity-0 data-limited:hidden",
         )}
       >
         <Icon
@@ -57,7 +57,7 @@ function Toasts() {
         </Toast.Content>
         <Toast.Close
           aria-label="Dismiss"
-          className="-m-1 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="-m-1 grid size-6 shrink-0 place-items-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground coarse:-m-2 coarse:size-9"
         >
           <X className="size-3.5" />
         </Toast.Close>

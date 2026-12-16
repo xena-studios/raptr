@@ -21,7 +21,6 @@ import {
 import { useState } from "react";
 import { useConfirm } from "@/components/confirm";
 import { Failed, Loading } from "@/components/empty";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { ago } from "@/lib/format";
@@ -147,22 +146,23 @@ export function HostDot({ state, className }: { state: HostState; className?: st
   );
 }
 
+/** The host's state spelled out like a server's: `[ RUNNING ]` in its colour. */
 export function HostBadge({ state }: { state: HostState }) {
-  const variant =
-    state === "running"
-      ? "ok"
-      : state === "failed" || state === "data_gone"
-        ? "destructive"
-        : state === "stopped"
-          ? "secondary"
-          : "outline";
+  const t = tone[state];
   return (
-    <Badge variant={variant}>
-      <HostDot state={state} />
+    <span className={cn("chip inline-flex items-center", chipText[t])}>
+      {t === "warn" && <HostDot state={state} className="mr-1.5 size-1.5" />}
       {hostStateLabel[state]}
-    </Badge>
+    </span>
   );
 }
+
+const chipText = {
+  ok: "text-ok-text",
+  warn: "text-warn-text",
+  danger: "text-danger-text",
+  idle: "text-muted-foreground",
+};
 
 /** "MariaDB 11.4". */
 export function engineLine(h: Pick<DbHost, "engine" | "version">): string {
@@ -335,7 +335,7 @@ export function HostNotice({ host, linkToHost = false }: { host: DbHost; linkToH
 export function CopyFact({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <dt className="font-mono text-[0.7rem] tracking-[0.18em] text-muted-foreground uppercase">
+      <dt className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
         {label}
       </dt>
       <dd className="mt-0.5 flex min-w-0 items-center gap-1">
@@ -416,7 +416,7 @@ export function Password({ db }: { db: Database }) {
   });
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="font-mono text-[0.7rem] tracking-[0.18em] text-muted-foreground uppercase">
+      <span className="font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
         Password
       </span>
       {shown ? (
