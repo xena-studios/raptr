@@ -4,14 +4,18 @@ import { isUsable } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, useParams } from "@tanstack/react-router";
 import { Copy } from "lucide-react";
+import { useEffect } from "react";
 import { Failed, Loading } from "@/components/empty";
 import { PowerButtons } from "@/components/power";
+import { ServerSkeleton } from "@/components/skeleton";
 import { StateLabel } from "@/components/state";
 import { usePerm } from "@/lib/caller";
+import { preloadEditor } from "@/lib/chunks";
 import { cn } from "@/lib/cn";
 import { copyText } from "@/lib/hooks";
 import { Link } from "@/lib/link";
 import { useConnection, useMachine } from "@/lib/machine";
+import { onIntent, preloadWhenIdle } from "@/lib/preload";
 import { inDesktop } from "@/lib/raptr";
 import { serverLine } from "@/lib/servers";
 import type { ServerDetails } from "@/lib/types";
@@ -19,21 +23,21 @@ import { BlueprintChanges, BlueprintDev } from "./blueprint";
 import { DiagnosisBanner } from "./diagnosis";
 import { OpenMenu } from "./open-menu";
 import { RestartBanner } from "./restart-banner";
-import { tabsFor } from "./tabs";
+import { preloadTab, preloadTabs, tabsFor } from "./tabs";
 import { UpdateBanner } from "./update-banner";
 
 export function ServerLayout() {
   const { q, id: machine, remote } = useMachine();
-  const { id } = useParams({ strict: false }) as { id: string };
+  const { id, tab } = useParams({ strict: false }) as { id: string; tab?: string };
   const server = useQuery(q.server(id));
   const connection = useConnection(machine);
+  // Once the page has settled: the other tabs' code, and the editor (for the Files tab).
+  // The desktop app has these from startup already (lib/chunks.ts); this is for the web.
+  useEffect(() => {
+    preloadWhenIdle([preloadTabs, preloadEditor]);
+  }, []);
 
-  if (server.isPending)
-    return (
-      <div className="p-8">
-        <Loading />
-      </div>
-    );
+  if (server.isPending) return <ServerSkeleton tab={tab} />;
   // Another machine that can't be reached yet: wait for it rather than show an error.
   if (server.isError && remote && !isUsable(connection))
     return (
@@ -115,6 +119,7 @@ function Address({ address }: { address: string }) {
 
 function Tabs({ server }: { server: ServerDetails }) {
   const can = usePerm({ held: true });
+  const machine = useMachine();
   return (
     <nav aria-label="Server" className="-mb-px mt-3 flex gap-1 overflow-x-auto">
       {tabsFor(server, can).map((t) => (
@@ -124,6 +129,8 @@ function Tabs({ server }: { server: ServerDetails }) {
           params={{ id: server.id, tab: t.id }}
           className="border-b-2 border-transparent px-2.5 pb-2 font-mono text-[0.7rem] tracking-wider whitespace-nowrap text-muted-foreground uppercase transition-colors hover:text-foreground"
           activeProps={{ className: "border-brand! text-foreground!" }}
+          // Its code and first data, while the pointer's on its way.
+          {...onIntent(() => preloadTab(t, machine, server.id))}
         >
           {t.label}
         </Link>

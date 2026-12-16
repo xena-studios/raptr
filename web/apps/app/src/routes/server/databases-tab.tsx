@@ -8,9 +8,10 @@ import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, Link2, Plus, Unlink } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useConfirm } from "@/components/confirm";
-import { Failed, Loading } from "@/components/empty";
+import { Failed } from "@/components/empty";
 import { Select } from "@/components/form";
 import { Section } from "@/components/page";
+import { TabSkeleton } from "@/components/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,12 +45,7 @@ export default function DatabasesTab({ server }: { server: ServerDetails }) {
   const hostIds = new Set(list.map((d) => d.host));
   const hostsInUse = (hosts.data ?? []).filter((h) => hostIds.has(h.id));
 
-  if (linked.isPending)
-    return (
-      <div className="p-6">
-        <Loading />
-      </div>
-    );
+  if (linked.isPending) return <TabSkeleton tab="databases" />;
   if (linked.isError)
     return (
       <div className="p-6">

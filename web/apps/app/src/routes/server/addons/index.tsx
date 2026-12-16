@@ -16,9 +16,10 @@ import {
 } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 import { useConfirm } from "@/components/confirm";
-import { Empty, Failed, Loading } from "@/components/empty";
+import { Empty, Failed } from "@/components/empty";
 import { Select } from "@/components/form";
 import { Section } from "@/components/page";
+import { ListSkeleton } from "@/components/skeleton";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -171,7 +172,7 @@ function InstalledSection({
         </>
       }
     >
-      {list.isPending && <Loading />}
+      {list.isPending && <ListSkeleton />}
       {list.isError && <Failed error={list.error} retry={() => void list.refetch()} />}
       {list.isSuccess && items.length === 0 && (
         <Empty icon={Puzzle} title={`No ${PLURAL[kind].toLowerCase()} yet`}>
@@ -391,7 +392,7 @@ function Browse({
           )}
         </fieldset>
       )}
-      {hits.isPending && <Loading />}
+      {hits.isPending && <ListSkeleton rows={6} />}
       {hits.isError && <Failed error={hits.error} retry={() => void hits.refetch()} />}
       {hits.isSuccess && list.length === 0 && (
         <Empty icon={Search} title="Nothing found">

@@ -316,15 +316,23 @@ test("settings that change what runs show why, for an operator with settings", a
 test("a protected server asks why before it stops", async ({ page }) => {
   const errors = watchErrors(page);
   await openCloud(page, async (cloud) => {
-    for (let i = 0; i < 100 && !cloud.engineOf("mch_fakefriendsbox"); i++)
+    // The fake Cloud makes its machines as it starts (their keys take a moment). Wait for
+    // friends-box however long a cold start takes: giving up early would leave the server
+    // unprotected.
+    let engine = cloud.engineOf("mch_fakefriendsbox");
+    while (!engine) {
       await new Promise((r) => setTimeout(r, 20));
-    await cloud
-      .engineOf("mch_fakefriendsbox")
-      ?.call("server_settings_set", { id: "friends", protected: true });
+      engine = cloud.engineOf("mch_fakefriendsbox");
+    }
+    await engine.call("server_settings_set", { id: "friends", protected: true });
   });
   await openFriends(page);
   await page.getByRole("button", { name: "Stop", exact: true }).click();
+  // Once the made-up players have joined, Stop asks about them first; then, protected, why.
   const why = page.getByRole("dialog", { name: "Why are you stopping it?" });
+  const playing = page.getByRole("dialog", { name: /(people are|person is) playing/ });
+  await expect(why.or(playing)).toBeVisible();
+  if (await playing.isVisible()) await playing.getByRole("button", { name: "Stop" }).click();
   await expect(why).toContainText("Friends SMP is protected");
   await why.getByLabel("Reason").fill("Updating plugins");
   await why.getByRole("button", { name: "Stop" }).click();

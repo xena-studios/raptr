@@ -9,10 +9,11 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
-  lazyRouteComponent,
   redirect,
 } from "@tanstack/react-router";
 import { AppShell } from "@/components/app-shell";
+import { ScreenSkeleton } from "@/components/skeleton";
+import { AddonPage, DatabasePage, DatabasesPage, HostPage, NewServerPage } from "@/lib/chunks";
 import { webBuild } from "@/lib/raptr";
 import {
   DevicePage,
@@ -101,7 +102,7 @@ const invite = createRoute({
 const newServer = createRoute({
   getParentRoute: () => root,
   path: "/new",
-  component: lazyRouteComponent(() => import("@/routes/new"), "NewServer"),
+  component: NewServerPage,
   // `?machine=` makes it on another machine.
   validateSearch: (
     search: Record<string, unknown>,
@@ -149,14 +150,6 @@ const addonSearch = (search: Record<string, unknown>): { kind?: "plugin" | "mod"
   search.kind === "plugin" || search.kind === "mod" || search.kind === "datapack"
     ? { kind: search.kind }
     : {};
-const AddonPage = lazyRouteComponent(() => import("@/routes/server/addons/page"), "AddonPage");
-
-const DatabasesPage = lazyRouteComponent(() => import("@/routes/databases"), "DatabasesPage");
-const HostPage = lazyRouteComponent(() => import("@/routes/databases/host"), "HostPage");
-const DatabasePage = lazyRouteComponent(
-  () => import("@/routes/databases/database"),
-  "DatabasePage",
-);
 
 const addonPage = createRoute({
   getParentRoute: () => server,
@@ -293,7 +286,13 @@ const tree = root.addChildren([
 export const router = createRouter({
   routeTree: tree,
   history: webBuild ? createBrowserHistory() : createHashHistory(),
+  // Hovering or focusing a link fetches its screen's code ahead (lib/chunks.ts fetches the
+  // rest on idle). The screen you're on stays until the next is ready; only if that takes
+  // a while does a placeholder stand in.
   defaultPreload: "intent",
+  defaultPendingComponent: ScreenSkeleton,
+  defaultPendingMs: 300,
+  defaultPendingMinMs: 300,
   // A screen that breaks shows its error in place; the sidebar and header stay usable.
   defaultErrorComponent: Crashed,
   scrollRestoration: false,

@@ -20,6 +20,7 @@ import {
   usePhone,
   useSidebarOpen,
 } from "@/lib/chrome";
+import { preloadAfterStart } from "@/lib/chunks";
 import { useCloudMe } from "@/lib/cloud";
 import { message } from "@/lib/errors";
 import { onServerDeleted } from "@/lib/live";
@@ -46,6 +47,11 @@ export function AppShell() {
   // The web app signed out (or still asking) is only its sign-in screens: no sidebar.
   const me = useCloudMe();
   const bare = webBuild && !me;
+  // The screens a click away, fetched while the app is idle (not for the web app's
+  // sign-in screens: someone signing in needs none of them yet).
+  useEffect(() => {
+    if (!bare) preloadAfterStart();
+  }, [bare]);
   const docked = useSidebarOpen() && !phone && !bare;
   const open = docked;
   const left = useControlsLeft();

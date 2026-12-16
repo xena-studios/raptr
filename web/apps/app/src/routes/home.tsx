@@ -5,10 +5,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, FolderInput, Play, Plus, Server, Square, Users } from "lucide-react";
-import { Failed, Loading } from "@/components/empty";
+import { Failed } from "@/components/empty";
 import { ScreenHeader, Section } from "@/components/page";
 import { useAskIfPlaying } from "@/components/power";
 import { ServerContextMenu } from "@/components/server-menu";
+import { HomeSkeleton } from "@/components/skeleton";
 import { Stat } from "@/components/stat";
 import { StateLabel } from "@/components/state";
 import { Tip } from "@/components/tip";
@@ -27,12 +28,7 @@ const failed = (s: ServerSummary) => s.state === "crashed" || s.state === "insta
 export function Home() {
   const { q } = useMachine();
   const servers = useQuery(q.servers());
-  if (servers.isPending)
-    return (
-      <div className="p-8">
-        <Loading />
-      </div>
-    );
+  if (servers.isPending) return <HomeSkeleton />;
   if (servers.isError)
     return (
       <div className="p-8">

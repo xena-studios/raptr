@@ -222,7 +222,12 @@ test("any game's config files show, with what Raptr writes", async ({ page }) =>
   await expect(row).toContainText("Raptr writes 3 keys here before each start");
   await expect(row).toContainText("World name");
   await row.getByRole("button", { name: "Edit" }).click();
-  await expect(page).toHaveURL(/files.*serverconfig\.txt/);
+  // The Files tab opens it in the editor (and takes `?file=` back out of the address once
+  // it has, so check what's open rather than the address).
+  await expect(page).toHaveURL(/\/files/);
+  await expect(page.getByRole("navigation", { name: "Where you are" })).toContainText(
+    "serverconfig.txt",
+  );
 });
 
 test("a Steam game's backups say what they leave out", async ({ page }) => {

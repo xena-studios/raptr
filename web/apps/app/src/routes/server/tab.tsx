@@ -2,8 +2,8 @@ import { NATIVE_LOCKED } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { Suspense } from "react";
-import { Loading } from "@/components/empty";
 import { NativeNotice } from "@/components/native-notice";
+import { TabSkeleton } from "@/components/skeleton";
 import { useNativeLocked, usePerm } from "@/lib/caller";
 import { Navigate } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
@@ -28,13 +28,7 @@ export function ServerTab() {
     );
   const Component = found.component;
   return (
-    <Suspense
-      fallback={
-        <div className="p-6">
-          <Loading />
-        </div>
-      }
-    >
+    <Suspense fallback={<TabSkeleton tab={found.id} />}>
       <Component server={server} />
     </Suspense>
   );

@@ -4,9 +4,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { FileCog, FolderCog, Gauge, RotateCcw, Search, Sparkles, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Failed, Loading } from "@/components/empty";
+import { Failed } from "@/components/empty";
 import { NativeNotice } from "@/components/native-notice";
 import { Section } from "@/components/page";
+import { TabSkeleton } from "@/components/skeleton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useNativeLocked } from "@/lib/caller";
@@ -65,12 +66,7 @@ function MinecraftConfig({ server }: { server: ServerDetails }) {
     })).filter((g) => g.settings.length);
   }, [props.values, needle]);
 
-  if (props.file.isPending)
-    return (
-      <div className="p-6">
-        <Loading />
-      </div>
-    );
+  if (props.file.isPending) return <TabSkeleton tab="config" />;
   if (props.file.isError)
     return (
       <div className="p-6">

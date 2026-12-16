@@ -126,6 +126,61 @@
   }
 }
 
+/* Loading states (components/skeleton.tsx). A placeholder fades in only after a moment
+   (fast loads never show one), and its bones carry a slow, soft sheen in the theme's own
+   colours. With reduced motion they appear without the fade and hold still. */
+@keyframes loading-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes skeleton-sheen {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+.loading-reveal {
+  animation: loading-reveal 180ms ease-out 250ms both;
+}
+.skeleton {
+  background-color: var(--raptr-muted);
+  background-image: linear-gradient(
+    100deg,
+    transparent 30%,
+    color-mix(in oklab, var(--raptr-text) 6%, transparent) 50%,
+    transparent 70%
+  );
+  background-size: 300% 100%;
+  background-repeat: no-repeat;
+  animation: skeleton-sheen 1.8s ease-in-out infinite;
+}
+/* On the console's dark surface, in either theme. */
+.skeleton-terminal {
+  background-color: color-mix(in oklab, var(--raptr-terminal-text) 9%, var(--raptr-terminal));
+  background-image: linear-gradient(
+    100deg,
+    transparent 30%,
+    color-mix(in oklab, var(--raptr-terminal-text) 7%, transparent) 50%,
+    transparent 70%
+  );
+}
+@media (prefers-reduced-motion: reduce) {
+  .loading-reveal {
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion has to win */
+    animation: loading-reveal 1ms linear 250ms both !important;
+  }
+  .skeleton {
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion has to win */
+    animation: none !important;
+  }
+}
+
 /* High contrast: text and rules that read on their own, at least 7:1 (rules 3:1). */
 :root[data-style="high-contrast"][data-theme="dark"] {
   --raptr-bg: #000000;

@@ -27,8 +27,9 @@ import {
 import { useMemo, useState } from "react";
 import { useConfirm } from "@/components/confirm";
 import { type Destination, DestinationDialog } from "@/components/destination-dialog";
-import { Empty, Failed, Loading } from "@/components/empty";
+import { Empty, Failed } from "@/components/empty";
 import { Section } from "@/components/page";
+import { TabSkeleton } from "@/components/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -136,12 +137,7 @@ export default function BackupsTab({ server }: { server: ServerDetails }) {
         <Failed error={backups.error} retry={() => void backups.refetch()} />
       </div>
     );
-  if (backups.isPending || overview.isPending)
-    return (
-      <div className="p-6">
-        <Loading />
-      </div>
-    );
+  if (backups.isPending || overview.isPending) return <TabSkeleton tab="backups" />;
 
   const next = untilWords(o?.next);
   return (

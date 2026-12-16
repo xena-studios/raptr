@@ -45,6 +45,7 @@ import {
   useHistoryPosition,
   useSidebarWidth,
 } from "@/lib/chrome";
+import { SettingsPanel } from "@/lib/chunks";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { canStart, isUp, playerCount } from "@/lib/format";
@@ -58,6 +59,7 @@ import {
   useMachine,
 } from "@/lib/machine";
 import { type MachineView, useRemoteMachines } from "@/lib/machine-list";
+import { onIntent } from "@/lib/preload";
 import { q } from "@/lib/queries";
 import { inDesktop, usingFake, webBuild } from "@/lib/raptr";
 import { serverLine, sidebarOrder } from "@/lib/servers";
@@ -65,6 +67,7 @@ import { openSettings, useSettingsOpen } from "@/lib/settings-modal";
 import { shown, usePrefer, useTwins } from "@/lib/twins";
 import type { ServerSummary } from "@/lib/types";
 import { HostDot, hostStateLabel } from "@/routes/databases/shared";
+import { TABS } from "@/routes/server/tabs";
 
 const LOOSE = "\u0000servers";
 
@@ -406,6 +409,12 @@ function ServerRow({
 }) {
   const power = usePower(s.id);
   const ask = useAskIfPlaying(s.players?.online);
+  const machine = useMachine();
+  // On the way to it: its page's data and its console's code.
+  const intent = onIntent(() => {
+    void machine.queryClient.prefetchQuery(machine.q.server(s.id));
+    return TABS[0]?.component.preload();
+  });
   const mayPower = usePerm()("power", s.id);
   const up = s.state === "running" && mayPower;
   const startable = canStart(s.state) && mayPower;
@@ -420,6 +429,7 @@ function ServerRow({
           className="flex items-center gap-2.5 rounded-md px-2.5 py-2 transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset data-popup-open:bg-sidebar-row-hover"
           activeProps={{ className: "bg-sidebar-row-active! [&_.name]:text-sidebar-foreground" }}
           title={index >= 0 && index < 9 ? `${s.name} (${modKey}${index + 1})` : undefined}
+          {...intent}
         >
           <span className="grid size-4 shrink-0 place-items-center">
             <StateDot state={s.state} />
@@ -559,6 +569,7 @@ function Footer() {
               aria-label="Settings"
               aria-pressed={settingsOpen}
               onClick={() => openSettings()}
+              {...onIntent(() => SettingsPanel.preload())}
               className={cn(
                 FOOT_BUTTON,
                 settingsOpen && "bg-sidebar-row-active text-sidebar-foreground",

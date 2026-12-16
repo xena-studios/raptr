@@ -11,13 +11,15 @@
 import { RpcError } from "@raptr/protocol";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Download, ExternalLink, FileWarning, FolderOpen, Keyboard, Save, X } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Failed, Loading } from "@/components/empty";
 import type { Cursor, EditorHandle } from "@/components/monaco";
+import { EditorSkeleton } from "@/components/skeleton";
 import { Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { usePerm } from "@/lib/caller";
+import { MonacoEditor as Monaco } from "@/lib/chunks";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { bytes } from "@/lib/format";
@@ -30,8 +32,6 @@ import { isImage, isLog, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, nameOf, parentOf } fro
 import { useFileSettings } from "./settings";
 import { ShortcutsDialog } from "./shortcuts";
 import { downloadFile } from "./uploads";
-
-const Monaco = lazy(() => import("@/components/monaco"));
 
 // Drafts: kept on this computer, forgotten after two weeks. Each keeps the file's
 // modified time it was based on, so a save after the file changed elsewhere is a conflict.
@@ -320,7 +320,13 @@ function TextFile({
         </Bar>
       )}
 
-      {file.isPending && <Loading />}
+      {/* The editor's own frame while the file or the editor is on its way, so nothing
+          moves when it opens. */}
+      {(file.isPending || (file.data && !file.data.binary && initial === null)) && (
+        <div className="min-h-0 flex-1">
+          <EditorSkeleton label="Loading the file" />
+        </div>
+      )}
       {file.isError && (
         <div className="p-6">
           <Failed error={file.error} retry={() => void file.refetch()} />
@@ -336,7 +342,7 @@ function TextFile({
       )}
       {initial !== null && (
         <div className="min-h-0 flex-1">
-          <Suspense fallback={<Loading label="Opening the editor" />}>
+          <Suspense fallback={<EditorSkeleton />}>
             <Monaco
               handle={editor}
               path={path}

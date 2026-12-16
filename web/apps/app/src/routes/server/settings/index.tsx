@@ -17,8 +17,9 @@ import {
   Tag,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Failed, Loading } from "@/components/empty";
+import { Failed } from "@/components/empty";
 import { NativeNotice } from "@/components/native-notice";
+import { TabSkeleton } from "@/components/skeleton";
 import { useMayGuarded, useNativeLocked, usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
 import { useMachine } from "@/lib/machine";
@@ -41,12 +42,7 @@ export default function SettingsTab({ server }: { server: ServerDetails }) {
   const mayGuarded = useMayGuarded()(server);
   // On a server on the computer itself, what changes what runs is for admins.
   const locked = useNativeLocked()(server.id);
-  if (settings.isPending)
-    return (
-      <div className="p-6">
-        <Loading />
-      </div>
-    );
+  if (settings.isPending) return <TabSkeleton tab="settings" />;
   if (settings.isError)
     return (
       <div className="p-6">
