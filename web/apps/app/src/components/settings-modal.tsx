@@ -16,7 +16,8 @@ export function SettingsModal() {
   return (
     <DialogPrimitive.Root open={section !== undefined} onOpenChange={(o) => !o && closeSettings()}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/35 transition-opacity duration-200 ease-out supports-backdrop-filter:backdrop-blur-[2px] data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:opacity-0 dark:bg-black/60" />
+        {/* No backdrop blur: see DialogOverlay in ui/dialog.tsx. */}
+        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/35 transition-opacity duration-200 ease-out data-ending-style:opacity-0 data-ending-style:duration-150 data-starting-style:opacity-0 dark:bg-black/60" />
         <DialogPrimitive.Viewport
           // The desktop window keeps its title strip (the window buttons) clear; a phone
           // gets the whole screen, inside its safe area.
