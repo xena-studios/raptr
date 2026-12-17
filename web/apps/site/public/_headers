@@ -20,3 +20,10 @@
 /install.sh
   Content-Type: text/plain; charset=utf-8
   Cache-Control: public, max-age=300
+
+# What Raptr Cloud's emails load (web/apps/cloud/src/email.ts): the mark, and the fonts
+# for clients that use web fonts (Apple Mail). Mail clients fetch them from anywhere,
+# and fonts need CORS. Emails already sent keep pointing here, so these paths stay put.
+/email/*
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=604800
