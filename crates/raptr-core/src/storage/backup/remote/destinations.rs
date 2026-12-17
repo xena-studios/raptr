@@ -727,6 +727,7 @@ mod tests {
             s3: Some(s.clone()),
             key: Some("the-encryption-key".into()),
             key_file: None,
+            extra: Default::default(),
         };
         let shown = format!("{saved:?}");
         assert!(shown.contains("my-bucket"), "{shown}");
