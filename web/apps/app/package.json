@@ -7,12 +7,14 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "build:web": "tsc --noEmit && vite build --mode web",
+    "build:web": "tsc --noEmit && vite build --mode web && node scripts/check-web-build.mjs",
     "preview": "vite preview",
     "check": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test --project=webkit --project=chromium",
-    "e2e:perf": "playwright test --project=perf-webkit --project=perf-chromium --no-deps --workers=1"
+    "e2e:perf": "playwright test --project=perf-webkit --project=perf-chromium --no-deps --workers=1",
+    "build:e2e": "vite build --mode e2e",
+    "e2e:build": "vite build --mode e2e && RAPTR_E2E_BUILT=1 playwright test --project=webkit --project=chromium"
   },
   "dependencies": {
     "@base-ui/react": "1.8.0",

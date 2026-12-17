@@ -17,6 +17,7 @@
     "cloud": "pnpm --filter @raptr/cloud dev",
     "test": "pnpm --filter @raptr/protocol test && pnpm --filter @raptr/app test && pnpm --filter @raptr/cloud test",
     "e2e": "pnpm --filter @raptr/app e2e",
+    "e2e:build": "pnpm --filter @raptr/app e2e:build",
     "e2e:perf": "pnpm --filter @raptr/app e2e:perf"
   },
   "devDependencies": {

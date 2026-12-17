@@ -4,6 +4,7 @@
 node_modules/
 web/**/dist/
 web/**/dist-web/
+web/**/dist-e2e/
 web/**/.astro/
 web/**/.wrangler/
 web/**/.dev.vars

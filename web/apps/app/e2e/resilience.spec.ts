@@ -60,8 +60,10 @@ test.describe("offline", () => {
 });
 
 test.describe("code a deploy removed", () => {
-  // The New server screen's code, as the dev server serves it.
-  const newScreen = /\/src\/routes\/new\.tsx/;
+  // A screen's code: as the dev server serves it, or its chunk in the e2e build.
+  const code = (route: string) =>
+    new RegExp(`/src/routes/${route}\\.tsx|/assets/routes/${route}-[\\w-]+\\.js$`);
+  const newScreen = code("new");
 
   test("a screen whose code can't be fetched offers a reload, which recovers", async ({ page }) => {
     await page.route(newScreen, (route) => route.abort());
@@ -77,8 +79,14 @@ test.describe("code a deploy removed", () => {
   });
 
   test("Settings whose code can't be fetched break only the popup", async ({ page }) => {
-    const settingsCode = /\/src\/routes\/settings\.tsx/;
+    const settingsCode = code("settings");
     await page.route(settingsCode, (route) => route.abort());
+    // Reloaded for it a moment ago already (lib/pwa.ts), so no reload now: in a build the
+    // settings' code is fetched ahead when the app is idle, and its failure would reload
+    // the page at that moment, before or after the click.
+    await page.addInitScript(() =>
+      sessionStorage.setItem("raptr.reloadedForCode", `${Date.now()}`),
+    );
     await page.goto("/#/");
     const nav = page.getByRole("navigation", { name: "Servers" });
     await expect(nav.getByText("Survival SMP")).toBeVisible();

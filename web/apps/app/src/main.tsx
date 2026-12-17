@@ -9,9 +9,9 @@ import { trackHistory } from "@/lib/chrome";
 import { holdEmailLink, watchDesktopCloud } from "@/lib/cloud";
 import { report } from "@/lib/errors";
 import { startLive } from "@/lib/live";
+import { webBuild, webRelease } from "@/lib/mode";
 import { registerServiceWorker, watchMissingCode } from "@/lib/pwa";
 import { queryClient } from "@/lib/queries";
-import { webBuild } from "@/lib/raptr";
 import { holdInvite } from "@/lib/teams";
 import { applySavedTheme } from "@/lib/theme";
 import { router } from "@/router";
@@ -45,7 +45,7 @@ applySavedTheme();
 startLive();
 watchDesktopCloud();
 // The web app installs on phones and opens offline (src/sw.js caches the shell).
-if (webBuild && import.meta.env.PROD) registerServiceWorker();
+if (webRelease) registerServiceWorker();
 // A deploy replaced code this page hasn't loaded yet: reload once for the new version.
 watchMissingCode();
 trackHistory(router.history);

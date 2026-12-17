@@ -4,6 +4,11 @@ import { defineConfig, devices } from "@playwright/test";
 
 // `RAPTR_E2E_PORT` runs a second copy alongside (another checkout's dev server).
 const port = Number(process.env.RAPTR_E2E_PORT) || 5199;
+// `RAPTR_E2E_BUILT=1` (CI, and `pnpm e2e:build`) tests the built app, as people get it:
+// `vite build --mode e2e` (the fake engine and Cloud kept in) served as static files. Its
+// code is all there at once; the dev server compiles each screen the first time it's
+// opened, which a busy machine turns into a long "Loading…". Otherwise, the dev server.
+const built = process.env.RAPTR_E2E_BUILT === "1";
 const perf = /perf\.spec\.ts$/;
 const webkit = { ...devices["Desktop Safari"], viewport: { width: 1180, height: 760 } };
 const chromium = { ...devices["Desktop Chrome"], viewport: { width: 1180, height: 760 } };
@@ -51,7 +56,9 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `vite --port ${port} --strictPort --bypass-lock`,
+    command: built
+      ? `vite preview --mode e2e --port ${port} --strictPort --bypass-lock`
+      : `vite --port ${port} --strictPort --bypass-lock`,
     port,
     reuseExistingServer: !process.env.CI,
   },
