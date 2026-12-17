@@ -45,7 +45,7 @@ the last few megabytes, as long as the desktop stays light.
   engine and the web view), opener, dialog, updater (signed, beta and stable channels),
   and Tauri's tray. Only bundled files, a strict CSP, and a capability file that allows
   `rpc`, `subscribe` and those plugins and nothing else.
-- Relay (release 3): tokio + quinn + rustls, PROXY protocol v2 ([0002](0002-link-and-tunnel.md)).
+- Relay (after 1.0): tokio + quinn + rustls, PROXY protocol v2 ([0002](0002-link-and-tunnel.md)).
 - Quality: fmt, clippy, cargo-deny, cargo-fuzz (eggs, config writers, protocol).
 
 ## The React app (`web/apps/app`)
