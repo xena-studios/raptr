@@ -144,7 +144,13 @@ fn the_ai_tools_page_lists_every_tool() {
         names(|m| m.destructive),
         names(|m| m.ask_first),
     );
-    let mut table = String::from("| Tool | What it does | Asks you first |\n|---|---|---|\n");
+    let mut groups = String::from("| Group | What's in it | Tools |\n|---|---|---|\n");
+    for group in ToolGroup::ALL {
+        let count = tools.iter().filter(|m| m.tool_group() == group).count();
+        groups += &format!("| `{}` | {} | {count} |\n", group.name(), group.about());
+    }
+    let mut table =
+        String::from("| Tool | Group | What it does | Asks you first |\n|---|---|---|---|\n");
     for m in &tools {
         let asks = if m.destructive || m.ask_first {
             "yes"
@@ -152,12 +158,17 @@ fn the_ai_tools_page_lists_every_tool() {
             ""
         };
         table += &format!(
-            "| `{}` | {} | {asks} |\n",
+            "| `{}` | {} | {} | {asks} |\n",
             m.name,
+            m.tool_group().name(),
             first_sentence(m.description)
         );
     }
-    let current = fill(&fill(&saved, "asks-first", &asks), "tools", &table);
+    let current = fill(
+        &fill(&fill(&saved, "asks-first", &asks), "tool-groups", &groups),
+        "tools",
+        &table,
+    );
     if std::env::var_os("RAPTR_WRITE_PROTOCOL").is_some() {
         std::fs::write(&path, &current).unwrap();
         return;

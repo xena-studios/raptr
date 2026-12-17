@@ -19,7 +19,11 @@ pub fn list(paths: &Paths, json_out: bool) -> Result<()> {
     let terminal = found
         .terminal(saved.preferred_terminal.as_deref())
         .map(|f| f.id);
-    let ai = ai_tools::statuses(&found, &ai_tools::raptr_binary());
+    let ai = ai_tools::statuses(
+        &found,
+        &ai_tools::raptr_binary(),
+        &ai_tools::mcp_args(&saved.mcp_tools),
+    );
     if json_out {
         let rows = |list: &[tools::Found], chosen: Option<&str>| -> Vec<Value> {
             list.iter()
@@ -34,6 +38,7 @@ pub fn list(paths: &Paths, json_out: bool) -> Result<()> {
                 "name": t.name,
                 "installed": t.installed,
                 "set_up": t.registered,
+                "outdated": t.outdated,
                 "config": t.config,
             })).collect::<Vec<_>>(),
         }));
@@ -52,7 +57,11 @@ pub fn list(paths: &Paths, json_out: bool) -> Result<()> {
     print("Terminals", &found.terminals, terminal);
     println!("AI tools:");
     for t in ai.iter().filter(|t| t.installed) {
-        let state = if t.registered { "set up" } else { "not set up" };
+        let state = match (t.registered, t.outdated) {
+            (true, false) => "set up",
+            (true, true) => "set up, other tool groups (set it up again)",
+            _ => "not set up",
+        };
         println!("  {:<20} {:<20} {state}", t.id, t.name);
     }
     println!("\n* = used by default (Settings → Your tools in the app).");

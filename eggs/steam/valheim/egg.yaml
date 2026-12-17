@@ -173,7 +173,8 @@ native:
     label: Password
     help: At least 5 letters, and not part of the server name. Valheim requires one.
     type: string
-    default: changeme
+    min_len: 5
+    required: true
   - key: PUBLIC
     label: List publicly
     help: 1 shows it in the community server list, 0 hides it.

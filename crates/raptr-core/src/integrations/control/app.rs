@@ -72,13 +72,17 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         "ai_tools_list" => {
             parse::<p::NoParams>(params)?;
             let root = core.paths().root().to_path_buf();
+            let args = ai_tools::mcp_args(&core.settings().mcp_tools);
             let list = tokio::task::spawn_blocking(move || {
                 match ai_tools::binary_for_tools(&root) {
-                    Ok(app) => ai_tools::statuses(&tools::detected(), &app),
+                    Ok(app) => ai_tools::statuses(&tools::detected(), &app, &args),
                     // Running from somewhere temporary: say how to fix it first.
                     Err(e) => {
-                        let mut list =
-                            ai_tools::statuses(&tools::detected(), &ai_tools::raptr_binary());
+                        let mut list = ai_tools::statuses(
+                            &tools::detected(),
+                            &ai_tools::raptr_binary(),
+                            &args,
+                        );
                         for t in &mut list {
                             t.can_set_up = false;
                             t.note = Some(e.to_string());
@@ -96,6 +100,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                         name: t.name.into(),
                         installed: t.installed,
                         registered: t.registered,
+                        outdated: t.outdated,
                         config: t.config.map(|c| c.display().to_string()),
                         snippet: t.snippet,
                         can_set_up: t.can_set_up,
@@ -107,10 +112,11 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         "ai_tool_setup" => {
             let q: p::AiToolId = parse(params)?;
             let root = core.paths().root().to_path_buf();
+            let args = ai_tools::mcp_args(&core.settings().mcp_tools);
             let message = tokio::task::spawn_blocking(move || -> Result<String, RpcError> {
                 let found = tools::detected();
                 let app = ai_tools::binary_for_tools(&root)?;
-                let tool = ai_tools::statuses(&found, &app)
+                let tool = ai_tools::statuses(&found, &app, &args)
                     .into_iter()
                     .find(|t| t.id == q.tool)
                     .ok_or_else(|| {
@@ -300,6 +306,15 @@ fn apply(mut s: AppSettings, q: p::SettingsSet) -> Result<AppSettings, RpcError>
     }
     if let Some(v) = q.preferred_assistant {
         s.preferred_assistant = some_text(v);
+    }
+    if let Some(v) = q.mcp_tools {
+        let groups =
+            p::parse_tool_groups(v.iter().map(String::as_str)).map_err(RpcError::params)?;
+        s.mcp_tools = groups
+            .into_iter()
+            .filter(|g| *g != p::ToolGroup::Core)
+            .map(|g| g.name().to_string())
+            .collect();
     }
     Ok(s)
 }

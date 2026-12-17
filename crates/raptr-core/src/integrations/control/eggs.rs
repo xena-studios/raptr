@@ -202,6 +202,7 @@ fn search(core: &Core, query: &str, wanted: Option<p::EggCategory>, limit: usize
         })
         .map(|preset| p::PresetEntry {
             addons: preset.addons.iter().map(|a| a.name.clone()).collect(),
+            whitelist: preset.turns_whitelist_on(),
             preset: preset.id,
             name: preset.name,
             description: preset.description,

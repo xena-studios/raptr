@@ -274,7 +274,7 @@ test("an operator runs the server but can't delete it", async ({ page }) => {
 test("an operator can't change what runs on a server on the computer itself", async ({ page }) => {
   const errors = watchErrors(page);
   const native =
-    "This server runs on the computer itself. Team members who can change its files could run programs as you. Run it in a container to share it safely.";
+    "This server runs directly on its owner's computer, so changing its files, add-ons or settings could run programs there. Only the owner or an admin of the whole machine can. Ask them to make the change, or to set the server up again in a container, which teammates can manage safely.";
   await openCloud(page, (cloud) => cloud.actAs("operator"));
   await openFriends(page);
   const tabs = page.getByRole("navigation", { name: "Server", exact: true });
@@ -308,7 +308,9 @@ test("settings that change what runs show why, for an operator with settings", a
   await openFriends(page);
   const tabs = page.getByRole("navigation", { name: "Server", exact: true });
   await tabs.getByRole("link", { name: "Settings" }).click();
-  await expect(page.getByRole("note")).toContainText("This server runs on the computer itself.");
+  await expect(page.getByRole("note")).toContainText(
+    "This server runs directly on its owner's computer",
+  );
   await expect(page.getByRole("heading", { name: "Game settings" })).toHaveCount(0);
   await expect(page.getByLabel("Java", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Reinstall" })).toHaveCount(0);

@@ -1229,6 +1229,10 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "whitelist": {
+                  "description": "It turns the whitelist on: ask who should join and pass their names as\ncreate_server's whitelist (and the owner's as operators), or nobody can.",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -1236,7 +1240,8 @@
                 "name",
                 "description",
                 "egg",
-                "addons"
+                "addons",
+                "whitelist"
               ]
             }
           }
@@ -1380,6 +1385,22 @@
             "description": "Needed for an imported egg that runs on this computer (its own commands run as\nthe user): the call fails saying what it runs. Show the user, and pass true only\nonce they agree.",
             "type": "boolean",
             "default": false
+          },
+          "whitelist": {
+            "description": "With a Minecraft preset that turns the whitelist on (its `whitelist`): the\nplayers' names to let in, added while it installs. Ask the user who should join;\nwithout names nobody can until they're added (players_list, player_action).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "operators": {
+            "description": "With a Minecraft preset: players to let in and make operators (usually the\nowner's own name).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
           }
         }
       },
@@ -16994,6 +17015,17 @@
             ],
             "default": null
           },
+          "mcp_tools": {
+            "description": "The MCP tool groups AI tools get besides core, which is always on: games,\ndatabases, blueprints, network, advanced, or all. Set up AI tools again to use\nthem (ai_tools_list says which are out of date).",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "default": null
+          },
           "prefer_containers": {
             "description": "Run servers in a container when they can run either way.",
             "type": [
@@ -17216,6 +17248,10 @@
               "description": "ai_tool_setup can do it.",
               "type": "boolean"
             },
+            "outdated": {
+              "description": "Set up, but with other tool groups than the settings' mcp_tools: set it up\nagain to update it.",
+              "type": "boolean"
+            },
             "note": {
               "type": [
                 "string",
@@ -17231,6 +17267,7 @@
             "config",
             "snippet",
             "can_set_up",
+            "outdated",
             "note"
           ]
         },
@@ -20356,7 +20393,7 @@
       }
     },
     "machine_install": {
-      "description": "Install Raptr on a machine over SSH (raptr.dev/install.sh with --service, so it starts with the machine), its output arriving as machine_output events.",
+      "description": "Install Raptr on a machine over SSH (raptr.dev/install.sh with --service, so it starts with the machine), its output arriving as machine_output events. Signed in as root, it stops with `root` set: run it again with `user` to make a normal user for Raptr there and sign in as it from then on.",
       "readOnly": false,
       "destructive": false,
       "permission": "admin",
@@ -20371,6 +20408,14 @@
           "id": {
             "description": "The machine's id, from machines_list.",
             "type": "string"
+          },
+          "user": {
+            "description": "Signed in as root: make this user there (if it doesn't exist), let the SSH keys\nthat sign in as root sign in as it, keep its services running after logout, and\ninstall Raptr for it. The machine signs in as this user from then on. The run\nwithout it says `root` when it's needed.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -20379,7 +20424,9 @@
           "ok",
           "code",
           "error",
-          "output"
+          "output",
+          "root",
+          "warning"
         ],
         "properties": {
           "ok": {
@@ -20406,6 +20453,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "root": {
+            "description": "machine_install only: it stopped because SSH signs in as root there, and Raptr\nruns game servers as a normal user. Run it again with `user` (like \"raptr\") to\nmake one and install for it.",
+            "type": "boolean",
+            "default": false
+          },
+          "warning": {
+            "description": "Something to do by hand that it couldn't (like turning on lingering, so Raptr\nkeeps running after logout), in plain words.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "description": "How a command run on a machine over SSH went (its lines also came as\n`machine_output` events while it ran).",
@@ -20436,7 +20495,9 @@
           "ok",
           "code",
           "error",
-          "output"
+          "output",
+          "root",
+          "warning"
         ],
         "properties": {
           "ok": {
@@ -20463,6 +20524,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "root": {
+            "description": "machine_install only: it stopped because SSH signs in as root there, and Raptr\nruns game servers as a normal user. Run it again with `user` (like \"raptr\") to\nmake one and install for it.",
+            "type": "boolean",
+            "default": false
+          },
+          "warning": {
+            "description": "Something to do by hand that it couldn't (like turning on lingering, so Raptr\nkeeps running after logout), in plain words.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "description": "How a command run on a machine over SSH went (its lines also came as\n`machine_output` events while it ran).",
@@ -20493,7 +20566,9 @@
           "ok",
           "code",
           "error",
-          "output"
+          "output",
+          "root",
+          "warning"
         ],
         "properties": {
           "ok": {
@@ -20520,6 +20595,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "root": {
+            "description": "machine_install only: it stopped because SSH signs in as root there, and Raptr\nruns game servers as a normal user. Run it again with `user` (like \"raptr\") to\nmake one and install for it.",
+            "type": "boolean",
+            "default": false
+          },
+          "warning": {
+            "description": "Something to do by hand that it couldn't (like turning on lingering, so Raptr\nkeeps running after logout), in plain words.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "description": "How a command run on a machine over SSH went (its lines also came as\n`machine_output` events while it ran).",

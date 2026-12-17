@@ -30,7 +30,7 @@ fn instructions() -> String {
     let named = |pick: fn(&protocol::Method) -> bool| {
         protocol::METHODS
             .iter()
-            .filter(|m| m.tool && pick(m))
+            .filter(|m| m.tool && offers(m.tool_group()) && pick(m))
             .map(|m| m.name)
             .collect::<Vec<_>>()
             .join(", ")
@@ -131,6 +131,19 @@ pub fn run_cloud(machine: &str, token_file: Option<&str>, cloud_url: Option<&str
         Client::connect_cloud(&url, token, &machine, Some(AS))
     });
     0
+}
+
+/// The tool groups offered (`--tools`); core alone until [`offer`] says more.
+static GROUPS: std::sync::OnceLock<Vec<protocol::ToolGroup>> = std::sync::OnceLock::new();
+
+/// Offers the tools in `groups` (from `--tools`; core is always among them).
+pub fn offer(groups: Vec<protocol::ToolGroup>) {
+    let _ = GROUPS.set(groups);
+}
+
+/// Whether tools in `group` are offered.
+pub(crate) fn offers(group: protocol::ToolGroup) -> bool {
+    group == protocol::ToolGroup::Core || GROUPS.get().is_some_and(|g| g.contains(&group))
 }
 
 /// Whether this MCP server drives another machine (`--machine`, `--cloud`).
@@ -329,10 +342,18 @@ fn call_tool(
         Err(e) => return tool_error(&e.to_string()),
     };
     if !is_tool(name, caller.as_ref()) {
-        return tool_error(&if caller.is_some() && is_tool(name, None) {
-            format!("{name} isn't allowed with this API token")
-        } else {
-            format!("no tool called {name}")
+        return tool_error(&match protocol::method_named(name) {
+            Some(m) if m.tool && !offers(m.tool_group()) => {
+                let group = m.tool_group().name();
+                format!(
+                    "{name} is one of the {group} tools, which aren't turned on. Turn them on \
+                     in Raptr (Settings, AI tools) or run raptr mcp --tools core,{group}"
+                )
+            }
+            _ if caller.is_some() && is_tool(name, None) => {
+                format!("{name} isn't allowed with this API token")
+            }
+            _ => format!("no tool called {name}"),
         });
     }
     let args = match params.get("arguments") {
@@ -420,10 +441,10 @@ mod tests {
         let list = tools(None);
         let expected = raptr_core::protocol::METHODS
             .iter()
-            .filter(|m| m.tool)
+            .filter(|m| m.tool && offers(m.tool_group()))
             .count();
         assert_eq!(list.len(), expected);
-        assert!(list.len() > 60, "{}", list.len());
+        assert!(list.len() >= 25, "{}", list.len());
         for tool in &list {
             let name = tool["name"].as_str().unwrap();
             assert!(is_tool(name, None), "{name}");
@@ -478,6 +499,28 @@ mod tests {
         assert!(is_tool("stop", Some(&guest)));
         assert!(!is_tool("list_servers", Some(&guest)));
         assert!(names(&caller(&[])).is_empty());
+    }
+
+    /// Only core tools are offered unless `--tools` turns more on, and calling one
+    /// that's off says how to turn it on.
+    #[test]
+    fn groups_that_are_off_are_not_offered() {
+        let names: Vec<String> = tools(None)
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect();
+        assert!(names.contains(&"backup_create".to_string()));
+        assert!(!names.contains(&"database_query".to_string()));
+        assert!(!is_tool("db_host_create", None));
+        let mut client = None;
+        let reply = call_tool(
+            &json!({ "name": "database_query", "arguments": {} }),
+            &mut client,
+            &mut |_| panic!("a tool that's off doesn't connect"),
+        );
+        assert_eq!(reply["isError"], true);
+        let text = reply["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("--tools core,databases"), "{text}");
     }
 
     /// What players and plugins write reaches the model fenced off as data, and the

@@ -749,6 +749,9 @@ function InviteDialog({ org, onClose }: { org: CloudOrg; onClose: () => void }) 
                 </label>
               ))}
             </fieldset>
+            {role !== "owner" &&
+              role !== "admin" &&
+              machines.map((m) => <NativeNote key={m.id} machine={m.id} name={m.name} />)}
             {machines.length > 0 &&
               (extra ? (
                 <GrantRow
@@ -840,6 +843,26 @@ function levelOf(perms: string[]): Level {
 
 function useOrgMachines(org: string) {
   return useCloudMachines().list.filter((m) => m.org_id === org);
+}
+
+/** Says, when a machine has servers that run on the computer itself, that people invited
+ *  without admin can't change their files, add-ons or settings (only run them). */
+function NativeNote({ machine, name }: { machine: string; name: string }) {
+  const m = machineFor(machine);
+  const servers = useQuery(m.q.servers(), m.queryClient).data;
+  const native = (servers ?? []).filter((s) => s.native).length;
+  if (!native) return null;
+  const one = native === 1;
+  return (
+    <p
+      role="note"
+      className="rounded-md border bg-sunken/60 px-3 py-2 text-xs text-pretty text-muted-foreground"
+    >
+      {one ? "1 server" : `${native} servers`} on {name} {one ? "runs" : "run"} directly on the
+      computer, so only an admin can change {one ? "its" : "their"} files, add-ons or settings.
+      Servers in a container don't have this limit.
+    </p>
+  );
 }
 
 /** A machine's servers and groups, to grant access to (its servers come from the machine). */

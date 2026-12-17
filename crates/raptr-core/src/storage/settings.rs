@@ -88,6 +88,10 @@ pub struct AppSettings {
     /// first one installed.
     #[serde(default)]
     pub preferred_assistant: Option<String>,
+    /// The MCP tool groups AI tools get besides `core` (`databases`, `all`…, from
+    /// `protocol::ToolGroup`): set up AI tools run `raptr mcp --tools core,…`.
+    #[serde(default)]
+    pub mcp_tools: Vec<String>,
     /// Servers that can run either way run in a container unless the person picks.
     #[serde(default)]
     pub prefer_containers: bool,
@@ -146,6 +150,7 @@ impl Default for AppSettings {
             preferred_editor: None,
             preferred_terminal: None,
             preferred_assistant: None,
+            mcp_tools: Vec::new(),
             prefer_containers: false,
             container_engine: None,
             keep_awake: true,

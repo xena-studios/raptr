@@ -44,8 +44,66 @@ pub fn proxy_command(start: bool) -> String {
     format!("{REMOTE_PATH} exec raptr proxy{start}")
 }
 
-/// Installs Raptr there with its service (install.sh), with curl or wget.
-pub const INSTALL_COMMAND: &str = "f=\"$(mktemp)\" && { curl -fsSL https://raptr.dev/install.sh -o \"$f\" || wget -qO \"$f\" https://raptr.dev/install.sh; } && sh \"$f\" --service; s=$?; rm -f \"$f\"; exit $s";
+/// Installs Raptr there with its service (install.sh), with curl or wget. With `user`
+/// (signed in as root), install.sh makes that user, lets root's SSH keys sign in as it,
+/// turns on lingering and sets Raptr up for it (`--user`); check the name first with
+/// [`check_service_user`].
+pub fn install_command(user: Option<&str>) -> String {
+    let user = user.map(|u| format!(" --user {u}")).unwrap_or_default();
+    format!(
+        "f=\"$(mktemp)\" && {{ curl -fsSL https://raptr.dev/install.sh -o \"$f\" || wget -qO \"$f\" https://raptr.dev/install.sh; }} && sh \"$f\" --service{user}; s=$?; rm -f \"$f\"; exit $s"
+    )
+}
+
+/// The exit code install.sh uses when it's asked for a service while signed in as root
+/// without `--user` (Raptr runs game servers as a normal user).
+pub const ROOT_EXIT: i32 = 20;
+
+/// The user the app offers to make for Raptr on a machine reached as root.
+pub const SERVICE_USER: &str = "raptr";
+
+/// Refuses a `--user` name install.sh wouldn't take: lowercase letters, digits, `_` and
+/// `-`, not starting with `-`, and not root.
+pub fn check_service_user(user: &str) -> Result<()> {
+    let plain = !user.is_empty()
+        && user.len() <= 32
+        && !user.starts_with('-')
+        && user
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'));
+    if !plain || user == "root" {
+        return Err(Error::InvalidState(format!(
+            "{user:?} can't be the user Raptr runs as. Use a plain lowercase name other than \
+             root, like {SERVICE_USER}."
+        )));
+    }
+    Ok(())
+}
+
+/// Checks that systemd keeps the signed-in user's services running after they log out
+/// (lingering), turning it on when it can. Prints `linger=yes`, or `linger=no <user>`
+/// when it's off; nothing on a machine without a Raptr user service (macOS, or no
+/// systemd).
+pub const LINGER_CHECK: &str = "[ \"$(uname -s)\" = Linux ] || exit 0; \
+     systemctl --user cat raptr.service >/dev/null 2>&1 || exit 0; \
+     u=\"$(id -un)\"; \
+     on() { [ -e \"/var/lib/systemd/linger/$u\" ] || loginctl show-user \"$u\" -p Linger 2>/dev/null | grep -qx Linger=yes; }; \
+     if on || { loginctl enable-linger \"$u\" >/dev/null 2>&1 && on; }; then echo linger=yes; else echo \"linger=no $u\"; fi";
+
+/// What to tell someone after [`LINGER_CHECK`] printed `output` on `host`: the one
+/// command that keeps Raptr running there after they log out, when lingering is off.
+pub fn linger_warning(host: &str, output: &[String]) -> Option<String> {
+    let user = output
+        .iter()
+        .find_map(|line| line.trim().strip_prefix("linger=no "))?
+        .trim();
+    (!user.is_empty()).then(|| {
+        format!(
+            "Raptr stops on {host} when {user} logs out. To keep it running, sign in there \
+             and run this once: sudo loginctl enable-linger {user}"
+        )
+    })
+}
 
 /// Starts Raptr there: its service when it has one, else `raptr serve` in the
 /// background (`raptr proxy --start` does both, then exits as its input is closed).
@@ -247,6 +305,22 @@ pub fn rename(paths: &Paths, id: &str, name: &str) -> Result<Machine> {
     let renamed = machine.clone();
     save(paths, machines)?;
     Ok(renamed)
+}
+
+/// Signs in to a machine as `user` from now on (after install.sh `--user` set Raptr up
+/// for that user).
+pub fn set_user(paths: &Paths, id: &str, user: &str) -> Result<Machine> {
+    let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut machines = list(paths)?;
+    let machine = machines
+        .iter_mut()
+        .find(|m| m.id == id)
+        .ok_or_else(|| unknown(id))?;
+    machine.ssh.user = Some(user.to_string());
+    check(&machine.ssh)?;
+    let changed = machine.clone();
+    save(paths, machines)?;
+    Ok(changed)
 }
 
 /// Forgets a machine; false if there was none with that id.

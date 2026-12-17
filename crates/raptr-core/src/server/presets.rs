@@ -4,7 +4,7 @@
 use crate::catalog::presets::{self, Preset};
 use crate::{Error, NewServer, Result};
 
-use super::Core;
+use super::{Core, FirstPlayers};
 
 impl Core {
     /// The presets whose server type can run here (on this computer or in a container).
@@ -24,6 +24,17 @@ impl Core {
     /// (missing values come from the preset); its recipe is the preset's. Returns the
     /// new id at once, like [`Core::create`]; the add-ons are added during the install.
     pub fn create_from_preset(&self, preset: &str, new: NewServer) -> Result<String> {
+        self.create_from_preset_with(preset, new, FirstPlayers::default())
+    }
+
+    /// [`Core::create_from_preset`], with the players to let in (a Minecraft preset that
+    /// turns the whitelist on starts with nobody on it otherwise).
+    pub fn create_from_preset_with(
+        &self,
+        preset: &str,
+        new: NewServer,
+        players: FirstPlayers,
+    ) -> Result<String> {
         let preset = presets::get(preset)
             .ok_or_else(|| Error::InvalidState(format!("There's no preset called {preset}.")))?;
         let mut new = self.library_new(&preset.egg, new)?;
@@ -34,6 +45,7 @@ impl Core {
         }
         let extras = super::install::Extras {
             addons: preset.addons.clone(),
+            players,
             ..Default::default()
         };
         let id = self.add_new_server(new)?;
@@ -127,6 +139,71 @@ mod tests {
         let after =
             std::fs::read_to_string(core.paths().server(&id).join("server.properties")).unwrap();
         assert_eq!(after, properties);
+    }
+
+    /// "Survival with friends" turns an enforced whitelist on: the players the New server
+    /// form asked for go on it (the owner as an operator too), so someone can join.
+    #[test]
+    fn the_first_players_go_on_the_whitelist() {
+        let dir = tempfile::tempdir().unwrap();
+        let http = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all("http://127.0.0.1:9").unwrap())
+            .build()
+            .unwrap();
+        let core = Core::with_http(Paths::at(dir.path().to_path_buf()), http).unwrap();
+        let new = NewServer {
+            name: "Friends".into(),
+            recipe: String::new(),
+            version: "1.21.4".into(),
+            values: Default::default(),
+            eula_accepted: true,
+            backend: None,
+            modpack: None,
+            loader_version: None,
+            trust_native: false,
+        };
+        let id = core
+            .create_from_preset("survival-with-friends", new)
+            .unwrap();
+        for _ in 0..500 {
+            if core.server(&id).unwrap().state == ServerState::InstallFailed {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // Offline mode: names get the UUIDs the server would give them, with no lookup.
+        let folder = core.paths().server(&id);
+        crate::minecraft::properties::set(
+            &folder,
+            &folder.join("server.properties"),
+            &[("online-mode", "false".to_string())],
+        )
+        .unwrap();
+        let players = super::FirstPlayers {
+            allow: vec!["Alex".into(), " steve ".into(), "not a name!".into()],
+            operators: vec!["Steve".into()],
+        };
+        core.block_on(super::super::players::add_first_players(
+            &core.inner,
+            &id,
+            &players,
+        ));
+        let whitelist = std::fs::read_to_string(folder.join("whitelist.json")).unwrap();
+        let names: Vec<String> = crate::minecraft::players::read_list(&whitelist)
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names, ["Steve", "Alex"], "each once, the owner first");
+        let ops = std::fs::read_to_string(folder.join("ops.json")).unwrap();
+        let ops: Vec<String> = crate::minecraft::players::read_list(&ops)
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(
+            ops,
+            ["Steve"],
+            "a name that isn't one is skipped, not fatal"
+        );
     }
 
     /// A game's preset: its egg (here, on this computer), its values for either way of

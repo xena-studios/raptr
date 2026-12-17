@@ -1,11 +1,17 @@
 // The top of the Network tab: the one address to give people, and the three ways in
 // (this network, the router, playit.gg) with how each is doing.
 import type { NetworkInfoResult, PlayitAccountResult, RouterInfoResult } from "@raptr/protocol";
+import { useQuery } from "@tanstack/react-query";
 import type { LucideIcon } from "lucide-react";
-import { Globe, House, Router, Stethoscope, Waypoints } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Globe, House, Router, Stethoscope, UserPlus, Waypoints } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
+import { Link } from "@/lib/link";
+import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
+import { EmptyWhitelist, lockedOut } from "../empty-whitelist";
+import { has } from "../tabs";
 import { Address, type Status, StatusLine, scrollTo } from "./shared";
 
 export type Route = {
@@ -200,11 +206,38 @@ export function JoinCard({
           </li>
         ))}
       </ul>
+      <LockedOut server={server} />
       {server.state !== "running" && (
         <p className="border-t bg-muted/30 px-5 py-2 text-xs text-muted-foreground">
           The server is stopped: nobody can join until it starts.
         </p>
       )}
     </section>
+  );
+}
+
+/** A Minecraft server whose whitelist is on with nobody on it: nobody can join. */
+function LockedOut({ server }: { server: ServerDetails }) {
+  const { q } = useMachine();
+  const minecraft = has(server, "players");
+  const players = useQuery({ ...q.players(server.id), enabled: minecraft });
+  const may = usePerm()("console.send", server.id);
+  if (!minecraft || !lockedOut(players.data)) return null;
+  return (
+    <EmptyWhitelist
+      bedrock={players.data?.edition === "bedrock"}
+      className="rounded-none border-x-0 border-b-0"
+      action={
+        may && (
+          <Link
+            to="/servers/$id/$tab"
+            params={{ id: server.id, tab: "players" }}
+            className={buttonVariants({ variant: "outline", size: "sm" })}
+          >
+            <UserPlus data-icon="inline-start" /> Add players
+          </Link>
+        )
+      }
+    />
   );
 }

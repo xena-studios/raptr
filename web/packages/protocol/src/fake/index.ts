@@ -157,6 +157,7 @@ const APP_SETTINGS = {
   preferred_editor: null as string | null,
   preferred_terminal: null as string | null,
   preferred_assistant: null as string | null,
+  mcp_tools: [] as string[],
   prefer_containers: false,
   container_engine: null as string | null,
   keep_awake: true,
@@ -900,6 +901,18 @@ export class FakeEngine implements Transport {
   }
 
   private appSettings: Record<string, unknown> = { ...APP_SETTINGS };
+  /** The `raptr` arguments each AI tool was set up with (Claude Code from the start). */
+  private aiSetUp: Record<string, string[]> = { "claude-code": ["mcp"] };
+
+  /** `raptr mcp`'s arguments for the tool groups in the settings, as the engine makes them. */
+  private mcpArgs(): string[] {
+    const order = ["core", "games", "databases", "blueprints", "network", "advanced"];
+    const picked = (this.appSettings.mcp_tools as string[] | undefined) ?? [];
+    if (picked.includes("all")) return ["mcp", "--tools", "all"];
+    const groups = order.filter((g) => g === "core" || picked.includes(g));
+    if (groups.length === order.length) return ["mcp", "--tools", "all"];
+    return groups.length > 1 ? ["mcp", "--tools", groups.join(",")] : ["mcp"];
+  }
   private destinations: FakeDestination[] = [
     {
       id: "b2",
@@ -1633,6 +1646,7 @@ export class FakeEngine implements Transport {
             description: "Paper with a whitelist, normal difficulty and a daily backup.",
             egg: "minecraft/paper",
             addons: [],
+            whitelist: true,
           },
           {
             preset: "valheim-with-friends",
@@ -1641,6 +1655,7 @@ export class FakeEngine implements Transport {
               "A private Valheim world for your group, with crossplay, a daily backup and a nightly restart.",
             egg: "steam/valheim",
             addons: [],
+            whitelist: false,
           },
         ].filter((p) => words.every((w) => p.name.toLowerCase().includes(w))),
       };
@@ -1651,7 +1666,7 @@ export class FakeEngine implements Transport {
       { id: "1.21.1", stable: true },
       { id: "1.20.6", stable: true },
     ],
-    create_server: ({ name, egg, preset, version }) => {
+    create_server: ({ name, egg, preset, version, whitelist, operators }) => {
       const entry = CATALOG.find((e) => e.egg === (egg ?? "minecraft/paper"));
       if (!entry && !preset)
         throw new RpcError(ErrorCode.InvalidParams, `There's no egg called ${egg}`);
@@ -1670,6 +1685,18 @@ export class FakeEngine implements Transport {
         25566,
       );
       server.state = "installing";
+      // A new server starts with nobody on its lists; "Survival with friends" turns the
+      // whitelist on, with the players the New server form asked for.
+      const ops = (operators ?? []).map((n) => n.trim()).filter(Boolean);
+      const allowed = [...ops, ...(whitelist ?? []).map((n) => n.trim()).filter(Boolean)];
+      server.people = {
+        whitelist: allowed.filter(
+          (n, i) => allowed.findIndex((m) => m.toLowerCase() === n.toLowerCase()) === i,
+        ),
+        ops,
+        banned: [],
+        whitelistOn: preset === "survival-with-friends",
+      };
       this.say(id, "[raptr] Downloading the server…", "raptr");
       this.emit({ type: "servers_changed" });
       this.later(900, () =>
@@ -2782,6 +2809,11 @@ export class FakeEngine implements Transport {
         if (value === undefined) continue;
         this.appSettings[key] = value === "" ? null : value;
       }
+      if (Array.isArray(changes.mcp_tools)) {
+        const groups = ["games", "databases", "blueprints", "network", "advanced"];
+        const all = changes.mcp_tools.includes("all");
+        this.appSettings.mcp_tools = groups.filter((g) => all || changes.mcp_tools?.includes(g));
+      }
       return { data_dir: "/fake/Raptr", settings: { ...this.appSettings } };
     },
     tools_list: () => ({
@@ -2803,51 +2835,63 @@ export class FakeEngine implements Transport {
       ],
       file_manager: "Finder",
     }),
-    ai_tools_list: () => [
-      {
-        id: "claude-code",
-        name: "Claude Code",
-        installed: true,
-        registered: true,
-        config: null,
-        snippet: "claude mcp add raptr -- raptr mcp",
-        can_set_up: true,
-        note: null,
-      },
-      {
-        id: "codex",
-        name: "Codex",
-        installed: true,
-        registered: false,
-        config: "~/.codex/config.toml",
-        snippet: '[mcp_servers.raptr]\ncommand = "raptr"\nargs = ["mcp"]',
-        can_set_up: true,
-        note: null,
-      },
-      {
-        id: "gemini",
-        name: "Gemini CLI",
-        installed: false,
-        registered: false,
-        config: "~/.gemini/settings.json",
-        snippet: '{ "mcpServers": { "raptr": { "command": "raptr", "args": ["mcp"] } } }',
-        can_set_up: false,
-        note: null,
-      },
-      {
-        id: "cursor",
-        name: "Cursor",
-        installed: false,
-        registered: false,
-        config: "~/.cursor/mcp.json",
-        snippet: '{ "mcpServers": { "raptr": { "command": "raptr", "args": ["mcp"] } } }',
-        can_set_up: false,
-        note: null,
-      },
-    ],
-    ai_tool_setup: ({ tool }) => ({
-      message: `Done. Start a new ${tool} session and ask it about your servers.`,
-    }),
+    ai_tools_list: () => {
+      const args = this.mcpArgs();
+      const json = JSON.stringify({ mcpServers: { raptr: { command: "raptr", args } } });
+      const state = (id: string) => {
+        const had = this.aiSetUp[id];
+        return {
+          registered: had != null,
+          outdated: had != null && had.join(" ") !== args.join(" "),
+        };
+      };
+      return [
+        {
+          id: "claude-code",
+          name: "Claude Code",
+          installed: true,
+          ...state("claude-code"),
+          config: null,
+          snippet: `claude mcp add raptr -- raptr ${args.join(" ")}`,
+          can_set_up: true,
+          note: null,
+        },
+        {
+          id: "codex",
+          name: "Codex",
+          installed: true,
+          ...state("codex"),
+          config: "~/.codex/config.toml",
+          snippet: `[mcp_servers.raptr]\ncommand = "raptr"\nargs = ${JSON.stringify(args)}`,
+          can_set_up: true,
+          note: null,
+        },
+        {
+          id: "gemini",
+          name: "Gemini CLI",
+          installed: false,
+          ...state("gemini"),
+          config: "~/.gemini/settings.json",
+          snippet: json,
+          can_set_up: false,
+          note: null,
+        },
+        {
+          id: "cursor",
+          name: "Cursor",
+          installed: false,
+          ...state("cursor"),
+          config: "~/.cursor/mcp.json",
+          snippet: json,
+          can_set_up: false,
+          note: null,
+        },
+      ];
+    },
+    ai_tool_setup: ({ tool }) => {
+      this.aiSetUp[tool] = this.mcpArgs();
+      return { message: `Done. Start a new ${tool} session and ask it about your servers.` };
+    },
     container_engines: () => ({
       engines: [
         { id: "orbstack", name: "OrbStack", version: "28.5.1", in_use: true },
@@ -3206,9 +3250,30 @@ export class FakeEngine implements Transport {
       throw new RpcError(ErrorCode.Failed, `no machine with id "${id}"`);
     },
     machine_remove: () => ({ removed: false }),
-    machine_install: () => ({ ok: false, code: null, error: "No such machine.", output: [] }),
-    machine_start: () => ({ ok: false, code: null, error: "No such machine.", output: [] }),
-    machine_update: () => ({ ok: false, code: null, error: "No such machine.", output: [] }),
+    machine_install: () => ({
+      ok: false,
+      code: null,
+      error: "No such machine.",
+      output: [],
+      root: false,
+      warning: null,
+    }),
+    machine_start: () => ({
+      ok: false,
+      code: null,
+      error: "No such machine.",
+      output: [],
+      root: false,
+      warning: null,
+    }),
+    machine_update: () => ({
+      ok: false,
+      code: null,
+      error: "No such machine.",
+      output: [],
+      root: false,
+      warning: null,
+    }),
 
     // Raptr Cloud: a few seconds after the code, "Ada" claims it; link_confirm answers.
     link_status: () => this.link,

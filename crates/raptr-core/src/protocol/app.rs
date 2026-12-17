@@ -59,6 +59,11 @@ pub struct SettingsSet {
     /// An AI assistant id from tools_list; "" picks the first installed.
     #[serde(default)]
     pub preferred_assistant: Option<String>,
+    /// The MCP tool groups AI tools get besides core, which is always on: games,
+    /// databases, blueprints, network, advanced, or all. Set up AI tools again to use
+    /// them (ai_tools_list says which are out of date).
+    #[serde(default)]
+    pub mcp_tools: Option<Vec<String>>,
     /// Run servers in a container when they can run either way.
     #[serde(default)]
     pub prefer_containers: Option<bool>,
@@ -118,6 +123,9 @@ pub struct AiToolView {
     pub snippet: String,
     /// ai_tool_setup can do it.
     pub can_set_up: bool,
+    /// Set up, but with other tool groups than the settings' mcp_tools: set it up
+    /// again to update it.
+    pub outdated: bool,
     pub note: Option<String>,
 }
 

@@ -389,7 +389,14 @@ type Step =
   | { kind: "not_installed"; id: string; name: string }
   | { kind: "not_running"; id: string; name: string }
   | { kind: "running"; id: string; name: string; what: "install" | "start" }
-  | { kind: "failed"; id: string; name: string; what: "install" | "start"; error: string };
+  | { kind: "failed"; id: string; name: string; what: "install" | "start"; error: string }
+  /** SSH signs in as root there: offer to make a user for Raptr. */
+  | { kind: "root"; id: string; name: string }
+  /** Running, with one thing left to do by hand. */
+  | { kind: "warning"; id: string; name: string; warning: string };
+
+/** The user Raptr makes for itself on a machine reached as root. */
+const SERVICE_USER = "raptr";
 
 function AddMachineDialog({
   open,
@@ -437,7 +444,7 @@ function AddMachineDialog({
   useEffect(() => {
     if (!open || !machine || !known) return;
     setStep((s) => {
-      if (s.kind === "running" || s.kind === "failed") return s;
+      if (s.kind !== "not_installed" && s.kind !== "not_running" && s.kind !== "form") return s;
       return setupState.state === "not_running"
         ? { kind: "not_running", id: machine, name: known.name }
         : { kind: "not_installed", id: machine, name: known.name };
@@ -480,16 +487,25 @@ function AddMachineDialog({
     }
   }
 
-  async function run(what: "install" | "start", id: string, label: string) {
+  async function run(what: "install" | "start", id: string, label: string, user?: string) {
     setLines([]);
     setStep({ kind: "running", id, name: label, what });
     try {
       const r =
         what === "install"
-          ? await raptr.call("machine_install", { id })
+          ? await raptr.call("machine_install", user ? { id, user } : { id })
           : await raptr.call("machine_start", { id });
+      if (r.root) {
+        setStep({ kind: "root", id, name: label });
+        return;
+      }
       if (!r.ok) throw new Error(r.error ?? "It didn't finish.");
+      if (user) await queryClient.invalidateQueries({ queryKey: ["machines"] });
       await reconnect(id);
+      if (r.warning) {
+        setStep({ kind: "warning", id, name: label, warning: r.warning });
+        return;
+      }
       toast.success(`Raptr is running on ${label}`);
       onClose();
     } catch (err) {
@@ -592,26 +608,57 @@ function AddMachineDialog({
               <DialogTitle>
                 {step.kind === "not_installed"
                   ? `Raptr isn't on ${step.name} yet`
-                  : step.kind === "not_running"
-                    ? `Raptr isn't running on ${step.name}`
-                    : step.kind === "running"
-                      ? step.what === "install"
-                        ? `Installing Raptr on ${step.name}…`
-                        : `Starting Raptr on ${step.name}…`
-                      : step.what === "install"
-                        ? "The install didn't finish"
-                        : "Raptr didn't start"}
+                  : step.kind === "root"
+                    ? `Make a user for Raptr on ${step.name}?`
+                    : step.kind === "warning"
+                      ? `Raptr is running on ${step.name}`
+                      : step.kind === "not_running"
+                        ? `Raptr isn't running on ${step.name}`
+                        : step.kind === "running"
+                          ? step.what === "install"
+                            ? `Installing Raptr on ${step.name}…`
+                            : `Starting Raptr on ${step.name}…`
+                          : step.what === "install"
+                            ? "The install didn't finish"
+                            : "Raptr didn't start"}
               </DialogTitle>
               <DialogDescription>
                 {step.kind === "not_installed"
                   ? "SSH works. Raptr can install itself there and start with the machine, so your servers keep running when you're away."
-                  : step.kind === "not_running"
-                    ? "Raptr is installed there but isn't running. Start it, and it keeps running in the background."
-                    : step.kind === "running"
-                      ? "This takes a minute."
-                      : step.error}
+                  : step.kind === "root"
+                    ? "This computer signs in there as root, and Raptr runs game servers as a normal user. Raptr can set one up for you."
+                    : step.kind === "warning"
+                      ? "One thing is left to do there by hand."
+                      : step.kind === "not_running"
+                        ? "Raptr is installed there but isn't running. Start it, and it keeps running in the background."
+                        : step.kind === "running"
+                          ? "This takes a minute."
+                          : step.error}
               </DialogDescription>
             </DialogHeader>
+            {step.kind === "root" && (
+              <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-muted-foreground">
+                <li>
+                  Make a user called <code>{SERVICE_USER}</code> there.
+                </li>
+                <li>
+                  Let the SSH keys that sign in as root sign in as <code>{SERVICE_USER}</code> too.
+                </li>
+                <li>Keep its services running when nobody is logged in.</li>
+                <li>
+                  Install Raptr for <code>{SERVICE_USER}</code>, and sign in as{" "}
+                  <code>{SERVICE_USER}</code> from now on.
+                </li>
+              </ul>
+            )}
+            {step.kind === "warning" && (
+              <p
+                role="status"
+                className="rounded-md border border-warn/40 bg-warn-wash px-3 py-2 text-sm text-foreground selectable"
+              >
+                {step.warning}
+              </p>
+            )}
             {(step.kind === "running" || step.kind === "failed") && (
               <pre
                 ref={output}
@@ -629,7 +676,7 @@ function AddMachineDialog({
                 onClick={onClose}
                 disabled={step.kind === "running"}
               >
-                {step.kind === "running" ? "Working…" : "Later"}
+                {step.kind === "running" ? "Working…" : step.kind === "warning" ? "Done" : "Later"}
               </Button>
               {step.kind === "not_installed" && (
                 <Button onClick={() => void run("install", step.id, step.name)}>
@@ -641,6 +688,11 @@ function AddMachineDialog({
               )}
               {step.kind === "failed" && (
                 <Button onClick={() => void run(step.what, step.id, step.name)}>Try again</Button>
+              )}
+              {step.kind === "root" && (
+                <Button onClick={() => void run("install", step.id, step.name, SERVICE_USER)}>
+                  Make the user and install
+                </Button>
               )}
             </DialogFooter>
           </div>

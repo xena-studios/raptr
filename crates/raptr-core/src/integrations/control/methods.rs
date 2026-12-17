@@ -1187,6 +1187,49 @@ pub(super) fn settings_of(r: &crate::Recipe) -> Vec<p::Setting> {
         .collect()
 }
 
+/// create_server's `whitelist` and `operators`, checked: names a Minecraft server takes,
+/// for a server made from a preset.
+fn first_players(
+    recipe: &crate::Recipe,
+    preset: bool,
+    allow: Vec<String>,
+    operators: Vec<String>,
+) -> Result<crate::server::FirstPlayers, RpcError> {
+    let names = |list: Vec<String>| -> Vec<String> {
+        list.into_iter()
+            .map(|n| n.trim().to_string())
+            .filter(|n| !n.is_empty())
+            .collect()
+    };
+    let players = crate::server::FirstPlayers {
+        allow: names(allow),
+        operators: names(operators),
+    };
+    if players.is_empty() {
+        return Ok(players);
+    }
+    let Some(edition) = crate::minecraft::players::Edition::of(recipe) else {
+        return Err(RpcError::params(
+            "\"whitelist\" and \"operators\" are for Minecraft servers",
+        ));
+    };
+    if !preset {
+        return Err(RpcError::params(
+            "\"whitelist\" and \"operators\" come with a preset; for an egg, add players \
+             with player_action once it's installed",
+        ));
+    }
+    if players.allow.len() + players.operators.len() > 100 {
+        return Err(RpcError::params(
+            "that's a lot of players: add up to 100 at once",
+        ));
+    }
+    for name in players.allow.iter().chain(&players.operators) {
+        crate::minecraft::players::check_name(edition, name)?;
+    }
+    Ok(players)
+}
+
 async fn create_server(core: &Core, q: p::CreateServer) -> RpcResult {
     let runtime = q.runtime.map(crate::BackendKind::from);
     // An egg (from eggs_search), or a preset (its egg, with its settings).
@@ -1240,8 +1283,9 @@ async fn create_server(core: &Core, q: p::CreateServer) -> RpcResult {
         loader_version: None,
         trust_native,
     };
+    let players = first_players(&recipe, preset.is_some(), q.whitelist, q.operators)?;
     let id = match &preset {
-        Some(preset) => core.create_from_preset(&preset.id, new)?,
+        Some(preset) => core.create_from_preset_with(&preset.id, new, players)?,
         None => core.create_from_egg(&egg, new)?,
     };
     reply(p::Created {

@@ -303,7 +303,7 @@ function Body({ section, s, dataDir }: { section: string; s: AppSettings; dataDi
     case "tools":
       return <Tools s={s} />;
     case "ai":
-      return <AiTools />;
+      return <AiTools s={s} />;
     case "alerts":
       return <Alerts s={s} />;
     case "backups":
@@ -829,8 +829,32 @@ function Tools({ s }: { s: AppSettings }) {
   );
 }
 
-function AiTools() {
+/** The MCP tool groups AI tools can get besides core (`raptr mcp --tools`). */
+const MCP_GROUPS = [
+  [
+    "games",
+    "Worlds and game mods",
+    "Minecraft worlds, and other games' worlds, mods and Steam Workshop items.",
+  ],
+  ["databases", "Databases", "Database hosts and databases: tables, queries, users and backups."],
+  ["blueprints", "Blueprints", "Servers described in Git."],
+  ["network", "Network and sharing", "Addresses, reachability checks, UPnP and playit.gg sharing."],
+  [
+    "advanced",
+    "Everything else",
+    "More file and backup tools, backup destinations, imports, game versions and activity.",
+  ],
+] as const;
+
+function AiTools({ s }: { s: AppSettings }) {
   const tools = useQuery(q.aiTools());
+  const set = useSet();
+  const groups = Array.isArray(s.mcp_tools) ? (s.mcp_tools as string[]) : [];
+  const turn = (group: string, on: boolean) =>
+    set.mutate(
+      { mcp_tools: on ? [...groups, group] : groups.filter((g) => g !== group) },
+      { onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["ai-tools"] }) },
+    );
   const setup = useAction({
     run: (tool: string) => raptr.call("ai_tool_setup", { tool }),
     done: (r) => r.message,
@@ -854,6 +878,26 @@ function AiTools() {
           />
         ))}
       </ul>
+      <div className="mt-6 flex flex-col gap-2">
+        <h3 className="text-sm font-medium">What they can use</h3>
+        <p className="text-xs text-pretty text-muted-foreground">
+          The core tools are always on: servers, the console, files, players, add-ons, backups,
+          schedules and crash help. Some AI tools only take so many tools, so turn on the groups you
+          use. Then update the AI tools you set up before.
+        </p>
+        <Rows>
+          {MCP_GROUPS.map(([id, label, help]) => (
+            <SwitchRow
+              key={id}
+              label={label}
+              help={help}
+              checked={groups.includes(id)}
+              disabled={set.isPending}
+              onChange={(on) => turn(id, on)}
+            />
+          ))}
+        </Rows>
+      </div>
     </Section>
   );
 }
@@ -874,7 +918,9 @@ function AiToolRow({
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2 text-sm font-medium">
             {t.name}
-            {t.registered ? (
+            {t.registered && t.outdated ? (
+              <Badge variant="secondary">needs an update</Badge>
+            ) : t.registered ? (
               <Badge variant="ok">
                 <Check /> connected
               </Badge>
@@ -889,9 +935,9 @@ function AiToolRow({
         <Button variant="ghost" size="sm" onClick={() => setShow(!show)}>
           {show ? "Hide setup steps" : "Show setup steps"}
         </Button>
-        {!t.registered && t.can_set_up && (
+        {(!t.registered || t.outdated) && t.can_set_up && (
           <Button size="sm" onClick={onSetUp} disabled={busy}>
-            {busy ? "Setting up…" : "Set up"}
+            {busy ? "Setting up…" : t.registered ? "Update" : "Set up"}
           </Button>
         )}
       </div>

@@ -116,9 +116,7 @@ fn main() {
                 .state::<std::sync::Arc<cloud::Cloud>>()
                 .set_app(handle.clone());
             start_engine(&handle);
-            if let Err(e) = tray::install(&handle) {
-                tracing::warn!("no tray icon: {e}");
-            }
+            tray::install(&handle);
             notify::watch(handle.clone());
             // Keep the login item pointing at this copy of the app (it may have moved, or
             // been registered by an older version). Not from development builds.
@@ -203,6 +201,25 @@ fn main() {
     });
 }
 
+/// What to say when `raptr serve` (often the service install.sh sets up) already owns the
+/// data folder: exactly how to stop it.
+#[cfg(target_os = "macos")]
+const ALREADY_RUNNING: &str = "Raptr's engine is already running without a window (`raptr serve`, \
+     usually the service the install script set up), and it owns your servers.\n\n\
+     To stop it, run this in Terminal, then open Raptr again:\n\
+     launchctl bootout gui/$(id -u)/dev.raptr.serve\n\n\
+     To keep it from starting when you log in: \
+     rm ~/Library/LaunchAgents/dev.raptr.serve.plist";
+#[cfg(target_os = "linux")]
+const ALREADY_RUNNING: &str = "Raptr's engine is already running without a window (`raptr serve`, \
+     usually the service the install script set up), and it owns your servers.\n\n\
+     To stop it, run this in a terminal, then open Raptr again:\n\
+     systemctl --user stop raptr\n\n\
+     To keep it from starting with your computer: systemctl --user disable raptr";
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+const ALREADY_RUNNING: &str = "Raptr's engine is already running without a window (`raptr serve`), \
+     and it owns your servers. Stop it (Ctrl-C in its window), then open Raptr again.";
+
 /// Wins the data folder's control endpoint, which makes this process the owner of its
 /// servers. When `raptr serve` already owns it, explain and leave.
 fn start_engine(app: &AppHandle) {
@@ -220,10 +237,7 @@ fn start_engine(app: &AppHandle) {
         Err(StartError::AlreadyRunning) => {
             let app = app.clone();
             app.dialog()
-                .message(
-                    "Raptr's engine is already running without a window (`raptr serve`), and \
-                     it owns your servers. Stop it, then open Raptr again.",
-                )
+                .message(ALREADY_RUNNING)
                 .title("Raptr is already running")
                 .kind(MessageDialogKind::Warning)
                 .show(move |_| {
@@ -245,12 +259,20 @@ fn start_engine(app: &AppHandle) {
     }
 }
 
-/// Closing the window leaves Raptr in the tray (Settings → "Running in the background").
+/// Closing the window leaves Raptr in the tray (Settings → "Running in the background"),
+/// but only when there is a tray: without one, closing quits (docs/PLATFORMS.md).
 fn keep_running(app: &AppHandle) -> bool {
-    app.state::<Engine>()
-        .core
-        .settings()
-        .keep_running_in_menu_bar
+    keeps_running(
+        app.state::<Engine>()
+            .core
+            .settings()
+            .keep_running_in_menu_bar,
+        tray::installed(),
+    )
+}
+
+fn keeps_running(setting: bool, tray: bool) -> bool {
+    setting && tray
 }
 
 /// Quitting has been decided elsewhere (an update restarts the app).
@@ -353,4 +375,25 @@ fn logging(paths: &Paths) -> Option<tracing_appender::non_blocking::WorkerGuard>
         .with(stderr)
         .try_init();
     guard
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ALREADY_RUNNING, keeps_running};
+
+    #[test]
+    fn closing_quits_without_a_tray() {
+        assert!(keeps_running(true, true));
+        assert!(!keeps_running(true, false));
+        assert!(!keeps_running(false, true));
+    }
+
+    #[test]
+    fn already_running_says_how_to_stop_the_service() {
+        #[cfg(target_os = "macos")]
+        assert!(ALREADY_RUNNING.contains("launchctl bootout gui/$(id -u)/dev.raptr.serve"));
+        #[cfg(target_os = "linux")]
+        assert!(ALREADY_RUNNING.contains("systemctl --user stop raptr"));
+        assert!(ALREADY_RUNNING.contains("open Raptr again"));
+    }
 }

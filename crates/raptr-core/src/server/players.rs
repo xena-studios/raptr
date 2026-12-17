@@ -383,6 +383,73 @@ async fn edit_files(
     Ok(Reply::new(Outcome::Done, message))
 }
 
+/// A new server's first players, put on its whitelist while it installs (the server
+/// isn't running, and nothing else writes these files yet). A name that can't be added
+/// is said in the console and skipped: the install goes on.
+pub(super) async fn add_first_players(inner: &Arc<Inner>, id: &str, players: &super::FirstPlayers) {
+    let Ok(edition) = inner.edition(id) else {
+        return;
+    };
+    let word = edition.whitelist_word();
+    let mut done: Vec<String> = Vec::new();
+    let everyone = players
+        .operators
+        .iter()
+        .map(|n| (n, true))
+        .chain(players.allow.iter().map(|n| (n, false)));
+    for (name, operator) in everyone {
+        if done.iter().any(|d| d.eq_ignore_ascii_case(name.trim())) {
+            continue;
+        }
+        done.push(name.trim().to_string());
+        let said = match add_first_player(inner, id, edition, name, operator).await {
+            Ok(name) if operator && edition == Edition::Java => {
+                format!("Added {name} to the {word}, as an operator.")
+            }
+            Ok(name) => format!("Added {name} to the {word}."),
+            Err(e) => format!(
+                "Couldn't add {} to the {word}: {e} Add them in the Players tab.",
+                name.trim()
+            ),
+        };
+        inner.say(id, said);
+    }
+}
+
+async fn add_first_player(
+    inner: &Arc<Inner>,
+    id: &str,
+    edition: Edition,
+    name: &str,
+    operator: bool,
+) -> Result<String> {
+    let name = mc::check_name(edition, name)?;
+    let (name, uuid) = match edition {
+        Edition::Java => resolve(inner, id, &name).await?,
+        Edition::Bedrock => (name, String::new()),
+    };
+    let _edit = lock(&PLAYER_EDITS);
+    let file = edition.whitelist_file();
+    let text = inner.server_text(id, file)?;
+    if !mc::has(&text, &name) {
+        let entry = mc::whitelist_entry(edition, &name, Some(&uuid));
+        inner.write_server_text(id, file, &mc::with_entry(&text, entry)?)?;
+    }
+    if operator && edition == Edition::Java {
+        let ops = inner.server_text(id, OPS_FILE)?;
+        if !mc::has(&ops, &name) {
+            let properties = inner.server_text(id, "server.properties")?;
+            let level = property(&properties, "op-permission-level")
+                .and_then(|v| v.parse().ok())
+                .filter(|l| (1..=4).contains(l))
+                .unwrap_or(4);
+            let entry = mc::op_entry(&name, &uuid, level);
+            inner.write_server_text(id, OPS_FILE, &mc::with_entry(&ops, entry)?)?;
+        }
+    }
+    Ok(name)
+}
+
 /// Held while a stopped server's player list is read, changed and written, so two
 /// edits can't both start from the same file and lose one. Only held for that moment
 /// (never across the Mojang lookup), so one lock for every server is enough.

@@ -762,8 +762,10 @@ fn native_servers_keep_what_runs_for_admins() {
     }
     assert_eq!(
         NATIVE_REFUSED,
-        "This server runs on the computer itself. Team members who can change its files \
-         could run programs as you. Run it in a container to share it safely."
+        "This server runs directly on its owner's computer, so changing its files, add-ons or \
+         settings could run programs there. Only the owner or an admin of the whole machine \
+         can. Ask them to make the change, or to set the server up again in a container, \
+         which teammates can manage safely."
     );
     for method in [
         "change_version",

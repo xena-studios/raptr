@@ -558,6 +558,11 @@ export interface EggsSearchResult {
      * The add-ons it installs.
      */
     addons: string[];
+    /**
+     * It turns the whitelist on: ask who should join and pass their names as
+     * create_server's whitelist (and the owner's as operators), or nobody can.
+     */
+    whitelist: boolean;
   }[];
 }
 
@@ -627,6 +632,17 @@ export interface CreateServerParams {
    * once they agree.
    */
   confirm?: boolean;
+  /**
+   * With a Minecraft preset that turns the whitelist on (its `whitelist`): the
+   * players' names to let in, added while it installs. Ask the user who should join;
+   * without names nobody can until they're added (players_list, player_action).
+   */
+  whitelist?: string[];
+  /**
+   * With a Minecraft preset: players to let in and make operators (usually the
+   * owner's own name).
+   */
+  operators?: string[];
 }
 
 export interface CreateServerResult {
@@ -7603,6 +7619,12 @@ export interface SettingsSetParams {
    */
   preferred_assistant?: string | null;
   /**
+   * The MCP tool groups AI tools get besides core, which is always on: games,
+   * databases, blueprints, network, advanced, or all. Set up AI tools again to use
+   * them (ai_tools_list says which are out of date).
+   */
+  mcp_tools?: string[] | null;
+  /**
    * Run servers in a container when they can run either way.
    */
   prefer_containers?: boolean | null;
@@ -7720,6 +7742,11 @@ export type AiToolsListResult = {
    * ai_tool_setup can do it.
    */
   can_set_up: boolean;
+  /**
+   * Set up, but with other tool groups than the settings' mcp_tools: set it up
+   * again to update it.
+   */
+  outdated: boolean;
   note: string | null;
 }[];
 
@@ -9298,12 +9325,19 @@ export interface MachineRemoveResult {
   removed: boolean;
 }
 
-/** Install Raptr on a machine over SSH (raptr.dev/install.sh with --service, so it starts with the machine), its output arriving as machine_output events. */
+/** Install Raptr on a machine over SSH (raptr.dev/install.sh with --service, so it starts with the machine), its output arriving as machine_output events. Signed in as root, it stops with `root` set: run it again with `user` to make a normal user for Raptr there and sign in as it from then on. */
 export interface MachineInstallParams {
   /**
    * The machine's id, from machines_list.
    */
   id: string;
+  /**
+   * Signed in as root: make this user there (if it doesn't exist), let the SSH keys
+   * that sign in as root sign in as it, keep its services running after logout, and
+   * install Raptr for it. The machine signs in as this user from then on. The run
+   * without it says `root` when it's needed.
+   */
+  user?: string | null;
 }
 
 /**
@@ -9324,6 +9358,17 @@ export interface MachineInstallResult {
    * Its last lines of output.
    */
   output: string[];
+  /**
+   * machine_install only: it stopped because SSH signs in as root there, and Raptr
+   * runs game servers as a normal user. Run it again with `user` (like "raptr") to
+   * make one and install for it.
+   */
+  root: boolean;
+  /**
+   * Something to do by hand that it couldn't (like turning on lingering, so Raptr
+   * keeps running after logout), in plain words.
+   */
+  warning: string | null;
 }
 
 /** Start Raptr on a machine over SSH (its service if it has one, or raptr serve in the background). */
@@ -9352,6 +9397,17 @@ export interface MachineStartResult {
    * Its last lines of output.
    */
   output: string[];
+  /**
+   * machine_install only: it stopped because SSH signs in as root there, and Raptr
+   * runs game servers as a normal user. Run it again with `user` (like "raptr") to
+   * make one and install for it.
+   */
+  root: boolean;
+  /**
+   * Something to do by hand that it couldn't (like turning on lingering, so Raptr
+   * keeps running after logout), in plain words.
+   */
+  warning: string | null;
 }
 
 /** Update Raptr on a machine over SSH (raptr update, which restarts its service), its output arriving as machine_output events. */
@@ -9380,6 +9436,17 @@ export interface MachineUpdateResult {
    * Its last lines of output.
    */
   output: string[];
+  /**
+   * machine_install only: it stopped because SSH signs in as root there, and Raptr
+   * runs game servers as a normal user. Run it again with `user` (like "raptr") to
+   * make one and install for it.
+   */
+  root: boolean;
+  /**
+   * Something to do by hand that it couldn't (like turning on lingering, so Raptr
+   * keeps running after logout), in plain words.
+   */
+  warning: string | null;
 }
 
 /** Whether this machine is linked to Raptr Cloud, the pairing code while linking, and its connection. */

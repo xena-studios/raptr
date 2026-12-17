@@ -24,6 +24,30 @@ const tucked = (v: Variable) =>
 // Words for variables whose egg label says less than it could.
 const LABELS: Record<string, string> = { MOTD: "Message in the server list" };
 
+// The owner's Minecraft name, remembered for the next whitelist preset (this browser only).
+const OWNER_KEY = "raptr.minecraft-name";
+function rememberedOwner(): string {
+  try {
+    return localStorage.getItem(OWNER_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+function rememberOwner(name: string) {
+  try {
+    if (name) localStorage.setItem(OWNER_KEY, name);
+  } catch {
+    // Storage is off: they type it again next time.
+  }
+}
+
+/** Minecraft: Java Edition names, typed with commas or spaces between them. */
+export function playerNames(text: string): string[] {
+  const names = text.split(/[\s,;]+/).filter(Boolean);
+  return names.filter((n, i) => names.findIndex((m) => m.toLowerCase() === n.toLowerCase()) === i);
+}
+const NAME = /^[A-Za-z0-9_]{3,16}$/;
+
 export function Configure({
   entry,
   preset,
@@ -43,6 +67,15 @@ export function Configure({
   const [values, setValues] = useState<Record<string, string>>({});
   const [eula, setEula] = useState(false);
   const [advanced, setAdvanced] = useState(false);
+  // A preset that turns the whitelist on asks who may join, or nobody could.
+  const asksPlayers = preset?.whitelist === true;
+  const [owner, setOwner] = useState(rememberedOwner);
+  const [friends, setFriends] = useState("");
+  const ownerName = owner.trim();
+  const friendNames = playerNames(friends);
+  const badNames = asksPlayers
+    ? [...(ownerName ? [ownerName] : []), ...friendNames].filter((n) => !NAME.test(n))
+    : [];
 
   // Versions come from the egg as it runs natively; in a container the egg picks.
   const listsVersions = entry.has_versions && runtime !== "container";
@@ -65,6 +98,7 @@ export function Configure({
         values: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== "")),
         accept_eula: eula,
         runtime: runtime === "auto" ? null : runtime,
+        ...(asksPlayers ? { whitelist: friendNames, operators: ownerName ? [ownerName] : [] } : {}),
       };
       try {
         return await raptr.call("create_server", params);
@@ -83,11 +117,15 @@ export function Configure({
     failed: "Couldn't make the server",
     done: () => `${name.trim()} is installing`,
     refresh: [["servers"]],
-    onDone: (r) => onCreated(r.id),
+    onDone: (r) => {
+      if (asksPlayers) rememberOwner(ownerName);
+      onCreated(r.id);
+    },
   });
 
   const missing = entry.variables.filter((v) => v.required && !(values[v.key] ?? v.default));
-  const ready = name.trim() !== "" && (!entry.eula || eula) && missing.length === 0;
+  const ready =
+    name.trim() !== "" && (!entry.eula || eula) && missing.length === 0 && badNames.length === 0;
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -161,6 +199,52 @@ export function Configure({
           required
         />
       </Field>
+
+      {asksPlayers && (
+        <fieldset className="flex flex-col gap-4 rounded-lg border p-4">
+          <legend className="px-1 text-sm font-medium">Who can join</legend>
+          <p className="-mt-1 text-xs text-pretty text-muted-foreground">
+            The whitelist is on, so only these players can join. You can add more later in Players.
+          </p>
+          <Field
+            label="Your Minecraft name"
+            htmlFor="owner"
+            help="You can join and run commands as an operator. Leave it empty if you won't play."
+          >
+            <Input
+              id="owner"
+              value={owner}
+              onChange={(e) => setOwner(e.target.value)}
+              maxLength={16}
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              className="font-mono"
+            />
+          </Field>
+          <Field
+            label="Friends"
+            htmlFor="friends"
+            help="Their Minecraft names, with commas or spaces between them."
+            error={
+              badNames.length > 0
+                ? `${badNames.join(", ")} ${badNames.length === 1 ? "isn't a Minecraft name" : "aren't Minecraft names"}: 3 to 16 letters, digits or _.`
+                : undefined
+            }
+          >
+            <Input
+              id="friends"
+              value={friends}
+              onChange={(e) => setFriends(e.target.value)}
+              placeholder="Alex, Steve"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              className="font-mono"
+            />
+          </Field>
+        </fieldset>
+      )}
 
       {listsVersions && (
         <Field

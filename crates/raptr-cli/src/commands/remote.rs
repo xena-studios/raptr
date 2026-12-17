@@ -188,10 +188,21 @@ pub(crate) fn remote_create(mut client: Client, args: &[String], json_out: bool)
             "accept_eula": args.iter().any(|a| a == "--accept-eula"),
             "runtime": flag(args, "--backend"),
             "preset": flag(args, "--preset"),
+            "whitelist": crate::commands::create::every(args, "--player"),
+            "operators": crate::commands::create::every(args, "--op"),
         }),
     )?;
     let id = created["id"].as_str().unwrap_or_default().to_string();
-    follow_install(client, &id, json_out)
+    let hint = !json_out
+        && !args.iter().any(|a| a == "--player" || a == "--op")
+        && flag(args, "--preset")
+            .and_then(raptr_core::catalog::presets::get)
+            .is_some_and(|p| p.turns_whitelist_on());
+    follow_install(client, &id, json_out)?;
+    if hint {
+        crate::commands::create::empty_whitelist_hint(&id);
+    }
+    Ok(())
 }
 
 /// `raptr import` through the owner.
