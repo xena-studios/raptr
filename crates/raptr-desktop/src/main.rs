@@ -35,6 +35,10 @@ use crate::engine::Engine;
 static QUITTING: AtomicBool = AtomicBool::new(false);
 /// Set once the servers have been stopped for quitting.
 static SHUT_DOWN: AtomicBool = AtomicBool::new(false);
+/// The log file's writer thread. `app.run` never returns, so it's flushed by hand on
+/// the way out ([`flush_log`]).
+static LOG: std::sync::Mutex<Option<tracing_appender::non_blocking::WorkerGuard>> =
+    std::sync::Mutex::new(None);
 
 fn main() {
     let paths = match Paths::default_location() {
@@ -44,7 +48,14 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let _log = logging(&paths);
+    // Before anything writes in it (the log included): made, or closed, to this user only.
+    let ensured = paths.ensure_root();
+    *LOG.lock().unwrap_or_else(|e| e.into_inner()) =
+        ensured.is_ok().then(|| logging(&paths)).flatten();
+    let context = tauri::generate_context!();
+    if let Err(e) = ensured {
+        fatal(context, format!("Raptr can't make its data folder: {e}"));
+    }
     raptr_core::crash::install_hook(&paths, "app");
     let background = std::env::args().any(|a| a == "--background");
 
@@ -60,11 +71,13 @@ fn main() {
 
     let cloud = std::sync::Arc::new(cloud::Cloud::new(paths.clone()));
     let remotes = remote::Remotes::new(paths.clone(), cloud.clone());
+    // A folder from a newer Raptr, a storage drive that isn't connected, a folder that
+    // can't be updated: said in a dialog, not only on a console nobody sees.
     let core = match Core::new(paths) {
         Ok(core) => core,
         Err(e) => {
-            eprintln!("Raptr couldn't start: {e}");
-            std::process::exit(1);
+            tracing::error!("Raptr couldn't start: {e}");
+            fatal(context, e.to_string());
         }
     };
 
@@ -158,11 +171,12 @@ fn main() {
             }
             _ => {}
         })
-        .build(tauri::generate_context!());
+        .build(context);
     let app = match app {
         Ok(app) => app,
         Err(e) => {
             tracing::error!("Raptr couldn't open: {e}");
+            flush_log();
             std::process::exit(1);
         }
     };
@@ -196,6 +210,7 @@ fn main() {
                 }
             }
             raptr_core::crash::clean_exit();
+            flush_log();
         }
         _ => {}
     });
@@ -220,6 +235,35 @@ const ALREADY_RUNNING: &str = "Raptr's engine is already running without a windo
 const ALREADY_RUNNING: &str = "Raptr's engine is already running without a window (`raptr serve`), \
      and it owns your servers. Stop it (Ctrl-C in its window), then open Raptr again.";
 
+/// Writes out what's waiting for the log file. Call it last before the process ends:
+/// lines logged after it are dropped.
+pub fn flush_log() {
+    // Dropping the guard flushes the file and waits (briefly) for that.
+    drop(LOG.lock().unwrap_or_else(|e| e.into_inner()).take());
+}
+
+/// Shows why Raptr can't open, then quits.
+fn fatal(context: tauri::Context, message: String) -> ! {
+    eprintln!("Raptr can't open: {message}");
+    let result = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            app.dialog()
+                .message(message)
+                .title("Raptr can't open")
+                .kind(MessageDialogKind::Error)
+                .show(move |_| handle.exit(1));
+            Ok(())
+        })
+        .run(context);
+    if let Err(e) = result {
+        eprintln!("{e}");
+    }
+    flush_log();
+    std::process::exit(1)
+}
+
 /// Wins the data folder's control endpoint, which makes this process the owner of its
 /// servers. When `raptr serve` already owns it, explain and leave.
 fn start_engine(app: &AppHandle) {
@@ -241,7 +285,7 @@ fn start_engine(app: &AppHandle) {
                 .title("Raptr is already running")
                 .kind(MessageDialogKind::Warning)
                 .show(move |_| {
-                    QUITTING.store(true, Ordering::SeqCst);
+                    mark_quitting();
                     app.exit(1);
                 });
         }
@@ -252,7 +296,7 @@ fn start_engine(app: &AppHandle) {
                 .message(format!("Raptr couldn't start its engine: {e}"))
                 .kind(MessageDialogKind::Error)
                 .show(move |_| {
-                    QUITTING.store(true, Ordering::SeqCst);
+                    mark_quitting();
                     app.exit(1);
                 });
         }
@@ -275,8 +319,11 @@ fn keeps_running(setting: bool, tray: bool) -> bool {
     setting && tray
 }
 
-/// Quitting has been decided elsewhere (an update restarts the app).
+/// Quitting has been decided elsewhere, with no servers left to stop (an update
+/// stopped them before restarting the app; the engine never started). Exit doesn't
+/// wait for a shutdown then.
 pub fn mark_quitting() {
+    SHUT_DOWN.store(true, Ordering::SeqCst);
     QUITTING.store(true, Ordering::SeqCst);
 }
 

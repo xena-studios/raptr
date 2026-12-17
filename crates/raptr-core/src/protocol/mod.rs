@@ -873,6 +873,28 @@ pub static METHODS: &[Method] = &[
     method::<NoParams, SettingsView>("settings_get", "Raptr's app settings and data folder.")
         .read_only()
     .needs(Permission::Admin),
+    method::<NoParams, StorageView>(
+        "storage_get",
+        "Where servers, their backups and the trash are kept, how much they take, and a move under way.",
+    )
+    .read_only()
+    .not_a_tool()
+    .needs(Permission::Admin)
+    .local_only(),
+    method::<StorageMoveParams, StorageView>(
+        "storage_move",
+        "Move servers, their backups and the trash to an empty folder (an external drive), or back into the data folder: stops running servers, copies and checks everything, switches, removes the old copy and starts them again. Returns at once; follow with storage_get.",
+    )
+    .not_a_tool()
+    .needs(Permission::Admin)
+    .local_only(),
+    method::<StorageOpen, Opened>(
+        "storage_open",
+        "Open the data folder, or where servers are kept, in the file manager.",
+    )
+    .not_a_tool()
+    .needs(Permission::Admin)
+    .local_only(),
     method::<ServerId, crate::minecraft::players::PlayerLists>(
         "players_list",
         "A Minecraft server's players: who's online, whether the whitelist is on, and the whitelist, operators and bans (Bedrock: the allowlist).",

@@ -28,6 +28,9 @@ pub const METHODS: &[&str] = &[
     "playit_unlink",
     "crash_report",
     "crash_dismiss",
+    "storage_get",
+    "storage_move",
+    "storage_open",
 ];
 
 pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcResult {
@@ -39,6 +42,35 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
             let new = apply(core.settings(), q)?;
             core.set_settings(&new)?;
             reply(settings_view(core))
+        }
+        "storage_get" => {
+            parse::<p::NoParams>(params)?;
+            reply(storage_view(core).await)
+        }
+        "storage_move" => {
+            let q: p::StorageMoveParams = parse(params)?;
+            let to = some_text(q.to).map(std::path::PathBuf::from);
+            let mover = core.clone();
+            tokio::task::spawn_blocking(move || mover.move_storage(to))
+                .await
+                .map_err(|e| RpcError::new(RpcError::FAILED, e.to_string()))??;
+            reply(storage_view(core).await)
+        }
+        "storage_open" => {
+            let q: p::StorageOpen = parse(params)?;
+            let folder = match q.folder {
+                p::StorageFolder::Data => core.paths().root().to_path_buf(),
+                p::StorageFolder::Servers => core.paths().storage_root(),
+            };
+            tokio::task::spawn_blocking(move || {
+                let _ = std::fs::create_dir_all(&folder);
+                tools::reveal(&folder)
+            })
+            .await
+            .map_err(|e| RpcError::new(RpcError::FAILED, e.to_string()))??;
+            reply(p::Opened {
+                opened: tools::file_manager_name().to_string(),
+            })
         }
         "tools_list" => {
             parse::<p::NoParams>(params)?;
@@ -226,6 +258,50 @@ pub(super) fn settings_view(core: &Core) -> p::SettingsView {
     p::SettingsView {
         data_dir: core.paths().root().display().to_string(),
         settings,
+    }
+}
+
+/// Where servers are kept, for storage_get.
+async fn storage_view(core: &Core) -> p::StorageView {
+    use crate::storage::location::Phase;
+    let moving = core.storage_move_status();
+    let running = moving.as_ref().is_some_and(|m| m.running());
+    let paths = core.paths().clone();
+    let servers = paths.storage_root();
+    let (size_bytes, free_bytes) = {
+        let servers = servers.clone();
+        tokio::task::spawn_blocking(move || {
+            let size = (!running).then(|| {
+                ["servers", "backups", "trash"]
+                    .iter()
+                    .map(|p| crate::storage::files::size_of(&servers.join(p)))
+                    .sum()
+            });
+            (size, crate::server::tools::free_space(&servers))
+        })
+        .await
+        .unwrap_or((None, None))
+    };
+    p::StorageView {
+        data_dir: paths.root().display().to_string(),
+        servers_dir: servers.display().to_string(),
+        custom: paths.custom_storage().is_some(),
+        size_bytes,
+        free_bytes,
+        moving: moving.map(|m| p::StorageMove {
+            to: m.to.display().to_string(),
+            phase: match m.phase {
+                Phase::Stopping => p::StorageMovePhase::Stopping,
+                Phase::Copying => p::StorageMovePhase::Copying,
+                Phase::Switching => p::StorageMovePhase::Switching,
+                Phase::Cleaning => p::StorageMovePhase::Cleaning,
+                Phase::Done => p::StorageMovePhase::Done,
+                Phase::Failed => p::StorageMovePhase::Failed,
+            },
+            done_bytes: m.done_bytes,
+            total_bytes: m.total_bytes,
+            error: m.error,
+        }),
     }
 }
 

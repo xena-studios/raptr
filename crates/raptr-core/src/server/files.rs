@@ -382,6 +382,7 @@ impl Core {
         let inner = self.inner.clone();
         let archive = archive.to_path_buf();
         self.spawn(async move {
+            inner.check_not_moving()?;
             // Its own folder: two imports at once never share one.
             let staging = inner.paths.temp().join(format!(
                 "import-{}-{}",

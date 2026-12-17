@@ -70,7 +70,7 @@ impl Core {
                         &format!("Java {major}"),
                         Status::Fail,
                         "It's downloaded but doesn't run.",
-                        Some("Delete its folder in runtimes/java (Settings → Open data folder); Raptr downloads it again on the next start."),
+                        Some("Delete its folder in runtimes/java (Settings → Storage → Data folder); Raptr downloads it again on the next start."),
                     ),
                 });
             }

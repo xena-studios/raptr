@@ -235,6 +235,7 @@ pub(crate) async fn create_host(
     base: Option<String>,
     version: Option<&str>,
 ) -> Result<DbHost> {
+    inner.dbs.check()?;
     dumps::ensure_schedule(inner);
     let spec = engines::spec(engine);
     let (line, release) = versions::pick(engine, version).map_err(Error::InvalidState)?;
@@ -376,6 +377,7 @@ pub(crate) async fn create_database(
     label: &str,
     server: Option<String>,
 ) -> Result<Database> {
+    inner.dbs.check()?;
     let label = checked_name(label, MAX_LABEL)?;
     if let Some(s) = &server {
         inner.config(s)?;
@@ -684,6 +686,11 @@ async fn set_password(inner: &Inner, host: &DbHost, database: &Database) -> Resu
 
 impl Core {
     /// Every host, in the order they were made, with its live state.
+    /// Fails, saying why, while databases are off (`databases/state.json` can't be read).
+    pub fn databases_available(&self) -> Result<()> {
+        self.inner.dbs.check()
+    }
+
     pub fn db_hosts(&self) -> Vec<HostView> {
         dumps::ensure_schedule(&self.inner);
         let state = self.inner.dbs.snapshot();

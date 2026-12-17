@@ -58,6 +58,7 @@ import {
   TeamTokens,
 } from "@/components/orgs";
 import { Section } from "@/components/page";
+import { StorageSettings } from "@/components/storage-settings";
 import { Tip } from "@/components/tip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -91,6 +92,13 @@ const APP: SectionInfo[] = [
   { id: "appearance", label: "Appearance", icon: Palette, group: "App", also: "theme text size" },
   { id: "alerts", label: "Alerts", icon: Bell, group: "App", also: "notifications" },
   { id: "backups", label: "Backups", icon: Archive, group: "App", also: "destinations" },
+  {
+    id: "storage",
+    label: "Storage",
+    icon: HardDrive,
+    group: "App",
+    also: "data folder external drive disk servers folder",
+  },
   {
     id: "machines",
     label: "Machines",
@@ -308,6 +316,8 @@ function Body({ section, s, dataDir }: { section: string; s: AppSettings; dataDi
       return <Alerts s={s} />;
     case "backups":
       return <Backups />;
+    case "storage":
+      return <StorageSettings />;
     case "machines":
       return <MachinesPage />;
     case "cloud":

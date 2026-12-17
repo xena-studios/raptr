@@ -704,6 +704,7 @@ pub(super) async fn dispatch(
             super::manage::dispatch(core, caller, m, params).await
         }
         m if super::databases::METHODS.contains(&m) => {
+            core.databases_available()?;
             // save_to writes a file on this computer: only for someone at it.
             if m == "db_host_ca"
                 && !caller.is_local()
@@ -717,9 +718,11 @@ pub(super) async fn dispatch(
             super::databases::dispatch(core, m, params).await
         }
         m if super::db_health::METHODS.contains(&m) => {
+            core.databases_available()?;
             super::db_health::dispatch(core, m, params).await
         }
         m if super::database_browser::METHODS.contains(&m) => {
+            core.databases_available()?;
             super::database_browser::dispatch(core, m, params).await
         }
         m if super::backups::METHODS.contains(&m) => {

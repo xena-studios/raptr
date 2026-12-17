@@ -34,7 +34,7 @@ pub enum UpdateChannel {
     Beta,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppSettings {
     #[serde(default)]
     pub theme: ThemeChoice,
@@ -115,6 +115,9 @@ pub struct AppSettings {
     /// dev`), since through any other relay a plain session is replayable owner access.
     #[serde(default)]
     pub cloud_allow_unencrypted: bool,
+    /// What a newer Raptr saved that this one doesn't know, kept as it is.
+    #[serde(flatten)]
+    pub extra: toml::Table,
 }
 
 pub const DEFAULT_TEXT_SIZE: u32 = 16;
@@ -157,6 +160,7 @@ impl Default for AppSettings {
             look_up_internet_address: true,
             cloud_link: true,
             cloud_allow_unencrypted: false,
+            extra: toml::Table::new(),
         }
     }
 }
@@ -259,6 +263,19 @@ fn login_command() -> Result<(std::path::PathBuf, Vec<&'static str>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_from_a_newer_raptr_are_kept_when_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        std::fs::write(path(&paths), "theme = \"dark\"\nsomething_new = 3\n").unwrap();
+        let mut settings = load(&paths);
+        settings.text_size = 18;
+        save(&paths, &settings).unwrap();
+        let text = std::fs::read_to_string(path(&paths)).unwrap();
+        assert!(text.contains("something_new = 3"), "{text}");
+        assert!(text.contains("text_size = 18"), "{text}");
+    }
 
     #[test]
     fn a_broken_settings_file_is_kept_as_a_backup() {

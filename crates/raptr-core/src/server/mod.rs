@@ -123,6 +123,8 @@ pub(crate) struct Inner {
     me: std::sync::Weak<Inner>,
     /// Set once this core owns the data folder ([`Core::start_owner_jobs`]).
     owner: std::sync::atomic::AtomicBool,
+    /// Moving servers to another storage folder (Settings → Storage).
+    pub(crate) mover: crate::storage::location::Mover,
 }
 
 /// What the control API's permission checks need to know about a server.
@@ -136,8 +138,17 @@ pub struct Access {
     pub native: bool,
 }
 
+/// Why the data folder's lock wasn't taken.
+#[derive(Debug)]
+pub(crate) enum LockError {
+    /// Another process holds it.
+    Held,
+    /// It can't be taken here, saying why.
+    Failed(String),
+}
+
 /// The data folder's lock, held by its owner (see [`Core::lock_data_folder`]).
-pub(crate) struct FolderLock(#[allow(dead_code)] Option<std::fs::File>);
+pub(crate) struct FolderLock(#[allow(dead_code)] std::fs::File);
 
 impl Inner {
     /// Whether this core owns the data folder (see [`Core::start_owner_jobs`]).
@@ -238,6 +249,16 @@ impl Core {
     /// [`Self::new`] with a given HTTP client (tests use one that can't reach anything).
     pub(crate) fn with_http(paths: Paths, http: reqwest::Client) -> Result<Self> {
         paths.ensure_root()?;
+        if let Some(from) = crate::storage::paths::take_moved_from() {
+            tracing::info!(
+                "moved the data folder from {} to {} (its new default place)",
+                from.display(),
+                paths.root().display()
+            );
+        }
+        // Before anything is read: a newer folder is refused, an older one updated.
+        crate::storage::version::prepare(&paths)?;
+        crate::storage::location::recover(&paths)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("raptr-core")
@@ -344,6 +365,7 @@ impl Core {
             servers: Mutex::new(servers),
             config_lock: Mutex::new(()),
             recent: Default::default(),
+            mover: Default::default(),
         });
         runtime.spawn(stats::run(inner.clone()));
         runtime.spawn(find_orphan_containers(inner.clone()));
@@ -355,31 +377,31 @@ impl Core {
     }
 
     /// Takes the data folder's lock (`<data>/owner.lock`), held until the returned value
-    /// is dropped. `None` while another process holds it. Where the file system can't
-    /// lock, it goes ahead without one (the control endpoint still decides the owner).
-    pub(crate) fn lock_data_folder(&self) -> Option<FolderLock> {
+    /// is dropped. [`LockError::Held`] while another process holds it. A lock that can't
+    /// be taken at all (a network file system without locks) isn't ownership either:
+    /// two Raptrs on one folder would run every server twice.
+    pub(crate) fn lock_data_folder(&self) -> Result<FolderLock, LockError> {
         let path = self.inner.paths.root().join("owner.lock");
         let _ = std::fs::create_dir_all(self.inner.paths.root());
-        let file = match std::fs::OpenOptions::new()
+        let cant = |e: std::io::Error| {
+            LockError::Failed(format!(
+                "Raptr couldn't lock its data folder ({}: {e}). A folder on a network drive \
+                 may not support that: keep the data folder on this computer's own disk \
+                 (RAPTR_HOME picks another place).",
+                path.display()
+            ))
+        };
+        let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(&path)
-        {
-            Ok(file) => file,
-            Err(e) => {
-                tracing::warn!("couldn't open {}: {e}", path.display());
-                return Some(FolderLock(None));
-            }
-        };
+            .map_err(cant)?;
         match file.try_lock() {
-            Ok(()) => Some(FolderLock(Some(file))),
-            Err(std::fs::TryLockError::WouldBlock) => None,
-            Err(std::fs::TryLockError::Error(e)) => {
-                tracing::warn!("couldn't lock {}: {e}", path.display());
-                Some(FolderLock(None))
-            }
+            Ok(()) => Ok(FolderLock(file)),
+            Err(std::fs::TryLockError::WouldBlock) => Err(LockError::Held),
+            Err(std::fs::TryLockError::Error(e)) => Err(cant(e)),
         }
     }
 
@@ -629,9 +651,20 @@ impl Entry {
 /// (`tmp/import-<pid>…`, `tmp/world-upload-<pid>-…`, `tmp/backup-<pid>-…`) left behind
 /// when Raptr quit or an install was stopped.
 /// Ones whose process still runs (another Raptr on the same data folder) are kept.
-/// Half-unpacked downloads (`tmp/java-*-extract`, `tmp/extract-*`), half-finished
-/// downloads and uploads (`*.part`) and staged uploads (`tmp/staged-*`) go too.
+/// Half-unpacked downloads (`tmp/java-*-extract`, `runtimes/java/.java-*-extract`,
+/// `tmp/extract-*`), half-finished downloads and uploads (`*.part`) and staged uploads
+/// (`tmp/staged-*`) go too.
 fn remove_stale_staging(paths: &Paths) {
+    for entry in std::fs::read_dir(paths.java_runtimes())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(".java-") && name.ends_with("-extract") {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
     let Ok(entries) = std::fs::read_dir(paths.temp()) else {
         return;
     };

@@ -6,6 +6,7 @@ fn core_with_server() -> (tempfile::TempDir, Core) {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path().to_path_buf());
     let config = ServerConfig {
+        extra: Default::default(),
         id: "s".into(),
         name: "S".into(),
         recipe: "missing".into(),
@@ -246,9 +247,25 @@ fn only_one_core_holds_the_data_folder_lock() {
     let (dir, owner) = core_with_server();
     let guest = Core::new(Paths::at(dir.path().to_path_buf())).unwrap();
     let lock = owner.lock_data_folder().expect("the first one gets it");
-    assert!(guest.lock_data_folder().is_none());
+    assert!(matches!(
+        guest.lock_data_folder(),
+        Err(crate::server::LockError::Held)
+    ));
     drop(lock);
-    assert!(guest.lock_data_folder().is_some());
+    assert!(guest.lock_data_folder().is_ok());
+}
+
+#[test]
+fn a_lock_that_cant_be_taken_isnt_ownership() {
+    let (dir, core) = core_with_server();
+    // Something in the way of the lock file: it can't be opened, let alone locked.
+    let _ = std::fs::remove_file(dir.path().join("owner.lock"));
+    std::fs::create_dir(dir.path().join("owner.lock")).unwrap();
+    match core.lock_data_folder() {
+        Err(crate::server::LockError::Failed(why)) => assert!(why.contains("lock"), "{why}"),
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("a lock that wasn't taken counted as owned"),
+    }
 }
 
 #[test]
@@ -451,4 +468,18 @@ fn repo_eggs_only_run_in_a_container() {
     let core = Core::new(Paths::at(dir.path().to_path_buf())).unwrap();
     assert!(core.recipe("egg-shared-2-native").is_none());
     assert!(core.recipe("egg-shared-2").is_some());
+}
+
+#[test]
+fn blueprint_state_that_cant_be_read_is_an_error_not_a_fresh_start() {
+    let (dir, _core) = core_with_server();
+    let paths = Paths::at(dir.path().to_path_buf());
+    // Missing: a fresh start.
+    assert_eq!(
+        super::blueprint::read_state(&paths, "s").unwrap(),
+        Default::default()
+    );
+    std::fs::create_dir_all(paths.blueprint("s")).unwrap();
+    std::fs::write(paths.blueprint("s").join("state.json"), "{\"owned\": {").unwrap();
+    assert!(super::blueprint::read_state(&paths, "s").is_err());
 }

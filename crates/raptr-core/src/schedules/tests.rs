@@ -744,6 +744,7 @@ fn core_with_server() -> (tempfile::TempDir, crate::Core) {
     let dir = tempfile::tempdir().unwrap();
     let paths = crate::storage::paths::Paths::at(dir.path().to_path_buf());
     let config = crate::ServerConfig {
+        extra: Default::default(),
         id: "s".into(),
         name: "S".into(),
         recipe: "missing".into(),

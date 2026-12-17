@@ -10768,6 +10768,298 @@
         "type": "object"
       }
     },
+    "storage_get": {
+      "description": "Where servers, their backups and the trash are kept, how much they take, and a move under way.",
+      "readOnly": true,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": true,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "data_dir",
+          "servers_dir",
+          "custom",
+          "size_bytes",
+          "free_bytes",
+          "moving"
+        ],
+        "properties": {
+          "data_dir": {
+            "description": "Raptr's data folder: settings, keys, secrets and logs (and servers, unless they're\nkept elsewhere).",
+            "type": "string"
+          },
+          "servers_dir": {
+            "description": "Where servers, their backups and the trash are.",
+            "type": "string"
+          },
+          "custom": {
+            "description": "servers_dir is a folder the person picked, not the data folder.",
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "description": "How much servers, their backups and the trash take, in bytes (not while moving).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "free_bytes": {
+            "description": "Free space on servers_dir's disk, in bytes, when it's known.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "moving": {
+            "description": "The move under way, or the last one.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "to": {
+                "description": "Where to.",
+                "type": "string"
+              },
+              "phase": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "switching",
+                      "done",
+                      "failed"
+                    ]
+                  },
+                  {
+                    "description": "Stopping the servers that run (they start again afterwards).",
+                    "type": "string",
+                    "const": "stopping"
+                  },
+                  {
+                    "description": "Copying, and checking each copy.",
+                    "type": "string",
+                    "const": "copying"
+                  },
+                  {
+                    "description": "Removing the old copy.",
+                    "type": "string",
+                    "const": "cleaning"
+                  }
+                ]
+              },
+              "done_bytes": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "total_bytes": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "error": {
+                "description": "Why it failed (nothing was moved then).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "to",
+              "phase",
+              "done_bytes",
+              "total_bytes",
+              "error"
+            ]
+          }
+        },
+        "description": "Where servers are kept (Settings → Storage).",
+        "type": "object"
+      }
+    },
+    "storage_move": {
+      "description": "Move servers, their backups and the trash to an empty folder (an external drive), or back into the data folder: stops running servers, copies and checks everything, switches, removes the old copy and starts them again. Returns at once; follow with storage_get.",
+      "readOnly": false,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": true,
+      "params": {
+        "required": [
+          "to"
+        ],
+        "additionalProperties": false,
+        "description": "Move servers, their backups and the trash to another folder.",
+        "type": "object",
+        "properties": {
+          "to": {
+            "description": "An empty folder on this computer (an external drive, say), by its full path; \"\"\nmoves them back into the data folder.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "data_dir",
+          "servers_dir",
+          "custom",
+          "size_bytes",
+          "free_bytes",
+          "moving"
+        ],
+        "properties": {
+          "data_dir": {
+            "description": "Raptr's data folder: settings, keys, secrets and logs (and servers, unless they're\nkept elsewhere).",
+            "type": "string"
+          },
+          "servers_dir": {
+            "description": "Where servers, their backups and the trash are.",
+            "type": "string"
+          },
+          "custom": {
+            "description": "servers_dir is a folder the person picked, not the data folder.",
+            "type": "boolean"
+          },
+          "size_bytes": {
+            "description": "How much servers, their backups and the trash take, in bytes (not while moving).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "free_bytes": {
+            "description": "Free space on servers_dir's disk, in bytes, when it's known.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0
+          },
+          "moving": {
+            "description": "The move under way, or the last one.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "to": {
+                "description": "Where to.",
+                "type": "string"
+              },
+              "phase": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "switching",
+                      "done",
+                      "failed"
+                    ]
+                  },
+                  {
+                    "description": "Stopping the servers that run (they start again afterwards).",
+                    "type": "string",
+                    "const": "stopping"
+                  },
+                  {
+                    "description": "Copying, and checking each copy.",
+                    "type": "string",
+                    "const": "copying"
+                  },
+                  {
+                    "description": "Removing the old copy.",
+                    "type": "string",
+                    "const": "cleaning"
+                  }
+                ]
+              },
+              "done_bytes": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "total_bytes": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "error": {
+                "description": "Why it failed (nothing was moved then).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "to",
+              "phase",
+              "done_bytes",
+              "total_bytes",
+              "error"
+            ]
+          }
+        },
+        "description": "Where servers are kept (Settings → Storage).",
+        "type": "object"
+      }
+    },
+    "storage_open": {
+      "description": "Open the data folder, or where servers are kept, in the file manager.",
+      "readOnly": false,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": true,
+      "params": {
+        "required": [
+          "folder"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "folder": {
+            "description": "Which folder to open.",
+            "oneOf": [
+              {
+                "description": "The data folder.",
+                "type": "string",
+                "const": "data"
+              },
+              {
+                "description": "Where servers are kept.",
+                "type": "string",
+                "const": "servers"
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "opened"
+        ],
+        "properties": {
+          "opened": {
+            "description": "What was opened (\"Claude Code in Terminal\").",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
     "players_list": {
       "description": "A Minecraft server's players: who's online, whether the whitelist is on, and the whitelist, operators and bans (Bedrock: the allowlist).",
       "readOnly": true,

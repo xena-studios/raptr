@@ -129,7 +129,7 @@ pub(crate) async fn checks(inner: &Arc<Inner>) -> Vec<Check> {
             "Database passwords",
             Status::Fail,
             format!("The passwords file can't be read: {e}"),
-            Some("Check databases/secrets.json and secrets.key in Raptr's data folder (Settings → Open data folder): they must be there and readable by you."),
+            Some("Check databases/secrets.json and secrets.key in Raptr's data folder (Settings → Storage → Data folder): they must be there and readable by you."),
         ),
         (None, false) => check(
             "Database passwords",

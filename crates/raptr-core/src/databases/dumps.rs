@@ -689,7 +689,7 @@ static SCHEDULED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 pub(crate) fn ensure_schedule(inner: &Arc<Inner>) {
     // Only the data folder's owner: a CLI command's core must not undo a move or an
     // update the owner is doing, or stop hosts it uses.
-    if !inner.is_owner() {
+    if !inner.is_owner() || inner.dbs.check().is_err() {
         return;
     }
     {
@@ -763,7 +763,7 @@ async fn tick(inner: &Arc<Inner>) {
 /// Deletes, after 30 days, the backups of hosts that are gone and the safety dumps
 /// ("Before restore", "Before deleting …") of those that aren't.
 fn prune_deleted(paths: &Paths, hosts: &[String]) {
-    let Ok(entries) = std::fs::read_dir(paths.root().join("backups")) else {
+    let Ok(entries) = std::fs::read_dir(paths.backups_root()) else {
         return;
     };
     for entry in entries.flatten() {

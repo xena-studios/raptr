@@ -672,6 +672,7 @@ mod tests {
         values.insert("MOTD".into(), "§aHello".into());
         values.insert("OLD_ONLY".into(), "x".into());
         ServerConfig {
+            extra: Default::default(),
             id: "smp".into(),
             name: "SMP".into(),
             recipe: recipe.id.clone(),

@@ -1,0 +1,22 @@
+name = "Valheim"
+recipe = "steam/valheim"
+version = ""
+eula_accepted = false
+auto_restart = false
+upnp = true
+backend = "docker"
+autostart = false
+schedules = []
+
+[values]
+PASSWORD = "fake-password"
+SERVER_PORT = "2456"
+
+[installed]
+jvm_flags = []
+
+[backups.keep]
+last = 5
+daily = 0
+weekly = 0
+monthly = 0

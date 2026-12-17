@@ -414,6 +414,7 @@ impl Core {
     /// Checks `new`, then saves it as a server in the `Installing` state. The caller
     /// starts its install.
     pub(super) fn add_new_server(&self, new: NewServer) -> Result<String> {
+        self.inner.check_not_moving()?;
         let name = new.name.trim();
         if name.is_empty() {
             return Err(Error::InvalidState("Give the server a name.".into()));
@@ -457,6 +458,7 @@ impl Core {
             )));
         }
         let config = ServerConfig {
+            extra: Default::default(),
             id: store::unique_id(&self.inner.paths, name),
             name: name.to_string(),
             recipe: recipe.id.clone(),

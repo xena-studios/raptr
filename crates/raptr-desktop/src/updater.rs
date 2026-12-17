@@ -54,7 +54,15 @@ async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
         UpdateChannel::Stable => STABLE,
         UpdateChannel::Beta => BETA,
     };
+    // Windows ends the process itself to run the installer (`std::process::exit`), so
+    // Raptr's own way out never runs: the log is written out here.
+    let handle = app.clone();
     app.updater_builder()
+        .on_before_exit(move || {
+            handle.cleanup_before_exit(); // what the plugin's own hook does
+            raptr_core::crash::clean_exit();
+            crate::flush_log();
+        })
         .pubkey(key)
         .endpoints(vec![url.parse().map_err(|e| format!("{e}"))?])
         .map_err(|e| e.to_string())?

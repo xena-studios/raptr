@@ -120,7 +120,8 @@ Add --machine <id|ssh host> to the commands above (and list, create, import, pla
 worlds and db) to drive the engine on another machine over SSH.
 Add --json to versions, list, doctor, tools, addons list/search/info, schedules list,
 players, worlds and the commands above for machine-readable output.
-Set RAPTR_HOME to use a different data folder.";
+Set RAPTR_HOME to use a different data folder (by default ~/Library/Application Support/Raptr,
+%LOCALAPPDATA%\\Xena Studios\\Raptr or ~/.local/share/raptr).";
 
 /// Why a command that changes servers here is refused while the app owns them.
 pub(crate) const APP_IS_OPEN: &str = "Raptr is open: do this in the app, or quit it first.";
@@ -183,6 +184,11 @@ fn main() -> Result<()> {
         ));
     }
     let paths = Paths::default_location()?;
+    // A data folder a newer Raptr wrote is left alone (`raptr update` still works, to
+    // catch up).
+    if machine.is_none() && command != "update" {
+        raptr_core::storage::version::check(paths.root())?;
+    }
 
     if let Some(machine) = &machine {
         let target = raptr_core::integrations::machines::resolve(&paths, machine)?;

@@ -49,6 +49,7 @@ native:
     )
     .unwrap();
     let config = ServerConfig {
+        extra: Default::default(),
         id: "mc".into(),
         name: "MC".into(),
         recipe: "mc-native".into(),

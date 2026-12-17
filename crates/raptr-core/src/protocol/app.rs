@@ -181,3 +181,72 @@ pub struct CrashReport {
     /// Nobody has seen it yet: Raptr closed unexpectedly last time.
     pub unseen: bool,
 }
+
+/// Where servers are kept (Settings → Storage).
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct StorageView {
+    /// Raptr's data folder: settings, keys, secrets and logs (and servers, unless they're
+    /// kept elsewhere).
+    pub data_dir: String,
+    /// Where servers, their backups and the trash are.
+    pub servers_dir: String,
+    /// servers_dir is a folder the person picked, not the data folder.
+    pub custom: bool,
+    /// How much servers, their backups and the trash take, in bytes (not while moving).
+    pub size_bytes: Option<u64>,
+    /// Free space on servers_dir's disk, in bytes, when it's known.
+    pub free_bytes: Option<u64>,
+    /// The move under way, or the last one.
+    pub moving: Option<StorageMove>,
+}
+
+/// A move of servers to another folder.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct StorageMove {
+    /// Where to.
+    pub to: String,
+    pub phase: StorageMovePhase,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    /// Why it failed (nothing was moved then).
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StorageMovePhase {
+    /// Stopping the servers that run (they start again afterwards).
+    Stopping,
+    /// Copying, and checking each copy.
+    Copying,
+    Switching,
+    /// Removing the old copy.
+    Cleaning,
+    Done,
+    Failed,
+}
+
+/// Move servers, their backups and the trash to another folder.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StorageMoveParams {
+    /// An empty folder on this computer (an external drive, say), by its full path; ""
+    /// moves them back into the data folder.
+    pub to: String,
+}
+
+/// Which folder to open.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StorageFolder {
+    /// The data folder.
+    Data,
+    /// Where servers are kept.
+    Servers,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StorageOpen {
+    pub folder: StorageFolder,
+}
