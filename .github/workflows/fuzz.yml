@@ -40,8 +40,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The pinned toolchain
-        run: rustup toolchain install --profile minimal
+      # The compiler rust-toolchain.toml pins, without its release targets.
+      - name: Rust
+        run: scripts/rust-toolchain.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
@@ -54,6 +55,10 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Every cargo call on nightly (cargo-fuzz needs it), so rustup doesn't also fetch
+    # the pinned toolchain and its release targets.
+    env:
+      RUSTUP_TOOLCHAIN: nightly
     strategy:
       fail-fast: false
       matrix:

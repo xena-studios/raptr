@@ -12,6 +12,8 @@ on:
       - "crates/raptr-core/tests/database*"
       - "crates/raptr-core/tests/common/**"
       - ".github/workflows/databases.yml"
+      - "scripts/rust-toolchain.sh"
+      - "rust-toolchain.toml"
   schedule:
     - cron: "7 2 * * *"
   workflow_dispatch:
@@ -36,8 +38,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The pinned toolchain
-        run: rustup toolchain install --profile minimal
+      # The compiler rust-toolchain.toml pins, without its release targets.
+      - name: Rust
+        run: scripts/rust-toolchain.sh
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Database tests, including the ignored ones
         env:
