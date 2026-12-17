@@ -241,9 +241,9 @@ file again.
 
 ## Other games
 
-Blueprints work with every egg, not only Minecraft:
+Blueprints work with every game and app in the library, not only Minecraft:
 
-- **Settings:** `variables` are the egg's own settings (`WORLD`, `MAX_PLAYERS`, …). A
+- **Settings:** `variables` are the game's own settings (`WORLD`, `MAX_PLAYERS`, …). A
   secret with the same name as one of them (Valheim's `PASSWORD`, Rust's `RCON_PASS`) is
   set as that setting; the preview never shows its value.
 - **Config files:** `ini` (Unreal games' `GameUserSettings.ini`, Palworld), `json`,
@@ -254,7 +254,7 @@ Blueprints work with every egg, not only Minecraft:
   `github` or `path`: Modrinth, Hangar and GeyserMC are Minecraft's.
 - **Save as blueprint** finds a game's configs wherever they are: in any `config`, `cfg`
   or `settings` folder (`ShooterGame/Saved/Config/…`, `BepInEx/config`), and the files its
-  egg sets.
+  server type sets.
 
 `once = "setup.txt"` types each line of a file into the server's console the first time it
 runs with it (lines starting with `#` are skipped): ranks, permissions, a first world

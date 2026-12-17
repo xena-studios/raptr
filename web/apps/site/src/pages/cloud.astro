@@ -18,7 +18,7 @@ const steps: { title: string; text: string; detail: string }[] = [
   },
   {
     title: "Link a machine",
-    text: "In the Raptr app, Settings → Raptr Cloud → Link this computer. On a server without a screen, run the command below and type the code it shows.",
+    text: "In the Raptr app, Settings → Machines → Link this computer. On a server without a screen, run the command below and type the code it shows.",
     detail: "raptr link",
   },
   {
@@ -32,6 +32,10 @@ const security: [title: string, text: string][] = [
   [
     "End-to-end encrypted",
     "Your device and the machine agree on a key Raptr Cloud never has. It forwards sealed messages, never your consoles, files or commands.",
+  ],
+  [
+    "Trust, stated plainly",
+    "You still trust whoever runs Raptr Cloud, since it vouches for your devices, and whoever serves the web app, since that's the code doing the encryption in your browser.",
   ],
   [
     "No ports to open",
@@ -76,20 +80,20 @@ const faq: { q: string; a: string; href?: string; link?: string }[] = [
   },
   {
     q: "What do I trust Raptr Cloud with?",
-    a: "It signs the short-lived passes machines accept. Encryption protects you from a relay that's logged or broken into, not from one turned against you. If that matters to you, run your own, or use SSH.",
+    a: "It signs the short-lived passes machines accept, and it serves the web app's code. Encryption protects you from a relay that's logged or broken into, not from one turned against you. If that matters to you, run your own, or use SSH.",
     href: "/docs/raptr-cloud/#what-raptr-cloud-can-and-cant-see",
     link: "What it can and can't see",
   },
   {
     q: "I lost my phone. Now what?",
-    a: "Open Your devices in Raptr Cloud's settings and remove it. It's signed out at once, and its connections to your machines close.",
+    a: "Open Settings → Devices, in the app or the web app, and remove it. It's signed out at once, and its connections to your machines close.",
     href: "/docs/raptr-cloud/#your-devices",
     link: "Your devices",
   },
   {
     q: "Can I run my own?",
     a: "Yes. Raptr Cloud is open source under the AGPL-3.0 and runs on Cloudflare (Workers, Durable Objects and D1). Deploy it to your own account and point the app at it; the web app comes with it.",
-    href: "/docs/raptr-cloud/#running-your-own",
+    href: "/docs/self-hosting-cloud/",
     link: "Running your own",
   },
 ];
@@ -97,7 +101,7 @@ const faq: { q: string; a: string; href?: string; link?: string }[] = [
 
 <Base
   title="Raptr Cloud"
-  description="Raptr Cloud puts your game servers in any browser and on your phone. Link a machine once: no ports to open, end-to-end encrypted, with teams, roles and an audit log. Optional, free in 0.1 and open source."
+  description="Your game servers in any browser and on your phone. Link a machine once: no ports to open, end-to-end encrypted, with teams. Optional, free and open source."
 >
   <!-- Hero: what it is, one action, the phone -->
   <section class="relative overflow-hidden" aria-labelledby="hero-title">
@@ -335,7 +339,7 @@ const faq: { q: string; a: string; href?: string; link?: string }[] = [
           <p class="mt-2 text-[0.9375rem] text-text-muted">
             Open source under the AGPL-3.0. Run your own on Cloudflare and point the app at it; the web app comes with it.
           </p>
-          <a href="/docs/raptr-cloud/#running-your-own" class="link-quiet mt-4">Running your own <Arrow /></a>
+          <a href="/docs/self-hosting-cloud/" class="link-quiet mt-4">Running your own <Arrow /></a>
         </div>
       </div>
     </div>

@@ -15,6 +15,13 @@ import {
 import Base from "../layouts/Base.astro";
 
 const release = await latestRelease();
+// 0.x releases are betas: say so next to the version.
+const beta = release?.version.startsWith("0.");
+// Windows and Linux builds haven't been tried on real machines yet: say so until they have.
+const early: Partial<Record<OsId, string>> = {
+  windows: "Early: not yet tested on real machines.",
+  linux: "Early: not yet tested on real machines.",
+};
 const oses: OsId[] = ["mac", "windows", "linux"];
 const notes: Record<OsId, string> = {
   mac: "Not sure which Mac you have? Apple menu → About This Mac: “Chip: Apple M…” means Apple Silicon.",
@@ -32,7 +39,8 @@ const notes: Record<OsId, string> = {
     {
       release ? (
         <p class="lede enter mt-5" style="--d: 80ms">
-          Version <span class="font-mono text-text">{release.version}</span>, released {release.date}. Free and open source.{" "}
+          Version <span class="font-mono text-text">{release.version}</span>
+          {beta && <span class="chip ml-1 text-warn">Beta</span>}, released {release.date}. Free and open source.{" "}
           <a class="link" href={release.url}>
             Release notes
           </a>
@@ -63,6 +71,7 @@ const notes: Record<OsId, string> = {
               </h2>
               <span class="chip hidden text-accent group-data-[detected]:inline">Your system</span>
             </div>
+            {early[os] && <p class="mt-2 text-sm text-warn">{early[os]}</p>}
             <ul class="mt-5 space-y-2.5">
               {DOWNLOADS.filter((d) => d.os === os).map((d, i) => (
                 <li>
@@ -106,7 +115,8 @@ const notes: Record<OsId, string> = {
         <p class="mt-3 text-[0.9375rem] text-text-muted">
           For a Linux box (or a Mac) without a screen: installs the <code class="font-mono text-text">raptr</code> command,
           checks its SHA-256 against the release, and starts <code class="font-mono text-text">raptr serve</code> as a
-          service that comes back with the machine. Run it as the user who should own the servers, not root.
+          service that comes back with the machine. Run it as the user who should own the servers; as root on Linux, add{" "}
+          <code class="font-mono text-text">--user raptr</code> to set it up for a user of its own.
         </p>
         <p class="mt-3 text-sm">
           <a class="link" href="/install.sh">Read the script</a> · <a class="link" href="/docs/headless/">Running headless</a>

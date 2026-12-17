@@ -4,9 +4,13 @@
 # (scripts/postbuild.mjs), so nothing else inline can run. Search in the docs
 # (Pagefind) runs as WebAssembly, hence 'wasm-unsafe-eval'. The site loads
 # nothing from anywhere else.
+#
+# HSTS matches what the raptr.dev zone's own HSTS setting sends (Cloudflare → SSL/TLS →
+# Edge Certificates: 6 months, subdomains included), which replaces this header at the
+# edge. Change both together.
 /*
   Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval' __INLINE_SCRIPTS__; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
-  Strict-Transport-Security: max-age=63072000; includeSubDomains
+  Strict-Transport-Security: max-age=15552000; includeSubDomains
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()

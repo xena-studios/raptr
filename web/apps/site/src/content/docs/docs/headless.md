@@ -1,6 +1,6 @@
 ---
 title: Running headless
-description: Run Raptr on a Linux or Mac machine with no screen using raptr serve, install it with one command, keep it running with systemd or launchd, and update it with raptr update.
+description: Run Raptr on a Linux or Mac machine with no screen. Install raptr serve with one command, keep it running as a service, and update it.
 ---
 
 `raptr serve` runs Raptr's engine without a window: your servers, their schedules and
@@ -59,7 +59,8 @@ curl -fsSL https://raptr.dev/install.sh | sh -s -- --no-service
 ```
 
 Prefer to read a script before running it? Download it first:
-`curl -fsSLO https://raptr.dev/install.sh`, read it, then `sh install.sh`.
+`curl -fsSLO https://raptr.dev/install.sh`, read it, then `sh install.sh`. To remove
+Raptr again, see [Uninstall Raptr](/docs/uninstall/).
 
 ## Run it
 
@@ -77,8 +78,8 @@ raptr start smp
 raptr console smp --follow
 ```
 
-Docker games need Docker Engine (or Podman) on the machine; Minecraft, Terraria and the
-built-in Steam games don't.
+Servers that run in a container need Docker Engine (or Podman) on the machine;
+Minecraft, Terraria and the popular Steam games run without one.
 
 ## Keep it running with systemd
 

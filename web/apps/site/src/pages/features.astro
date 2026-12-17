@@ -29,8 +29,8 @@ const sections: { id: string; kicker: string; title: string; points: string[] }[
     kicker: "Getting started",
     title: "Start right, or bring your own",
     points: [
-      "Presets: “Survival with friends”, “Modded: Fabric + performance” and “Creative build server”, add-ons and backups included.",
-      "A memory guide suggests how much to give a server on this computer, and warns before your servers would take too much.",
+      "Ready-made presets: “Survival with friends”, “Modded: Fabric + performance”, “Creative build server”, and Valheim, Palworld and Terraria worlds for your group, add-ons and backups included.",
+      "A memory guide suggests how much to give a server on this computer, and counts what your other running servers use.",
       "Import an existing server from a folder, a .zip or .tar.gz, or a Pterodactyl backup. Raptr works out what it is.",
     ],
   },
@@ -40,8 +40,8 @@ const sections: { id: string; kicker: string; title: string; points: string[] }[
     title: "Watch it run, talk to it",
     points: [
       "The live console, with history and a line to type commands into.",
-      "Start, stop, restart and kill. Stopping is graceful, so the world saves first.",
-      "Live CPU, memory and players in the top bar, and a warning when the disk runs low.",
+      "Start, stop, restart and force stop. Stopping is graceful, so the world saves first.",
+      "Live CPU, memory and players beside the console, and a warning when the disk is nearly full.",
       "Crashed? Raptr can start it again by itself, and the activity log shows what happened.",
       "Share a log with one click (mclo.gs) when you need help.",
     ],
@@ -63,7 +63,7 @@ const sections: { id: string; kicker: string; title: string; points: string[] }[
     points: [
       "Who's on, with kick, ban (with a reason) and op. The whitelist, operators and bans in one place.",
       "Changes apply at once while the server runs, and at the next start while it's stopped.",
-      "Download, upload, switch, reset and delete worlds, and set the seed for new ones. Resetting backs up first.",
+      "Switch, copy and reset worlds, set the seed for new ones, and pick a play style. Resetting backs up first.",
     ],
   },
   {
@@ -94,6 +94,7 @@ const sections: { id: string; kicker: string; title: string; points: string[] }[
       "Search Modrinth from the server page and install with one click.",
       "See updates, then update, disable or remove each add-on.",
       "Make a server straight from a Modrinth modpack; the right loader and version come with it.",
+      "Mods for other games too: Thunderstore and uMod mods, and Steam Workshop items where the game takes them.",
     ],
   },
   {
@@ -102,8 +103,9 @@ const sections: { id: string; kicker: string; title: string; points: string[] }[
     title: "Backups that stay small",
     points: [
       "Incremental and deduplicated: each backup stores only what changed, compressed.",
-      "Browse any backup and restore the whole server or a single file.",
-      "Automatic backups keep the newest 10 by default; ones you make by hand are never deleted for you.",
+      "Browse any backup and restore the whole server or a single file, its databases included.",
+      "Copy backups to another drive, a NAS or S3 storage (Backblaze B2, Cloudflare R2, Wasabi, Amazon S3).",
+      "Automatic backups thin out as they age; ones you make by hand are never deleted for you.",
     ],
   },
   {
@@ -111,10 +113,10 @@ const sections: { id: string; kicker: string; title: string; points: string[] }[
     kicker: "Schedules",
     title: "Routines that run themselves",
     points: [
-      "Steps in order: run a command, wait, back up, restart, stop or start.",
-      "Daily at a time you pick, or every so many minutes.",
-      "Ready-made: a daily restart that warns players first, automatic backups, a nightly stop.",
-      "Webhook alerts and notifications when something needs you.",
+      "Steps in order: warn players, run a command, wait, back up, update, restart, stop or start.",
+      "At set times, every so often, monthly, once, or when the server starts, crashes or empties.",
+      "Ready-made: a nightly restart that warns players first, automatic backups and more.",
+      "Discord or Slack alerts and notifications when something needs you.",
     ],
   },
 ];
@@ -140,7 +142,7 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
     points: [
       "Machines connect out, so there's nothing to open on your router.",
       "The web app installs on your phone's home screen.",
-      "End-to-end encrypted: Raptr Cloud forwards sealed messages it can't read.",
+      "End-to-end encrypted: the relay forwards sealed messages it can't read. You trust whoever runs Cloud and serves the web app.",
       "Sign in with email, GitHub, Google or Discord; add a passkey or 2FA. Optional, open source and self-hostable.",
     ],
     href: "/cloud/",
@@ -164,7 +166,7 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
 
 <Base
   title="Features"
-  description={`Everything Raptr does: ${library.count} games and apps in the server library, first-class Minecraft, presets and imports, a crash explainer, safe updates, players and worlds, files, backups, schedules, Modrinth add-ons, sharing online through playit.gg, servers on your other machines over SSH, Raptr Cloud for the web and your phone, teams with roles, and AI tools (Claude Code, Codex, Gemini CLI, Cursor and more) through raptr mcp.`}
+  description={`Everything Raptr does: ${library.count} games and apps, presets, crash help, safe updates, backups, schedules, mods, sharing online, Cloud, teams and AI tools.`}
 >
   <section class="wrap pt-14 pb-10 sm:pt-20">
     <h1 class="h-page enter max-w-3xl">Everything you need to run a server. Nothing you have to learn first.</h1>
@@ -211,8 +213,8 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
   <section id="library" class="wrap scroll-mt-20 pt-8 pb-16" aria-labelledby="library-title">
     <h2 id="library-title" class="h-section">{library.count} games and apps</h2>
     <p class="lede mt-5">
-      Built-in recipes run natively on your computer: Minecraft, Terraria and popular Steam games. The rest of the library
-      runs in Docker, with each game's own installer, exactly as Pterodactyl does it, so any Pterodactyl egg works too.
+      Minecraft, Terraria and popular Steam games run straight on your computer. The rest of the library runs in a
+      container, with each game's own installer, the way a Pterodactyl panel runs it, so Pterodactyl eggs work too.
     </p>
     <GameGrid class="mt-8" />
     <div class="mt-8 space-y-2">
@@ -286,7 +288,7 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
         <h2 class="text-2xl font-bold">Menu bar</h2>
         <p class="mt-1 font-medium text-text-muted">Runs quietly in the background</p>
         <ul class="mt-4 space-y-2.5 text-[0.9375rem] text-text-muted">
-          <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>A menu bar (macOS) or system tray (Windows) icon with every server's state.</span></li>
+          <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>A menu bar (macOS) or system tray (Windows, and Linux desktops that have one) icon with every server's state.</span></li>
           <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>Close the window and servers keep running; open Raptr at login if you like.</span></li>
           <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>Your computer stays awake while a server runs, and a server can stop itself when nobody's playing.</span></li>
           <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>Raptr updates itself, signed, when you say so (Stable or Beta), and keeps crash reports on your computer.</span></li>
@@ -409,7 +411,7 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
                 ["Terraria", "Yes", "Yes", "Yes"],
                 ["Steam games", "In Docker*", "Yes", "Yes"],
                 ["Library (Docker)", "Yes", "Yes", "Yes"],
-                ["Menu bar / tray", "Yes", "Yes", "Not yet"],
+                ["Menu bar / tray", "Yes", "Yes", "Where the desktop has one"],
               ].map(([what, ...cells]) => (
                 <tr>
                   <th scope="row" class="px-4 py-3 font-semibold">{what}</th>
@@ -427,12 +429,15 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
         so Raptr marks them “Not on Apple Silicon”: run them with <code class="font-mono text-[0.9em] text-text">raptr serve</code>{" "}
         on an Intel/AMD or Linux machine. <a class="link" href="/docs/library/#apple-silicon">Details</a>
       </p>
+      <p class="mt-2 text-sm text-text-muted">
+        Windows and Linux builds are early: not yet tested on real machines. <a class="link" href="/docs/getting-started/install/">Install guide</a>
+      </p>
       <div class="mt-10 grid gap-6 md:grid-cols-2 md:items-center">
         <div>
           <h3 class="text-xl font-bold">On a server, without a window</h3>
           <p class="mt-2 text-text-muted">
             <code class="font-mono text-[0.9em] text-text">raptr serve</code> runs the same engine headless on Linux, with
-            schedules, backups and sharing. One command installs it, with an optional systemd service.
+            schedules, backups and sharing. One command installs it and sets it up as a service.
           </p>
           <a class="link mt-3 inline-block" href="/docs/headless/">Running headless</a>
         </div>

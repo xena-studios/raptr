@@ -1,6 +1,6 @@
 ---
 title: Introducing Raptr
-description: "Raptr is a free, open-source app for hosting game servers on your own computer: Minecraft and 350+ other games, with backups, schedules, mods, sharing online and first-class AI tools. Here's what it is, why we built it, and what comes next."
+description: "Raptr is a free, open-source app for hosting game servers on your own computer: 350+ games and apps, Minecraft first. What it is, and what comes next."
 date: 2026-12-07
 ---
 
@@ -25,7 +25,7 @@ computer you already have. Pick a game, pick a version, press Start.
   else, one toggle gives the server a public address through playit.gg, with no router
   settings. UPnP is there if you prefer it.
 - **Lets AI help.** `raptr mcp` gives Claude Code, Codex, Gemini CLI, Cursor, VS Code, Zed and other
-  AI tools the same controls you have, so you can ask for "a Fabric server with Sodium,
+  AI tools the same controls you have, so you can ask for "a Fabric server with Lithium,
   started" and get one. Anything destructive asks you first.
 - **Stays out of the way.** Raptr lives in your menu bar or system tray, and servers keep
   running when you close the window.

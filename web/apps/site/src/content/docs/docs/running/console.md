@@ -3,30 +3,38 @@ title: The console
 description: Watch your server's output live, type commands into it, start and stop it, and share a log when you need help.
 ---
 
-Every server opens on its **Console** tab: the server's output as it happens, and a box
+Every server opens on its **Console** tab: the server's output as it happens, and a line
 to type commands into.
 
 ## Power controls
 
 The top bar holds the server's name and state, and the buttons you need most:
 
-- **START** / **STOP**: one button that does whichever makes sense. STOP asks the server
+- **Start** / **Stop**: one button that does whichever makes sense. Stop asks the server
   to save and shut down properly.
-- **RESTART**: stops the server gracefully and starts it again.
-- **⋯** menu: **KILL** (ends the server at once, losing anything unsaved; use it only when
-  STOP doesn't work), **Export server** and **Delete server**.
+- **Restart**: stops the server gracefully and starts it again.
+- The arrow next to **Stop** has **Force stop**, which ends the server at once and loses
+  anything unsaved. Use it only when Stop doesn't work.
+- **Update ready** shows when a newer build is out: see
+  [Server updates](/docs/running/updates/).
+- **⋯** opens the server's folder in your editor, a terminal or your file manager, and
+  has **Ask AI about this server**.
 
-The state is always spelled out in a chip: `[ INSTALLING ]`, `[ STOPPED ]`,
-`[ STARTING ]`, `[ RUNNING ]`, `[ STOPPING ]` or `[ CRASHED ]`. A server is `[ RUNNING ]`
-only once it's actually ready for players, not just when its program has started.
+The server's menu in the sidebar (its **⋯**, or right-click it) has the rest: start and
+stop, **Force stop**, rename, group, and delete. Exporting a server to move it is
+covered in [Move a server to another computer](/docs/running/move/).
 
-Under the top bar, one line shows the join address (click to copy), players online, the
-version, and live CPU and memory.
+The state is always spelled out: `[ INSTALLING ]`, `[ STOPPED ]`, `[ STARTING ]`,
+`[ RUNNING ]`, `[ STOPPING ]` or `[ CRASHED ]`. A server is `[ RUNNING ]` only once it's
+actually ready for players, not just when its program has started.
+
+Beside the console are live CPU and memory, and who's online.
 
 ## Typing commands
 
-Click the box at the bottom (**Type a command and press Enter**) and type a command the
-way you would in the server's own console, without a leading slash. For Minecraft:
+Click **Send a command** at the bottom and type a command the way you would in the
+server's own console, without a leading slash. ↑ and ↓ go through the ones you sent
+before. For Minecraft:
 
 ```
 say Restarting in 5 minutes
@@ -34,11 +42,12 @@ op YourName
 whitelist add FriendName
 ```
 
-Lines from Raptr itself (like "Downloading Java 21…" or "Server stopped") are marked so
-you can tell them apart from the server's own output.
+Lines from Raptr itself (like `[raptr] state: running`) are marked so you can tell them
+apart from the server's own output.
 
-**FOLLOW** keeps the newest output in view. Scroll up to read back and following pauses;
-click **FOLLOW** again to jump back to the end.
+The console follows the newest output. Scroll up to read back; **Latest** jumps back to
+the end. The buttons at the top copy everything shown, clear the view (the log is kept)
+and go full screen.
 
 ## When a server crashes
 
@@ -50,10 +59,11 @@ on its own.
 
 ## Sharing a log
 
-When you ask for help online, people will want to see the log. **SHARE LOG** uploads the
+When you ask for help online, people will want to see the log. **Share log** uploads the
 server's latest log to [mclo.gs](https://mclo.gs) and gives you a link to paste.
 
 ## Activity
 
-The **Activity** tab is a searchable history of what happened to the server: starts,
-stops, crashes, backups, schedule runs, setting changes and add-on installs.
+The **Activity** tab is the server's history: starts, stops, crashes, backups, schedule
+runs, players coming and going, setting and file changes (and who made them, an AI tool
+included). Filter it by kind, **Copy as text**, or **Export** it.

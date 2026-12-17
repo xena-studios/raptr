@@ -31,7 +31,7 @@ raptr status smp                 # state, players, address, memory and CPU (and 
 raptr start smp
 raptr stop smp
 raptr restart smp
-raptr kill smp                   # ends it at once; unsaved work is lost
+raptr kill smp                   # force stop: ends it at once; unsaved work is lost
 raptr send smp say hello         # type a command into the console
 raptr console smp --tail 50      # the last 50 console lines
 raptr console smp --follow       # keep watching
@@ -198,7 +198,7 @@ Add `--json` to `versions`, `list`, `doctor`, `tools`, `addons list` and
 raptr list --json
 ```
 
-## The two special commands
+## Three special commands
 
 - `raptr serve` runs Raptr without a window: the servers, schedules and sharing. See
   [Running headless](/docs/headless/).
@@ -217,11 +217,14 @@ prints where it is. By default that's:
 |---|---|
 | macOS | `~/Library/Application Support/Raptr` |
 | Windows | `%LOCALAPPDATA%\Xena Studios\Raptr` (the app itself is in `%LOCALAPPDATA%\Raptr`) |
-| Linux | `~/.local/share/raptr` |
+| Linux | `$XDG_DATA_HOME/raptr` (usually `~/.local/share/raptr`) |
 
-To keep servers and their backups on another drive, use Settings → Storage in the app.
-Set `RAPTR_HOME` to use another data folder altogether, for example on a bigger disk:
+To keep servers and their backups on another drive, use **Settings → Storage** in the
+app. Set `RAPTR_HOME` to use another data folder altogether, for example on a bigger disk:
 
 ```sh
 RAPTR_HOME=/srv/raptr raptr serve
 ```
+
+More in [Where Raptr keeps things](/docs/data-folder/). To remove Raptr, see
+[Uninstall Raptr](/docs/uninstall/).

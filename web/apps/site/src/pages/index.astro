@@ -17,8 +17,12 @@ import { CLOUD_URL, INSTALL_COMMAND, REPO_URL, latestRelease } from "../data/rel
 import Base from "../layouts/Base.astro";
 
 const release = await latestRelease();
-const more = library.count - library.featured.length;
+// The grid shows the first 16 featured entries; the link counts everything else.
+const shown = 16;
+const more = library.count - shown;
 const roughCount = library.count - (library.count % 50);
+// 0.x releases are betas: say so next to the version.
+const beta = release?.version.startsWith("0.");
 
 // The way Raptr grows: this computer, your other machines, anywhere, your team.
 const steps: { title: string; text: string; href: string; link: string; cloud: boolean }[] = [
@@ -54,7 +58,7 @@ const steps: { title: string; text: string; href: string; link: string; cloud: b
 
 const cloudFacts: [title: string, text: string][] = [
   ["No ports to open", "Machines connect out to Raptr Cloud, so it works behind any router, CGNAT included."],
-  ["End-to-end encrypted", "Your device and the machine agree on a key Raptr Cloud never has. It forwards sealed messages, never your consoles or files."],
+  ["End-to-end encrypted", "Your device and the machine agree on a key the relay never has, so it can't read your sessions. You still trust whoever runs Cloud and serves the web app."],
   ["Your account, secured your way", "Sign in with email, GitHub, Google or Discord, and add a passkey or 2FA. Linking a machine needs a yes on the machine itself."],
   ["Optional, and yours to run", "Raptr works fully without it. It's open source too, so you can run your own."],
 ];
@@ -70,12 +74,12 @@ const tools: { kicker: string; title: string; text: string }[] = [
   {
     kicker: "Console",
     title: "A live console",
-    text: "Watch the server log as it happens and type commands straight in. Start, stop, restart, or kill it if it hangs.",
+    text: "Watch the server log as it happens and type commands straight in. Start, stop, restart, or force stop it if it hangs.",
   },
   {
     kicker: "Players and worlds",
     title: "Your server, your rules",
-    text: "See who's on. Kick, ban, op and whitelist from a list. Upload, download, switch and reset worlds, and pick the seed.",
+    text: "See who's on. Kick, ban, op and whitelist from one list. Switch, copy and reset worlds, and pick the seed.",
   },
   {
     kicker: "Crashes",
@@ -95,12 +99,12 @@ const tools: { kicker: string; title: string; text: string }[] = [
   {
     kicker: "Backups",
     title: "Backups that don't fill your disk",
-    text: "Incremental and deduplicated, so each one only stores what changed. Restore everything, or just one file.",
+    text: "Incremental and deduplicated, so each one only stores what changed. Copy them to a drive or S3 storage, and restore everything or just one file.",
   },
   {
     kicker: "Schedules",
     title: "Set it and forget it",
-    text: "Warn players, wait, back up, restart. Build your own steps, or add the daily restart in one click.",
+    text: "Warn players, wait, back up, restart: at set times or when something happens. Build your own steps, or start from a ready-made one.",
   },
   {
     kicker: "Safe updates",
@@ -110,24 +114,40 @@ const tools: { kicker: string; title: string; text: string }[] = [
   {
     kicker: "Getting started",
     title: "Presets, or bring your own",
-    text: "Start from “Survival with friends” or a modded preset, with a memory suggestion for your computer, or import a server you already have.",
+    text: "Start from “Survival with friends”, a modded preset or a Valheim world, with a memory suggestion for your computer, or import a server you already have.",
   },
 ];
 
+// What search engines read about the app (schema.org).
+const structured = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "Raptr",
+  description: "A free, open-source app for hosting game servers on your own computer.",
+  url: "https://raptr.dev/",
+  applicationCategory: "GameApplication",
+  operatingSystem: "macOS, Windows, Linux",
+  license: "https://www.gnu.org/licenses/agpl-3.0.html",
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+  publisher: { "@type": "Organization", name: "Xena Studios", url: "https://xenastudios.co" },
+  ...(release ? { softwareVersion: release.version } : {}),
+};
+
 const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
-  ["you", "Make a Fabric server for 1.21 called modded, add Sodium and Lithium, and start it"],
+  ["you", "Make a Fabric server for 1.21 called modded, add Lithium and FerriteCore, and start it"],
   ["tool", "raptr · create_server  modded (minecraft-fabric 1.21.10)"],
-  ["tool", "raptr · addons_install  sodium, lithium"],
+  ["tool", "raptr · addons_install  lithium, ferrite-core"],
   ["tool", "raptr · start  modded"],
   ["tool", "raptr · server_status  modded → RUNNING, 0/20 players"],
-  ["ai", "Done. “modded” is running with Sodium and Lithium. Friends on your network can join at 192.168.1.24:25566."],
+  ["ai", "Done. “modded” is running with Lithium and FerriteCore. Friends on your network can join at 192.168.1.24:25566."],
 ];
 ---
 
 <Base
   title="Raptr"
-  description={`Raptr is the easiest way to host a game server: Minecraft and ${roughCount}+ other games on your own computer, on your other machines over SSH, or from anywhere through Raptr Cloud, with backups, schedules, mods, sharing online and teams. Free and open source for macOS, Windows and Linux.`}
+  description={`Host game servers on your own computer: ${roughCount}+ games and apps, Minecraft first, with backups, mods, schedules and sharing online. Free and open source.`}
 >
+  <script slot="head" type="application/ld+json" set:html={JSON.stringify(structured)} />
   <!-- Hero: the promise, one action, and the three moves it takes, played once -->
   <section class="relative overflow-hidden" aria-labelledby="hero-title">
     <div class="grid-field pointer-events-none absolute inset-x-0 top-0 h-[48rem]" aria-hidden="true"></div>
@@ -138,8 +158,8 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
         </h1>
         <p class="lede enter mt-6" style="--d: 80ms">
           Pick a game and press Start. Raptr downloads the server and everything it needs, then gives you a console, backups,
-          mods and a way for friends to join. Minecraft and {roughCount}+ more, on this computer, your other machines and your
-          phone.
+          mods and a way for friends to join. Minecraft first, {roughCount}+ games and apps in all, on this computer, your other
+          machines and your phone.
         </p>
         <div class="enter mt-9 flex flex-wrap items-center gap-x-6 gap-y-4" style="--d: 140ms">
           <a href="/download/" class="btn btn-primary btn-lg" data-os-href data-os-cta>Download Raptr</a>
@@ -149,7 +169,7 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
           {
             release ? (
               <>
-                Version {release.version} · <span class="text-text">Free</span> · macOS · Windows · Linux
+                Version {release.version}{beta && <span class="chip ml-2 text-warn">Beta</span>} · <span class="text-text">Free</span> · macOS · Windows · Linux
               </>
             ) : (
               <>
@@ -168,13 +188,13 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
     <div class="wrap">
       <h2 id="tools-title" class="h-section max-w-3xl">Simple by default. Every tool there when you need it.</h2>
       <p class="lede mt-5">
-        One window for each server: its console, players, worlds, files, add-ons, backups, schedules and network.
+        One window for each server: its console, players, worlds, files, add-ons, backups, databases, schedules and network.
       </p>
       <Screenshot
         class="scroll-in mt-12"
         dark={serverDark}
         light={serverLight}
-        label="Raptr's server page: a sidebar of servers (Survival SMP running with 2 of 20 players, Vikings stopped, Uptime Kuma crashed), the server's name, state and address, Restart and Stop, tabs for Console, Files, Players, Worlds, Add-ons, Backups, Schedules, Network, Activity and Settings, a notice offering a new build, CPU, memory and players with small graphs, and the live Minecraft console."
+        label="Raptr's server page: a sidebar of servers (Survival SMP running with 2 of 20 players, Vikings and Terraria stopped, Uptime Kuma crashed), the server's name, state and address, Update ready, Restart and Stop, tabs for Console, Files, Players, Worlds, Config, Add-ons, Backups, Databases, Schedules, Network, Activity and Settings, the live Minecraft console, and CPU, memory and the players online beside it."
       />
       <dl class="mt-16 grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
         {
@@ -201,7 +221,7 @@ const aiLines: [kind: "you" | "tool" | "ai", text: string][] = [
         Minecraft is first-class, with the right Java downloaded for you. Steam games, voice servers and self-hosted apps come
         from the same library.
       </p>
-      <GameGrid limit={16} class="mt-10" />
+      <GameGrid limit={shown} class="mt-10" />
       <div class="mt-6 flex flex-col gap-4 border-t border-rule pt-6 md:flex-row md:items-center md:justify-between">
         <ul class="flex flex-wrap gap-x-7 gap-y-2 text-[0.9375rem] text-text-muted">
           {
