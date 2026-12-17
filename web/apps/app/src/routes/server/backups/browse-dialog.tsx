@@ -135,7 +135,7 @@ export function BrowseDialog({
           )}
           {list.length > 0 && (
             <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-background/95 text-left text-xs text-muted-foreground backdrop-blur">
+              <thead className="sticky top-0 bg-background text-left text-xs text-muted-foreground">
                 <tr className="border-b">
                   <th className="w-10 py-2 pl-6">
                     <Checkbox

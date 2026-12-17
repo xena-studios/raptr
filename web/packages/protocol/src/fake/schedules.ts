@@ -424,3 +424,81 @@ export function templates(warn: boolean, counts: boolean): Result<"schedule_temp
   ];
   return { templates: list, can_announce: warn, counts_players: counts };
 }
+
+// The backup frequency -----------------------------------------------------------------
+// Like the engine: "every N hours" is the server's one plain "Automatic backup" schedule.
+
+/** Backs up and does nothing that restarts or stops the server. */
+export function isBackup(s: Pick<Spec, "steps">): boolean {
+  return (
+    s.steps.some((x) => x.type === "backup") &&
+    !s.steps.some((x) => x.type === "restart" || x.type === "stop")
+  );
+}
+
+/** Only a backup, every so many minutes: what the setting makes, changes and removes. */
+function isPlainBackup(s: Pick<Spec, "steps" | "when">): boolean {
+  return s.steps.length === 1 && s.steps[0]?.type === "backup" && s.when.type === "every";
+}
+
+/** How often it backs up by itself, in hours, from its enabled backup-only schedules. */
+export function backupEveryHours(all: View[]): number | null {
+  let min: number | null = null;
+  for (const s of all) {
+    if (!s.enabled || !isBackup(s)) continue;
+    const w = s.when;
+    const hours =
+      w.type === "every"
+        ? Math.max(1, Math.ceil(w.minutes / 60))
+        : w.type === "daily" || w.type === "monthly" || w.type === "cron"
+          ? 24
+          : null;
+    if (hours != null && (min == null || hours < min)) min = hours;
+  }
+  return min;
+}
+
+/** When the next of those runs (RFC 3339). */
+export function nextBackup(all: View[]): string | null {
+  const next = all
+    .filter((s) => s.enabled && isBackup(s) && s.next_run)
+    .map((s) => s.next_run as string)
+    .sort();
+  return next[0] ?? null;
+}
+
+/**
+ * Sets the frequency: one "Automatic backup" every `hours` (1 to 24), or none for null or 0.
+ * Changes the one there rather than adding another, removes extras, and turns other
+ * backup-only schedules off so what's shown is what was set.
+ */
+export function setBackupEvery(all: View[], hours: number | null, newId: string): View[] {
+  const h = hours && hours > 0 ? Math.min(hours, 24) : null;
+  const name = (n: number) => (n >= 24 ? "Daily backup" : "Automatic backup");
+  let kept = false;
+  const out: View[] = [];
+  for (const s of all) {
+    if (isPlainBackup(s)) {
+      if (h == null || kept) continue;
+      kept = true;
+      const when: When = { type: "every", minutes: h * 60, from: null, until: null, days: null };
+      const renamed = s.name === "Automatic backup" || s.name === "Daily backup";
+      out.push(
+        view({ ...s, id: s.id ?? "", when, enabled: true, name: renamed ? name(h) : s.name }, s),
+      );
+    } else if (isBackup(s) && s.enabled) {
+      out.push(view({ ...s, id: s.id ?? "", enabled: false }, s));
+    } else out.push(s);
+  }
+  if (h != null && !kept)
+    out.push(
+      view({
+        ...base,
+        id: newId,
+        name: name(h),
+        when: { type: "every", minutes: h * 60, from: null, until: null, days: null },
+        steps: [{ type: "backup" }],
+      }),
+    );
+  return out;
+}

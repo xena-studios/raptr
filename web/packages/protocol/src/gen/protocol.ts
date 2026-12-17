@@ -5436,7 +5436,8 @@ export interface ServerSettingsResult {
    */
   auto_update: boolean;
   /**
-   * Back up automatically every N hours; null is off.
+   * Back up automatically every N hours, from its enabled backup schedules (as
+   * backups_overview's every_hours); null is off.
    */
   backup_every_hours: number | null;
   /**
@@ -5539,7 +5540,8 @@ export interface ServerSettingsSetParams {
    */
   auto_update?: boolean | null;
   /**
-   * Hours between automatic backups; 0 turns them off.
+   * Hours between automatic backups (1 to 24): makes or changes its one "Automatic
+   * backup" schedule; 0 removes it.
    */
   backup_every_hours?: number | null;
   /**
@@ -5627,7 +5629,8 @@ export interface ServerSettingsSetResult {
    */
   auto_update: boolean;
   /**
-   * Back up automatically every N hours; null is off.
+   * Back up automatically every N hours, from its enabled backup schedules (as
+   * backups_overview's every_hours); null is off.
    */
   backup_every_hours: number | null;
   /**

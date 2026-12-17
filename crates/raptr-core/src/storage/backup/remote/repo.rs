@@ -1,13 +1,15 @@
-//! One server's backups at a destination:
+//! One server's backups at a destination, in a folder of the computer that made them,
+//! so computers sharing a destination never prune or delete each other's backups:
 //!
 //! ```text
-//! <root>/<server-id>/repo.json
-//! <root>/<server-id>/snapshots/<name>.json      the manifest, zstd (and encrypted)
-//! <root>/<server-id>/chunks/<2 hex>/<name>      a chunk, zstd (and encrypted)
+//! <root>/<machine-id>/<server-id>/repo.json
+//! <root>/<machine-id>/<server-id>/snapshots/<name>.json   the manifest, zstd (and encrypted)
+//! <root>/<machine-id>/<server-id>/chunks/<2 hex>/<name>   a chunk, zstd (and encrypted)
 //! ```
 //!
-//! A chunk's name is its BLAKE3 hash, or on an encrypted destination a keyed hash of
-//! it. Manifests list plaintext hashes either way (they're encrypted there too).
+//! The machine id is this data folder's own ([`machine_id`]). A chunk's name is its
+//! BLAKE3 hash, or on an encrypted destination a keyed hash of it. Manifests list
+//! plaintext hashes either way (they're encrypted there too).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -22,6 +24,69 @@ use crate::{Error, Result};
 
 pub(crate) const REPO_FILE: &str = "repo.json";
 
+/// The `repo.json` version this one writes and understands.
+const REPO_VERSION: u32 = 1;
+
+/// The file in the data folder holding this computer's id at destinations.
+const MACHINE_ID_FILE: &str = "machine-id";
+
+/// This computer's id at destinations: random, made once and kept in the data folder
+/// (`machine-id`). Its backups there live under it, and it only ever prunes or deletes
+/// what's under it.
+pub(crate) fn machine_id(paths: &crate::storage::paths::Paths) -> Result<String> {
+    static CACHE: std::sync::Mutex<Option<(std::path::PathBuf, String)>> =
+        std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((root, id)) = cache.as_ref()
+        && root == paths.root()
+    {
+        return Ok(id.clone());
+    }
+    let path = paths.root().join(MACHINE_ID_FILE);
+    let id = match read_machine_id(&path)? {
+        Some(id) => id,
+        None => {
+            let mut bytes = [0u8; 8];
+            getrandom::fill(&mut bytes).expect("the system has a random number source");
+            let id = hex::encode(bytes);
+            std::fs::create_dir_all(paths.root())
+                .map_err(Error::io("create folder", paths.root()))?;
+            // Written whole beside it, then linked into place only if it still isn't
+            // there: two processes starting at once agree on one id.
+            let tmp = path.with_file_name(format!(".{MACHINE_ID_FILE}.{id}.tmp"));
+            crate::storage::store::write_atomic(&tmp, format!("{id}\n").as_bytes())?;
+            let linked = std::fs::hard_link(&tmp, &path);
+            let _ = std::fs::remove_file(&tmp);
+            match linked {
+                Ok(()) => id,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read_machine_id(&path)?
+                    .ok_or_else(|| Error::Other("the machine id disappeared".into()))?,
+                Err(e) => return Err(Error::io("create", &path)(e)),
+            }
+        }
+    };
+    *cache = Some((paths.root().to_path_buf(), id.clone()));
+    Ok(id)
+}
+
+fn read_machine_id(path: &std::path::Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) if is_machine_id(text.trim()) => Ok(Some(text.trim().to_string())),
+        Ok(_) => Err(Error::Other(format!(
+            "{} is damaged, so Raptr can't tell which backups at destinations are this \
+             computer's. Delete it to start a new set of backups there.",
+            path.display()
+        ))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Error::io("read", path)(e)),
+    }
+}
+
+/// 16 lowercase hex digits.
+pub(crate) fn is_machine_id(text: &str) -> bool {
+    text.len() == 16 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// `repo.json`: says what the folder is.
 #[derive(Debug, Serialize, Deserialize)]
 struct RepoFile {
@@ -34,22 +99,26 @@ struct RepoFile {
 
 pub(crate) struct Repo {
     pub store: Arc<dyn Store>,
-    /// The server's id: the folder at the destination.
+    /// The folder at the destination: `<machine-id>/<server-id>`.
+    pub folder: String,
+    /// The server's id.
     pub server: String,
     pub key: Option<Key>,
 }
 
 impl Repo {
-    pub fn new(store: Arc<dyn Store>, server: &str, key: Option<Key>) -> Self {
+    /// The backups of `server` made by the computer `machine`.
+    pub fn new(store: Arc<dyn Store>, machine: &str, server: &str, key: Option<Key>) -> Self {
         Self {
             store,
+            folder: format!("{machine}/{server}"),
             server: server.to_string(),
             key,
         }
     }
 
     fn key_of(&self, rest: &str) -> String {
-        format!("{}/{rest}", self.server)
+        format!("{}/{rest}", self.folder)
     }
 
     /// The chunk's name at the destination.
@@ -91,6 +160,18 @@ impl Repo {
             Some(bytes) => {
                 let file: RepoFile = serde_json::from_slice(&bytes)
                     .map_err(|_| Error::Other(format!("{key} at the destination is damaged")))?;
+                if file.format != "raptr-backups" {
+                    return Err(Error::Other(format!(
+                        "{key} at the destination isn't Raptr's"
+                    )));
+                }
+                if file.version > REPO_VERSION {
+                    return Err(Error::InvalidState(
+                        "This server's backups there were made by a newer version of Raptr. \
+                         Update Raptr to copy to them."
+                            .into(),
+                    ));
+                }
                 if file.encrypted != self.key.is_some() {
                     return Err(Error::InvalidState(if file.encrypted {
                         "This server's backups there are encrypted, but this destination isn't \
@@ -107,7 +188,7 @@ impl Repo {
             None => {
                 let file = RepoFile {
                     format: "raptr-backups".into(),
-                    version: 1,
+                    version: REPO_VERSION,
                     server: self.server.clone(),
                     encrypted: self.key.is_some(),
                     created: Local::now(),
@@ -136,6 +217,7 @@ impl Repo {
             .map_err(|e| Error::Other(format!("a backup at the destination is damaged: {e}")))?;
         let manifest: Manifest = serde_json::from_slice(&json)
             .map_err(|e| Error::Other(format!("a backup at the destination is damaged: {e}")))?;
+        crate::storage::backup::check_version(manifest.version)?;
         if !manifest.is_chunked() {
             return Err(Error::Other(
                 "a backup at the destination is damaged: it lists files without their content"
@@ -206,7 +288,7 @@ impl Repo {
         for name in self.snapshots().await? {
             self.delete_manifest(&name).await?;
         }
-        for listed in self.store.list(&self.server).await? {
+        for listed in self.store.list(&self.folder).await? {
             if !listed.key.ends_with(REPO_FILE) {
                 self.store.delete(&listed.key).await?;
             }

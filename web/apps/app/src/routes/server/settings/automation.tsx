@@ -14,6 +14,7 @@ import {
 import type { ReactNode } from "react";
 import { Select } from "@/components/form";
 import { Switch } from "@/components/ui/switch";
+import { reachWords } from "@/lib/backups";
 import { Link } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
@@ -25,6 +26,9 @@ export function Automation({ server, s }: { server: ServerDetails; s: Settings }
   const change = useChange(id);
   const schedules = useQuery(q.schedules(id)).data ?? [];
   const on = schedules.filter((x) => x.enabled);
+  // How often comes from its backup schedule, as on the Backups tab.
+  const backups = useQuery(q.backupsOverview(id)).data;
+  const every = backups?.every_hours ?? null;
   const tab = (t: string) => ({ to: "/servers/$id/$tab" as const, params: { id, tab: t } });
 
   return (
@@ -113,9 +117,11 @@ export function Automation({ server, s }: { server: ServerDetails; s: Settings }
           icon={<Archive className="size-4" />}
           title="Backups"
           words={
-            s.backup_every_hours
-              ? `Every ${s.backup_every_hours === 1 ? "hour" : `${s.backup_every_hours} hours`}, keeps ${s.backups_keep}`
-              : "Automatic backups off"
+            !backups
+              ? "…"
+              : every
+                ? `Every ${every === 1 ? "hour" : every === 24 ? "day" : `${every} hours`}, ${reachWords(backups.keep, every)}`
+                : "Automatic backups off"
           }
         />
         <LinkCard

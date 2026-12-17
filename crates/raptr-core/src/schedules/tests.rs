@@ -231,6 +231,78 @@ fn old_settings_become_schedules_once() {
     assert!(off.schedules.is_empty());
 }
 
+/// The "every N hours" setting is one schedule, changed in place, and off removes it.
+#[test]
+fn the_backup_frequency_is_one_schedule() {
+    let mut schedules: Vec<Schedule> = vec![daily_restart("04:00", false)];
+    assert_eq!(backup_every_hours(&schedules), None);
+
+    assert!(set_backup_every(&mut schedules, Some(6)));
+    assert_eq!(backup_every_hours(&schedules), Some(6));
+    let made = schedules.iter().find(|s| s.is_backup()).unwrap().clone();
+    assert_eq!(made.name, "Automatic backup");
+    assert!(!made.id.is_empty());
+
+    // Changed in place: same id, no second one.
+    assert!(set_backup_every(&mut schedules, Some(24)));
+    let backups: Vec<&Schedule> = schedules.iter().filter(|s| s.is_backup()).collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backups[0].id, made.id);
+    assert_eq!(backups[0].name, "Daily backup");
+    assert_eq!(backup_every_hours(&schedules), Some(24));
+    assert!(!set_backup_every(&mut schedules, Some(24)));
+
+    // Off removes it; the daily restart (which backs up too) stays as it is.
+    assert!(set_backup_every(&mut schedules, Some(0)));
+    assert_eq!(backup_every_hours(&schedules), None);
+    assert_eq!(schedules.len(), 1);
+    assert!(schedules[0].is_restart() && schedules[0].enabled);
+
+    // Duplicates (from older versions) become one; a backup at set times is turned off
+    // so what's shown is what was set.
+    let mut doubled = vec![
+        Schedule {
+            id: "a".into(),
+            ..automatic_backup(6)
+        },
+        Schedule {
+            id: "b".into(),
+            ..automatic_backup(6)
+        },
+        Schedule {
+            id: "c".into(),
+            name: "Nightly".into(),
+            ..daily("03:00", &WEEK)
+        },
+    ];
+    assert_eq!(backup_every_hours(&doubled), Some(6));
+    set_backup_every(&mut doubled, Some(12));
+    assert_eq!(doubled.len(), 2);
+    assert_eq!(doubled[0].id, "a");
+    assert!(!doubled[1].enabled);
+    assert_eq!(backup_every_hours(&doubled), Some(12));
+
+    // Turned off by hand: setting it again turns it back on.
+    doubled[0].enabled = false;
+    assert_eq!(backup_every_hours(&doubled), None);
+    set_backup_every(&mut doubled, Some(12));
+    assert_eq!(backup_every_hours(&doubled), Some(12));
+}
+
+/// An old `every_hours` next to the schedule it already became adds no second one.
+#[test]
+fn old_frequency_never_duplicates_a_schedule() {
+    let mut config: crate::ServerConfig = toml::from_str(
+        "name = \"SMP\"\nrecipe = \"paper\"\n[backups]\nevery_hours = 12\n\
+         [[schedules]]\nid = \"x\"\nname = \"Automatic backup\"\nsteps = [{ type = \"backup\" }]\n\
+         [schedules.when]\ntype = \"every\"\nminutes = 360\n",
+    )
+    .unwrap();
+    assert_eq!(config.schedules.len(), 1, "{:?}", config.schedules);
+    assert!(migrate_legacy(&mut config));
+    assert_eq!(config.schedules.len(), 1);
+}
+
 fn timed(when: When) -> Schedule {
     Schedule {
         when,

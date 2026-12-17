@@ -61,18 +61,38 @@ pub(crate) async fn run_backup_labeled(
                 human_size(info.new_bytes)
             );
             inner.say(id, format!("Backup made: {sizes}"));
-            inner.log(
-                id,
-                crate::storage::activity::Event::new(
-                    crate::storage::activity::Kind::Backup,
+            if !info.vanished.is_empty() {
+                let shown: Vec<&str> = info.vanished.iter().take(5).map(String::as_str).collect();
+                let more = info.vanished.len() - shown.len();
+                inner.say(
+                    id,
                     format!(
-                        "{} backup made ({sizes})",
-                        if automatic { "Automatic" } else { "Manual" },
+                        "Left out because they disappeared while backing up: {}{}",
+                        shown.join(", "),
+                        if more > 0 {
+                            format!(" and {more} more")
+                        } else {
+                            String::new()
+                        }
                     ),
-                )
-                .event("backup")
-                .subject(info.name.as_str()),
-            );
+                );
+            }
+            let mut event = crate::storage::activity::Event::new(
+                crate::storage::activity::Kind::Backup,
+                format!(
+                    "{} backup made ({sizes})",
+                    if automatic { "Automatic" } else { "Manual" },
+                ),
+            )
+            .event("backup")
+            .subject(info.name.as_str());
+            if !info.vanished.is_empty() {
+                event = event.detail(format!(
+                    "Left out, gone while backing up:\n{}",
+                    info.vanished.join("\n")
+                ));
+            }
+            inner.log(id, event);
             super::remote::copy::after_backup(inner, id, &info.name);
         }
         Err(e) => {
@@ -292,26 +312,27 @@ fn snapshot_labeled(
 
     let lock = store_lock(id);
     let _lock = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let (mut entries, mut size, mut new_bytes) = walk(source, skip, |rel_name, path, meta| {
-        let mtime = mtime_nanos(meta);
-        let reused = previous.get(rel_name).and_then(|prev| {
-            let names = prev.chunks.as_ref()?;
-            (prev.size == meta.len()
-                && mtime.is_some()
-                && prev.mtime == mtime
-                && names
-                    .iter()
-                    .all(|n| super::is_hash(n) && object_path(&chunk_dir, n).is_file()))
-            .then(|| names.clone())
-        });
-        Ok(match reused {
-            Some(names) => (FileContent::Chunks(names), meta.len(), 0),
-            None => {
-                let (names, size, added) = chunks::store_file(path, &chunk_dir)?;
-                (FileContent::Chunks(names), size, added)
-            }
-        })
-    })?;
+    let (mut entries, mut size, mut new_bytes, vanished) =
+        walk(source, skip, |rel_name, path, meta| {
+            let mtime = mtime_nanos(meta);
+            let reused = previous.get(rel_name).and_then(|prev| {
+                let names = prev.chunks.as_ref()?;
+                (prev.size == meta.len()
+                    && mtime.is_some()
+                    && prev.mtime == mtime
+                    && names
+                        .iter()
+                        .all(|n| super::is_hash(n) && object_path(&chunk_dir, n).is_file()))
+                .then(|| names.clone())
+            });
+            Ok(match reused {
+                Some(names) => (FileContent::Chunks(names), meta.len(), 0),
+                None => {
+                    let (names, size, added) = chunks::store_file(path, &chunk_dir)?;
+                    (FileContent::Chunks(names), size, added)
+                }
+            })
+        })?;
     // The databases' dumps, with the folders above them.
     let mut folders: Vec<String> = Vec::new();
     for (rel, file) in &dumps.files {
@@ -346,7 +367,7 @@ fn snapshot_labeled(
         sha256: None,
         chunks: None,
     }));
-    finish(
+    let mut info = finish(
         paths,
         id,
         automatic,
@@ -356,24 +377,32 @@ fn snapshot_labeled(
         size,
         new_bytes,
         MANIFEST_VERSION,
-    )
+    )?;
+    info.vanished = vanished;
+    Ok(info)
 }
 
 /// How a file's content is stored.
-enum FileContent {
+pub(super) enum FileContent {
     Chunks(Vec<String>),
     #[cfg(test)]
     Object(String),
 }
 
+/// Whether an error is a file or folder that isn't there (any more).
+fn is_gone(e: &Error) -> bool {
+    matches!(e, Error::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// Walks the server's folder (minus what's never backed up), storing each file with
 /// `store`, which returns (content, size, bytes added). Returns (entries, total size,
-/// bytes added).
-fn walk(
+/// bytes added, the files that disappeared meanwhile and were left out).
+pub(super) fn walk(
     source: &Path,
     skip: &[String],
     mut store: impl FnMut(&str, &Path, &std::fs::Metadata) -> Result<(FileContent, u64, u64)>,
-) -> Result<(Vec<ManifestEntry>, u64, u64)> {
+) -> Result<(Vec<ManifestEntry>, u64, u64, Vec<String>)> {
+    let mut vanished = Vec::new();
     let mut entries = Vec::new();
     let (mut size, mut new_bytes) = (0u64, 0u64);
     let rel_of = |path: &Path| {
@@ -388,8 +417,25 @@ fn walk(
         // The game's own files: not into them at all.
         .filter_entry(|e| !super::left_out(&rel_of(e.path()), skip))
     {
-        let entry =
-            entry.map_err(|e| Error::Other(format!("couldn't read the server's files: {e}")))?;
+        // Gone between listing its folder and reading it (a log rotated meanwhile): left
+        // out, and said so, rather than failing the whole backup.
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e)
+                if e.io_error()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                if let Some(path) = e.path() {
+                    vanished.push(rel_of(path));
+                }
+                continue;
+            }
+            Err(e) => {
+                return Err(Error::Other(format!(
+                    "couldn't read the server's files: {e}"
+                )));
+            }
+        };
         let rel = entry
             .path()
             .strip_prefix(source)
@@ -410,9 +456,17 @@ fn walk(
         if !file_type.is_dir() && !file_type.is_file() {
             continue; // links, sockets, pipes
         }
-        let meta = entry
-            .metadata()
-            .map_err(|e| Error::Other(format!("couldn't read {rel_name}: {e}")))?;
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(e)
+                if e.io_error()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                vanished.push(rel_name);
+                continue;
+            }
+            Err(e) => return Err(Error::Other(format!("couldn't read {rel_name}: {e}"))),
+        };
         if file_type.is_dir() {
             entries.push(ManifestEntry {
                 path: rel_name,
@@ -425,7 +479,14 @@ fn walk(
             });
             continue;
         }
-        let (content, file_size, added) = store(&rel_name, entry.path(), &meta)?;
+        let (content, file_size, added) = match store(&rel_name, entry.path(), &meta) {
+            Ok(stored) => stored,
+            Err(e) if is_gone(&e) => {
+                vanished.push(rel_name);
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         new_bytes += added;
         size += file_size;
         let (sha256, chunks) = match content {
@@ -443,7 +504,10 @@ fn walk(
             chunks,
         });
     }
-    Ok((entries, size, new_bytes))
+    if !vanished.is_empty() {
+        tracing::warn!("left out of the backup, gone while it was made: {vanished:?}");
+    }
+    Ok((entries, size, new_bytes, vanished))
 }
 
 /// Names the snapshot and writes its manifest.
@@ -496,6 +560,7 @@ fn finish(
         legacy: false,
         label,
         databases,
+        vanished: Vec::new(),
     })
 }
 
@@ -511,7 +576,7 @@ pub(crate) fn snapshot_v1(
     let objects = super::objects_dir(paths, id);
     std::fs::create_dir_all(snapshots_dir(paths, id)).unwrap();
     std::fs::create_dir_all(&objects).unwrap();
-    let (entries, size, new_bytes) = walk(source, &[], |_, path, _| {
+    let (entries, size, new_bytes, _) = walk(source, &[], |_, path, _| {
         use sha2::{Digest, Sha256};
         let data = std::fs::read(path).map_err(Error::io("read", path))?;
         let hash = hex::encode(Sha256::digest(&data));
@@ -541,6 +606,12 @@ pub(crate) fn snapshot_v1(
 /// Deletes the automatic backups `keep` doesn't keep. Manual backups always stay.
 /// Returns the names deleted.
 pub(crate) fn prune(paths: &Paths, id: &str, keep: &Retention) -> Vec<String> {
+    // Rules that keep nothing (`keep = 0` from an old or hand-edited config) would delete
+    // every automatic backup, the one just made too: those mean "don't prune".
+    if super::retention::keeps_nothing(keep) {
+        tracing::warn!("{id}'s backup settings keep no automatic backups; none were deleted");
+        return Vec::new();
+    }
     let backups = list(paths, id);
     let kept = super::retention::keep(
         backups

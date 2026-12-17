@@ -21,12 +21,15 @@ function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
   return <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
 }
 
+// A plain dim, no backdrop blur: WebKit without GPU compositing (WebKitGTK on many Linux
+// desktops, headless test browsers) redraws a blurred full-window layer on every frame,
+// down to about one frame a second, which makes every open dialog stutter.
 function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) {
   return (
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/35 transition-opacity duration-200 ease-out supports-backdrop-filter:backdrop-blur-[2px] data-starting-style:opacity-0 data-ending-style:opacity-0 data-ending-style:duration-150 dark:bg-black/60",
+        "fixed inset-0 isolate z-50 bg-black/35 transition-opacity duration-200 ease-out data-starting-style:opacity-0 data-ending-style:opacity-0 data-ending-style:duration-150 dark:bg-black/60",
         className,
       )}
       {...props}

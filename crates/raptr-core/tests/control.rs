@@ -392,6 +392,47 @@ fn managing_a_server() {
     assert_eq!(set["name"], "Renamed");
     assert_eq!(set["autostart"], true);
     assert_eq!(set["backup_every_hours"], Value::Null);
+    // How often it backs up is its "Automatic backup" schedule: one, changed in place,
+    // and what the Backups tab shows.
+    let backup_schedules = |client: &mut Client| {
+        client
+            .call("schedules_list", json!({ "id": id }))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["name"] == "Automatic backup")
+            .count()
+    };
+    for hours in [6, 6, 12] {
+        let set = client
+            .call(
+                "server_settings_set",
+                json!({ "id": id, "backup_every_hours": hours }),
+            )
+            .unwrap();
+        assert_eq!(set["backup_every_hours"], hours);
+        assert_eq!(backup_schedules(&mut client), 1);
+        let overview = client
+            .call("backups_overview", json!({ "id": id }))
+            .unwrap();
+        assert_eq!(overview["every_hours"], hours);
+        assert!(overview["next"].is_string(), "{overview}");
+    }
+    let set = client
+        .call(
+            "server_settings_set",
+            json!({ "id": id, "backup_every_hours": 0, "backups_keep": 4 }),
+        )
+        .unwrap();
+    assert_eq!(set["backup_every_hours"], Value::Null);
+    assert_eq!(set["backups_keep"], 4);
+    assert_eq!(backup_schedules(&mut client), 0);
+    let overview = client
+        .call("backups_overview", json!({ "id": id }))
+        .unwrap();
+    assert_eq!(overview["every_hours"], Value::Null);
+    assert_eq!(overview["keep"]["last"], 4);
     let got = client.call("server_settings", json!({ "id": id })).unwrap();
     assert_eq!(got["name"], "Renamed");
     let err = client

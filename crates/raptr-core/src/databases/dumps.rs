@@ -54,9 +54,11 @@ pub(crate) fn password_key(database: &str) -> String {
 fn temp_dir(paths: &Paths, host: &str) -> PathBuf {
     let mut bytes = [0u8; 6];
     getrandom::fill(&mut bytes).expect("the system has a random number source");
-    paths
-        .temp()
-        .join(format!("db-{host}-{}", hex::encode(bytes)))
+    paths.temp().join(format!(
+        "db-{}-{host}-{}",
+        std::process::id(),
+        hex::encode(bytes)
+    ))
 }
 
 /// Takes a dump of the running `host` into the backup store. The caller holds the host's

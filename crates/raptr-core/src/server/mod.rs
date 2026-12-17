@@ -647,9 +647,11 @@ impl Entry {
     }
 }
 
-/// At startup: removes unpacked imports, world uploads and backups' database dumps
-/// (`tmp/import-<pid>…`, `tmp/world-upload-<pid>-…`, `tmp/backup-<pid>-…`) left behind
-/// when Raptr quit or an install was stopped.
+/// At startup: removes unpacked imports, world uploads, backups' and database hosts'
+/// dumps and blueprint defaults (`tmp/import-<pid>…`, `tmp/world-upload-<pid>-…`,
+/// `tmp/backup-<pid>-…`, `tmp/db-<pid>-…`, `tmp/defaults-<pid>-…`) left behind when Raptr
+/// quit or an install was stopped. In the servers' folders, a restore that never got to
+/// change anything and half-finished downloads from a URL go too (in the background).
 /// Ones whose process still runs (another Raptr on the same data folder) are kept.
 /// Half-unpacked downloads (`tmp/java-*-extract`, `runtimes/java/.java-*-extract`,
 /// `tmp/extract-*`), half-finished downloads and uploads (`*.part`) and staged uploads
@@ -683,7 +685,7 @@ fn remove_stale_staging(paths: &Paths) {
             };
             continue;
         }
-        let Some(rest) = ["import-", "world-upload-", "backup-"]
+        let Some(rest) = ["import-", "world-upload-", "backup-", "db-", "defaults-"]
             .iter()
             .find_map(|prefix| name.strip_prefix(prefix))
         else {
@@ -695,6 +697,39 @@ fn remove_stale_staging(paths: &Paths) {
         }
         if is_dir {
             let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    // A restore that stopped before it changed anything (nothing restores yet: this
+    // runs before the engine takes requests).
+    let folders: Vec<std::path::PathBuf> = std::fs::read_dir(paths.servers())
+        .map(|entries| entries.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    for folder in &folders {
+        let _ = std::fs::remove_dir_all(folder.join(crate::storage::backup::RESTORE_STAGING));
+    }
+    let _ = std::thread::Builder::new()
+        .name("raptr-cleanup".into())
+        .spawn(move || remove_stale_downloads(&folders));
+}
+
+/// `.raptr-download-<time>-<pid>` files in the servers' folders whose process is gone
+/// (a download from a URL cut short).
+fn remove_stale_downloads(folders: &[std::path::PathBuf]) {
+    for folder in folders {
+        for entry in walkdir::WalkDir::new(folder)
+            .min_depth(1)
+            .max_depth(8)
+            .into_iter()
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy();
+            let Some(rest) = name.strip_prefix(".raptr-download-") else {
+                continue;
+            };
+            let pid = rest.rsplit('-').next().and_then(|p| p.parse::<u32>().ok());
+            if entry.file_type().is_file() && !pid.is_some_and(process_exists) {
+                let _ = std::fs::remove_file(entry.path());
+            }
         }
     }
 }

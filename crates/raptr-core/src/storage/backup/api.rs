@@ -143,7 +143,7 @@ pub(crate) async fn ensure_local(
     inner.say(id, format!("Downloading the backup from {}…", saved.name));
     let lock = copy::repo_lock(&inner.paths, id, &dest);
     let _lock = lock.lock().await;
-    let repo = saved.repo(id)?;
+    let repo = saved.repo(&inner.paths, id)?;
     let result = sync::download(&inner.paths, id, &repo, name, true).await;
     match &result {
         Ok(_) => inner.say(id, format!("Downloaded the backup from {}.", saved.name)),
@@ -163,7 +163,7 @@ async fn manifest_for_browsing(inner: &Arc<Inner>, id: &str, name: &str) -> Resu
         return Ok(manifest);
     }
     let saved = destinations::find(&inner.paths, &dest)?;
-    let repo = saved.repo(id)?;
+    let repo = saved.repo(&inner.paths, id)?;
     let manifest = sync::download(&inner.paths, id, &repo, name, false).await?;
     if let Some(folder) = cached.parent()
         && std::fs::create_dir_all(folder).is_ok()
@@ -238,27 +238,15 @@ fn children(server: &Path, entries: Vec<super::BackupEntry>, folder: &str) -> Ve
     files
 }
 
-/// Every N hours and when next, from the server's enabled schedules with a backup step.
-/// Daily, monthly and cron schedules count as every 24 hours; one-off and event-triggered
-/// ones (start, crash, empty) don't repeat on a clock, so they give no interval.
+/// Every N hours and when next, from the server's enabled backup-only schedules (see
+/// [`crate::schedules::backup_every_hours`]): what the "every N hours" setting sets.
 fn schedule_of(config: &crate::ServerConfig) -> (Option<u32>, Option<String>) {
-    use crate::schedules::{Step, When};
     let now = Local::now().naive_local();
-    let backups: Vec<_> = config
+    let every = crate::schedules::backup_every_hours(&config.schedules);
+    let next = config
         .schedules
         .iter()
-        .filter(|s| s.enabled && s.steps.contains(&Step::Backup))
-        .collect();
-    let every = backups
-        .iter()
-        .filter_map(|s| match &s.when {
-            When::Every { minutes, .. } => Some(minutes.div_ceil(60).max(1)),
-            When::Daily { .. } | When::Monthly { .. } | When::Cron { .. } => Some(24),
-            When::Once { .. } | When::Started | When::Crashed | When::Empty { .. } => None,
-        })
-        .min();
-    let next = backups
-        .iter()
+        .filter(|s| s.enabled && s.is_backup())
         .filter_map(|s| s.next_run(now))
         .min()
         .and_then(|t| Local.from_local_datetime(&t).earliest())
@@ -465,22 +453,35 @@ async fn delete_destination(inner: &Arc<Inner>, dest: &str, delete_backups: bool
         }
     }
     if delete_backups {
+        // Only this computer's: another computer sharing the destination keeps its own.
         let store = saved.store()?;
         let key = saved.key()?;
-        for folder in store.folders("").await? {
+        let machine = super::remote::repo::machine_id(&inner.paths)?;
+        for server in store.folders(&machine).await? {
             if !store
-                .exists(&format!("{folder}/{}", super::remote::repo::REPO_FILE))
+                .exists(&format!(
+                    "{machine}/{server}/{}",
+                    super::remote::repo::REPO_FILE
+                ))
                 .await?
             {
                 continue;
             }
-            let lock = copy::repo_lock(&inner.paths, &folder, dest);
+            let lock = copy::repo_lock(&inner.paths, &server, dest);
             let _lock = lock.lock().await;
-            super::remote::repo::Repo::new(store.clone(), &folder, key.clone())
+            super::remote::repo::Repo::new(store.clone(), &machine, &server, key.clone())
                 .delete_all()
                 .await?;
         }
-        store.delete(super::remote::crypto::KEY_FILE).await?;
+        // The password's key file stays while another computer's backups need it.
+        let others = store
+            .folders("")
+            .await?
+            .into_iter()
+            .any(|f| f != machine && super::remote::repo::is_machine_id(&f));
+        if !others {
+            store.delete(super::remote::crypto::KEY_FILE).await?;
+        }
     }
     destinations::update(&inner.paths, |all| {
         all.retain(|d| d.id != dest);

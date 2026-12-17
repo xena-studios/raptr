@@ -20,6 +20,44 @@ describe("the fake engine", () => {
     expect(kuma.diagnosis?.title).toMatch(/port/);
   });
 
+  it("keeps the backup frequency as one schedule, like the engine", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    const backupSchedules = async (id: string) =>
+      (await raptr.call("schedules_list", { id })).filter((s) =>
+        /^(Automatic|Daily) backup$/.test(s.name),
+      );
+    // A Minecraft server starts with one every 6 hours; Valheim has none.
+    expect((await raptr.call("backups_overview", { id: "smp" })).every_hours).toBe(6);
+    expect((await raptr.call("server_settings", { id: "smp" })).backup_every_hours).toBe(6);
+    expect((await raptr.call("backups_overview", { id: "valheim" })).every_hours).toBeNull();
+
+    for (const hours of [12, 12, 24]) {
+      const set = await raptr.call("server_settings_set", {
+        id: "valheim",
+        backup_every_hours: hours,
+      });
+      expect(set.backup_every_hours).toBe(hours);
+      expect(await backupSchedules("valheim")).toHaveLength(1);
+      const overview = await raptr.call("backups_overview", { id: "valheim" });
+      expect(overview.every_hours).toBe(hours);
+      expect(overview.next).not.toBeNull();
+    }
+    expect((await backupSchedules("valheim"))[0]?.name).toBe("Daily backup");
+
+    const off = await raptr.call("server_settings_set", {
+      id: "valheim",
+      backup_every_hours: 0,
+      backups_keep: 3,
+    });
+    expect(off.backup_every_hours).toBeNull();
+    expect(off.backups_keep).toBe(3);
+    expect(await backupSchedules("valheim")).toHaveLength(0);
+    const overview = await raptr.call("backups_overview", { id: "valheim" });
+    expect(overview.every_hours).toBeNull();
+    expect(overview.keep.last).toBe(3);
+  });
+
   it("starts a server and streams its state and console", async () => {
     engine = new FakeEngine({ speed: 0 });
     const raptr = new RaptrClient(engine);

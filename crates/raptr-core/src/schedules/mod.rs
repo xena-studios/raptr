@@ -907,6 +907,73 @@ pub fn automatic_backup(hours: u32) -> Schedule {
     }
 }
 
+/// A plain automatic backup: only a backup, every so many minutes. What the "every N
+/// hours" setting makes, changes and removes.
+fn is_plain_backup(s: &Schedule) -> bool {
+    s.steps == [Step::Backup] && matches!(s.when, When::Every { .. })
+}
+
+/// How often the server backs up by itself, in hours (rounded up), from its enabled
+/// backup-only schedules: what the Backups tab and Settings show. A schedule at set times
+/// counts as daily. `None` is off.
+pub fn backup_every_hours(schedules: &[Schedule]) -> Option<u32> {
+    schedules
+        .iter()
+        .filter(|s| s.enabled && s.is_backup())
+        .filter_map(|s| match &s.when {
+            When::Every { minutes, .. } => Some(minutes.div_ceil(60).max(1)),
+            When::Daily { .. } | When::Monthly { .. } | When::Cron { .. } => Some(24),
+            When::Once { .. } | When::Started | When::Crashed | When::Empty { .. } => None,
+        })
+        .min()
+}
+
+/// Sets how often the server backs up by itself: one "Automatic backup" schedule every
+/// `hours` (1 to 24), or none for `None` or 0. An existing one is changed rather than
+/// another added, extra ones are removed, and other backup-only schedules are turned off
+/// so [`backup_every_hours`] reads back what was set. True when something changed.
+pub(crate) fn set_backup_every(schedules: &mut Vec<Schedule>, hours: Option<u32>) -> bool {
+    let hours = hours.filter(|h| *h > 0).map(|h| h.min(24));
+    let before = schedules.clone();
+    let mut kept = false;
+    schedules.retain_mut(|s| {
+        if is_plain_backup(s) {
+            let Some(h) = hours.filter(|_| !kept) else {
+                return false;
+            };
+            kept = true;
+            let fresh = automatic_backup(h);
+            if s.when != fresh.when {
+                s.when = fresh.when;
+                // The names Raptr gives it follow the frequency; one of the user's stays.
+                if matches!(s.name.as_str(), "Automatic backup" | "Daily backup") {
+                    s.name = backup_name(h).into();
+                }
+            }
+            s.enabled = true;
+        } else if s.is_backup() {
+            s.enabled = false;
+        }
+        true
+    });
+    if let (Some(h), false) = (hours, kept) {
+        schedules.push(Schedule {
+            id: new_id(),
+            name: backup_name(h).into(),
+            ..automatic_backup(h)
+        });
+    }
+    *schedules != before
+}
+
+fn backup_name(hours: u32) -> &'static str {
+    if hours >= 24 {
+        "Daily backup"
+    } else {
+        "Automatic backup"
+    }
+}
+
 /// "Daily restart" at `time` ("HH:MM"): backs up and restarts. With `warn` (games that
 /// can announce), it first warns players and waits 5 minutes.
 pub fn daily_restart(time: &str, warn: bool) -> Schedule {
@@ -1109,7 +1176,10 @@ pub(crate) fn migrate_legacy(config: &mut crate::ServerConfig) -> bool {
             ..daily_restart(&time, config.recipe.contains("minecraft"))
         });
     }
-    if let Some(hours) = every_hours.filter(|h| *h > 0) {
+    // Never a second one beside one already there.
+    if let Some(hours) = every_hours.filter(|h| *h > 0)
+        && !config.schedules.iter().any(is_plain_backup)
+    {
         config.schedules.push(Schedule {
             id: new_id(),
             ..automatic_backup(hours)
@@ -1270,6 +1340,15 @@ impl crate::Core {
             .subject(removed.name.as_str()),
         );
         Ok(())
+    }
+
+    /// Sets how often the server backs up by itself (its "Automatic backup" schedule):
+    /// every `hours` (1 to 24), or off for `None` or 0. See [`set_backup_every`].
+    pub fn set_backup_every_hours(&self, id: &str, hours: Option<u32>) -> Result<()> {
+        self.inner.modify_config(id, |config| {
+            set_backup_every(&mut config.schedules, hours);
+            Ok(())
+        })
     }
 
     /// Runs a schedule now, whatever its time and whether the server runs. Returns at
