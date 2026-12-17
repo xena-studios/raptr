@@ -1,0 +1,9 @@
+# Raptr: how to report a security vulnerability (RFC 9116).
+# Covers the Raptr app, the raptr command, Raptr Cloud (cloud.raptr.dev) and raptr.dev.
+Contact: mailto:security@raptr.dev
+Contact: https://github.com/xena-studios/raptr/security/advisories/new
+Expires: 2027-12-17T00:00:00.000Z
+Policy: https://github.com/xena-studios/raptr/blob/main/SECURITY.md
+Acknowledgments: https://github.com/xena-studios/raptr/security/advisories
+Preferred-Languages: en
+Canonical: https://raptr.dev/.well-known/security.txt

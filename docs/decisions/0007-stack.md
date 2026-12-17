@@ -1,6 +1,6 @@
 # 0007: Stack: Rust for everything that runs servers, one React UI for every screen
 
-Status: accepted (2026-12-07)
+Status: accepted (2026-12-07); what changed while building is in the note at the end
 
 ## Context
 Raptr runs on desktop (macOS, Windows, Linux), later on the web and phones, and must be
@@ -55,8 +55,9 @@ the last few megabytes, as long as the desktop stays light.
   fed by `subscribe` for what changes on its own. Console lines skip React and go straight
   into xterm.js. No other state library.
 - Tailwind CSS v4 + shadcn/ui on Base UI, themed from `@raptr/tokens`.
-- xterm.js (WebGL, falling back to the DOM renderer by itself), CodeMirror 6, uPlot,
-  TanStack Virtual.
+- xterm.js (WebGL, falling back to the DOM renderer by itself), Monaco for the file and
+  SQL editors (CodeMirror 6 was planned; see the note at the end); uPlot and TanStack
+  Virtual were planned but haven't been needed.
 - Fonts: Hanken Grotesk and JetBrains Mono, Latin and Latin Extended only; everything a
   machine says is in JetBrains Mono, so it looks the same in every web view.
 - Mobile-first components (44 px targets, bottom navigation on narrow screens), so the
@@ -95,3 +96,13 @@ short-lived ed25519 tokens verified by the engine, Zod, Vitest, wrangler.
   its own number after measuring WebView2 (often 80–120 MB on its own).
 - Console flood (10,000 lines/s): the window stays responsive; nothing grows unbounded.
 - Cold start to an interactive window: **≤ 1 s** on a recent Mac.
+
+## As built (note, 2026-12-17)
+- **Monaco, not CodeMirror 6**, for the file editor and the database editor. It loads as
+  its own chunk with its workers when an editor opens ([PERFORMANCE.md](../PERFORMANCE.md)).
+  uPlot and TanStack Virtual haven't been needed so far.
+- **Raptr Cloud** is Workers + Hono with D1 and one Durable Object per machine, as
+  planned, but with plain SQL and small validators instead of Drizzle and Zod, and
+  without R2, Queues or Turnstile. Passkeys use `@simplewebauthn/server`; link tokens are
+  Ed25519, as planned. See [the Link protocol](../link-protocol.md), "Decisions".
+- **Web and phone** shipped in 0.1 (the "release 2" above), as the installable web app.

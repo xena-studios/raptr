@@ -22,12 +22,12 @@ app. See [0006 Naming](decisions/0006-naming.md).
 | `crates/raptr-core` | `raptr-fake-server` (tests only, `src/bin/fake_server.rs`) | The engine. No UI code: servers on disk, downloads, processes and containers, backups, schedules, the control API, Raptr's own updates and crash reports. |
 | `crates/raptr-cli` | `raptr` | `raptr serve` (the engine headless), `raptr mcp` (the MCP server for AI tools), and every other command: a client of the owner when one runs, else the engine in-process. |
 | `crates/raptr-desktop` | `raptr-desktop` | The Tauri 2 shell: owns a `Core`, the tray / menu-bar icon and the control socket, and serves `rpc` and `subscribe` to the web view ([0007](decisions/0007-stack.md)). Ships as `Raptr.app` / Raptr for Windows and Linux, with `raptr` bundled. |
+| `crates/raptr-relay` | `raptr-relay` | Our own game relay for `name.raptr.games` addresses (after 1.0; a placeholder today). Separate from Raptr Cloud by design ([0002](decisions/0002-link-and-tunnel.md)). |
 
-| `crates/raptr-relay` | `raptr-relay` | The game relay for `name.raptr.games` addresses (release 3; a placeholder today). Separate from Raptr Cloud by design ([0002](decisions/0002-link-and-tunnel.md)). |
-
-Raptr Cloud (`cloud.raptr.dev`) is a Cloudflare Worker in `web/apps/cloud`: passkey accounts,
-pairing, and a per-machine Durable Object relaying end-to-end encrypted sessions between
-clients and engines. Its wire contract is [the Link protocol](link-protocol.md).
+Raptr Cloud (`cloud.raptr.dev`) is a Cloudflare Worker in `web/apps/cloud`: accounts
+(email, with GitHub, Google and Discord, and passkeys and authenticator apps as second
+factors), teams, pairing, and a per-machine Durable Object relaying end-to-end encrypted
+sessions between clients and engines. Its wire contract is [the Link protocol](link-protocol.md).
 The UI is the React app in `web/apps/app`; it reaches the engine only through
 `@raptr/protocol` (see [The desktop app](#the-desktop-app)).
 
@@ -57,7 +57,7 @@ the `raptr` command, and Windows and macOS file names ignore case.
 | Module | What lives there |
 |---|---|
 | `main.rs` | Argument parsing, the usage text, and which commands go to the owner. |
-| `commands/` | One module per group: `serve`, `run`, `remote` (status/start/stop/send/console, and list/create/import, through the owner), `create` (recipes, library, presets, import, modpacks), `game` (players and worlds), `addons`, `schedules`, `share`, `tools`. |
+| `commands/` | One module per group: `serve`, `run`, `remote` (status/start/stop/send/console, and list/create/import, through the owner), `create` (recipes, library, presets, import, modpacks), `game` (players and worlds), `addons`, `schedules`, `share`, `tools`, `egg` (import, export, check), `db` (databases), `blueprint`, `machines` (SSH machines), `proxy` (`raptr proxy` for SSH), `link` (Raptr Cloud), `update` (`raptr update`). |
 | `mcp/` | `raptr mcp`: the stdio MCP protocol and launching an owner (`mod.rs`), the tool table and reply summaries (`tools.rs`). |
 
 ### The desktop app
@@ -68,7 +68,7 @@ The shell, the protocol and the screens are done ([roadmap](ROADMAP.md), phases 
 | Where | What lives there |
 |---|---|
 | `crates/raptr-desktop` | `main.rs` (startup, owning the data folder, quitting, logs), `engine.rs` (the `rpc`, `subscribe` and `unsubscribe` commands, each for a machine: `local` goes to `control::Server::call` and `events`, another to `remote.rs`), `remote.rs` (one connection per other machine: `ssh … raptr proxy`, or a Raptr Cloud session run by `cloud.rs`), `cloud.rs` (Raptr Cloud: the sign-in and device key in `cloud.toml`, its HTTP API, the device-code sign-in, and each Cloud machine's end-to-end encrypted session), `machine_cmds.rs` (connection states, `~/.ssh/config` hosts, a terminal on a machine, saving downloads), `window.rs` (made on demand, destroyed on close), `tray.rs`, `notify.rs`, `tauri.conf.json` and `capabilities/` (what the web view may call). No app logic. |
-| `web/apps/app` | The React app: `routes/` (pages), `features/` (one folder per server tab: console, files, backups, …), `components/` (shadcn/ui, restyled), `lib/` (stores, formatting). The same app is the web and phone app at `cloud.raptr.dev` (`build:web`, below), served by Raptr Cloud's Worker. |
+| `web/apps/app` | The React app: `routes/` (pages; `routes/server/` has a file or folder per server tab: console, files, backups, …), `components/` (shadcn/ui, restyled), `lib/` (the clients, queries, live stores, formatting). The same app is the web and phone app at `cloud.raptr.dev` (`build:web`, below), served by Raptr Cloud's Worker. |
 | `web/packages/protocol` | `protocol.json` (every method's JSON Schema, written by the engine's tests) and the TypeScript generated from it (never edited by hand), the typed client, and the transports: `tauri`, `fake` (an in-browser engine, machines and Raptr Cloud for UI work and tests) and `websocket` (`CloudSession`, through Raptr Cloud). `cloud.ts` is the Cloud HTTP API's client and shapes; `link/` is the Link wire's crypto (base64url, Ed25519, the end-to-end encryption), shared with `web/apps/cloud`. |
 | `web/packages/tokens` | The design tokens, shared with the site. |
 
@@ -136,8 +136,9 @@ from the desktop app and from the web app.
   fallback) from the same origin as the API (`VITE_RAPTR_CLOUD_URL`, default
   `https://cloud.raptr.dev`), so its strict CSP's `connect-src` is `'self'` and that
   origin's WebSocket, as a `<meta>` and in `_headers`; the `/signin`, `/pair?code=`,
-  `/device?code=` and `/invite/<token>` pages; and a PWA manifest,
-  icons and a service worker (`src/sw.js`) that caches the shell only. Phones get the
+  `/device?code=` and `/invite#token=` pages (old `/invite/<token>` links still open); and
+  a PWA manifest, icons and a service worker (`src/sw.js`) that precaches the shell (the
+  entry script, stylesheet and fonts), so it opens offline, and leaves the API alone. Phones get the
   sidebar as a drawer. `?web` shows it in dev mode against the made-up Cloud
   (`FakeCloud`, whose relay runs the real handshake), as e2e does.
 
@@ -357,8 +358,8 @@ clear message, rather than showing no servers.
 - **A provider.** A module in `catalog/providers/` with `versions` and `resolve`
   functions, a `ProviderKind` variant in `catalog/recipe.rs`, and match arms in
   `catalog/providers/mod.rs`.
-- **A server tab.** A folder in `web/apps/app/src/features/` and a route in
-  `src/routes/`. It reads and writes through `@raptr/protocol`; if it needs something
+- **A server tab.** A file (or folder) in `web/apps/app/src/routes/server/` and an entry
+  in `routes/server/tabs.tsx`. It reads and writes through `@raptr/protocol`; if it needs something
   the protocol lacks, add a method first (below), then use it.
 - **A protocol method** (for the app, the CLI and MCP). Its parameter and result types in
   `crates/raptr-core/src/protocol/types.rs` (field docs are what AI tools read), an entry

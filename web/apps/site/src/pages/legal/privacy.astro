@@ -38,7 +38,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   description="What the Raptr app, raptr.dev and Raptr Cloud collect, why, who sees it, how long it's kept, and your rights. The app has no telemetry; Raptr Cloud is end-to-end encrypted."
   heading="Privacy Policy"
   lede="The Raptr app collects nothing about you. Raptr Cloud, which is optional, keeps only what it needs to sign you in and connect you to your machines, and it can't read what you do on them."
-  updated="2026-12-15"
+  updated="2026-12-17"
   toc={toc}
 >
   <Fragment slot="summary">
@@ -93,38 +93,118 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
     computer. If Raptr crashes, it writes a crash report to that folder and offers to copy it for you; it never sends one
     anywhere.
   </p>
-  <p>To do what you ask, the software connects to other services. Each has its own privacy policy, and we don't receive what you send them:</p>
-  <ul>
-    <li>
-      <strong>GitHub</strong>, to check for and download Raptr updates (from GitHub Releases). You can turn update checks off in
-      Settings. Like any web request, this tells GitHub your IP address.
-    </li>
-    <li>
-      <strong>Game and software downloads</strong> when you make, update or add to a server: for example Mojang, PaperMC, Fabric,
-      Forge, NeoForge, Modrinth, Thunderstore, uMod, Steam (SteamCMD, signed in anonymously), Eclipse Temurin (Java) and container
-      registries such as GitHub's.
-    </li>
-    <li>
-      <strong>playit.gg</strong>, only when you turn on Share online and link your own playit.gg account. playit.gg then carries
-      your players' traffic.
-    </li>
-    <li><strong>mclo.gs</strong>, only when you choose to share a server log.</li>
-    <li>
-      <strong>Address lookups</strong> (ipify, icanhazip, ifconfig.me or Cloudflare's 1.1.1.1), when Raptr needs your network's
-      internet address, for example for a connection test. They see only a bare request from your IP address.
-    </li>
-    <li><strong>Your router</strong> (UPnP), only when you ask Raptr to open a port or test the connection.</li>
-    <li><strong>Webhooks</strong> that you set up yourself, for alerts.</li>
-    <li>
-      <strong>Machines you add over SSH</strong>, which Raptr reaches directly with your own SSH keys. Nothing goes through us.
-    </li>
-    <li>
-      <strong>AI tools you connect</strong> with <code>raptr mcp</code> (for example Claude Code, Codex, Gemini CLI or Cursor). They
-      run under their own terms. Raptr answers their requests on your computer; what they send to their providers is between you
-      and them.
-    </li>
-    <li><strong>Raptr Cloud</strong>, only if you sign in to it or link a machine to it. The rest of this policy describes it.</li>
-  </ul>
+  <p>
+    To do what you ask, the software connects to other services, directly from your computer (or from the machine a server
+    runs on). Each has its own privacy policy, and we don't receive what you send them. Like any web request, each of these
+    tells the service your IP address.
+  </p>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Services the software contacts">
+    <table>
+      <thead>
+        <tr><th scope="col">Service</th><th scope="col">When</th><th scope="col">What it receives</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>GitHub</strong> (github.com, api.github.com)</td>
+          <td>
+            Checking for and downloading Raptr updates: the app when it starts and twice a day while it runs,
+            <code>raptr serve</code> once a day, and <code>raptr update</code> or <code>install.sh</code> when you run them. Update checks can be turned
+            off in Settings → General. Also when a blueprint uses a GitHub repository or release, and when Raptr downloads the
+            playit.gg agent.
+          </td>
+          <td>Which release or file is asked for, and your Raptr version in the user agent</td>
+        </tr>
+        <tr>
+          <td><strong>Game and software downloads</strong>: Mojang and minecraft.net, PaperMC, Purpur, Fabric, Forge, NeoForge, GeyserMC, Eclipse Temurin (Adoptium), SteamCMD (signed in anonymously), container registries such as GitHub's and Docker Hub</td>
+          <td>When you make, update or reinstall a server, or Raptr needs a Java runtime or a container image (database hosts included)</td>
+          <td>Which game, version, file or image is asked for</td>
+        </tr>
+        <tr>
+          <td><strong>Add-on and mod sites</strong>: Modrinth, Hangar, Thunderstore, uMod</td>
+          <td>When you search for, install or update add-ons, mods or modpacks, or a blueprint names them</td>
+          <td>What you search for, and which add-ons and versions are asked for</td>
+        </tr>
+        <tr>
+          <td><strong>Steam</strong> (api.steampowered.com, api.steamcmd.net)</td>
+          <td>When you add Steam Workshop items to a server, and when Raptr checks whether a Steam server has an update</td>
+          <td>The Workshop item ids, or the game's Steam app id and branch</td>
+        </tr>
+        <tr>
+          <td><strong>Mojang</strong> (api.mojang.com)</td>
+          <td>
+            When you add a player to a Minecraft server's whitelist, operators or bans (including the players you name when you
+            make a server) while the server is stopped and checks accounts
+          </td>
+          <td>The player's Minecraft name</td>
+        </tr>
+        <tr>
+          <td><strong>mc-heads.net</strong></td>
+          <td>When Raptr shows a Minecraft server's players, to show each one's picture</td>
+          <td>The player's Minecraft name</td>
+        </tr>
+        <tr>
+          <td><strong>Address lookups</strong>: ipify (api.ipify.org), icanhazip, ifconfig.me, Cloudflare (1.1.1.1)</td>
+          <td>
+            When Raptr needs your network's internet address: for a database you open to the internet (on by default; turn off
+            “Look up this network's internet address” in Settings → General), for a connection check you run, and when you
+            set up your own domain for a server
+          </td>
+          <td>A bare request, with nothing about you or your computer</td>
+        </tr>
+        <tr>
+          <td><strong>mcsrvstat.us</strong> (api.mcsrvstat.us)</td>
+          <td>When you run a connection check on a Minecraft server, to test whether players on the internet can reach it</td>
+          <td>Your network's internet address and the server's port</td>
+        </tr>
+        <tr>
+          <td><strong>mclo.gs</strong></td>
+          <td>Only when you choose to share a server's log</td>
+          <td>The end of the server's log, which becomes readable by anyone with the link</td>
+        </tr>
+        <tr>
+          <td><strong>playit.gg</strong></td>
+          <td>Only when you turn on Share online and link your own playit.gg account</td>
+          <td>What playit.gg needs to set up your tunnel; it then carries your players' traffic</td>
+        </tr>
+        <tr>
+          <td><strong>Backup destinations</strong> you set up: S3-compatible storage such as AWS S3, Backblaze B2, Cloudflare R2, Wasabi or MinIO</td>
+          <td>When Raptr copies backups there, prunes old ones, or restores from them</td>
+          <td>
+            Your backups, with your server's files and worlds, under your own account there. With a password set, they're
+            encrypted before they leave your computer.
+          </td>
+        </tr>
+        <tr>
+          <td><strong>Webhooks</strong> you set up, for alerts (such as Discord)</td>
+          <td>When something you asked to be alerted about happens</td>
+          <td>The alert: the server's name and what happened</td>
+        </tr>
+        <tr>
+          <td><strong>Your router</strong> (UPnP)</td>
+          <td>When Raptr opens a port for you, or checks your network or a domain</td>
+          <td>The ports to open. This stays on your network.</td>
+        </tr>
+        <tr>
+          <td><strong>Machines you add over SSH</strong></td>
+          <td>When you use them</td>
+          <td>Raptr reaches them directly with your own SSH keys. Nothing goes through us.</td>
+        </tr>
+        <tr>
+          <td><strong>AI tools you connect</strong> with <code>raptr mcp</code> (for example Claude Code, Codex, Gemini CLI or Cursor)</td>
+          <td>When you ask them about your servers</td>
+          <td>
+            What they ask Raptr for, answered on your computer. They run under their own terms; what they send to their
+            providers is between you and them.
+          </td>
+        </tr>
+        <tr>
+          <td><strong>Raptr Cloud</strong></td>
+          <td>Only if you sign in to it or link a machine to it</td>
+          <td>Described in the rest of this policy</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
 
   <h2 id="website">{n("website")}</h2>
   <ul>
@@ -356,12 +436,23 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
       <tbody>
         <tr><td>Account, profile picture, connected accounts, passkeys, authenticator app</td><td>Until you remove them or delete your account</td></tr>
         <tr><td>Browser sessions</td><td>30 days, or until you sign out or remove the device</td></tr>
-        <tr><td>Devices</td><td>Until you remove them; a record that a device was removed stays with your account</td></tr>
+        <tr><td>Devices, including desktop apps you've signed in</td><td>Until you remove them; a record that a device was removed stays with your account</td></tr>
         <tr><td>Sign-in links</td><td>15 minutes</td></tr>
         <tr><td>Codes for linking a machine, and for signing in the app (with the IP address and rough location it came from)</td><td>10 minutes, then deleted within the hour</td></tr>
-        <tr><td>Rate-limit counters, by IP address</td><td>About 2 hours</td></tr>
+        <tr><td>Rate-limit counters keyed by an IP address or network</td><td>Under 2 hours</td></tr>
+        <tr>
+          <td>Daily counters keyed by an account, an organisation or a hashed email address (invites, emails sent)</td>
+          <td>Up to about 25 hours</td>
+        </tr>
         <tr><td>Audit log, with shortened IP addresses</td><td>90 days</td></tr>
         <tr><td>Invite links</td><td>Until used or revoked, and at most 7 days</td></tr>
+        <tr>
+          <td>API tokens (stored as a hash)</td>
+          <td>
+            Until revoked or expired (90 days unless whoever makes one chooses otherwise); revoked when the person who made it
+            leaves the organisation or deletes their account
+          </td>
+        </tr>
         <tr>
           <td>Machines</td>
           <td>

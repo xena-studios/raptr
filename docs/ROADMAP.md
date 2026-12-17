@@ -34,24 +34,47 @@ Rules throughout:
 ## Raptr 0.1: the app
 
 ### Where we are
-Done and tested: the engine (`raptr-core`), the `raptr` command (`serve`, `mcp` with 34
-tools, control commands), 352 eggs and their yolks, presets, the crash explainer and "Ask
-AI", safe updates, players and worlds, the memory guide, importing existing servers,
-keep-awake and auto-stop, backups and schedules, playit.gg, AI tools setup, fuzz targets,
-cargo-deny, CI, and the raptr.dev site. What's missing is the desktop app.
+*Updated 2026-12-17.* Everything 0.1 holds is built and merged, and the December 2026
+audit's first round of fixes (Phase 1) is in:
+
+- **The desktop app** (Tauri 2 and React) around the engine, through the design pass:
+  every screen below, the tray or menu bar, notifications, signed updates.
+- **The engine and the `raptr` command:** `serve`, `proxy`, `link`, `update`, the control
+  commands, and `mcp` with **175 tools in groups** (a core set of 34 on by default;
+  `games`, `databases`, `blueprints`, `network` and `advanced` opt in with `--tools` or
+  the app's AI tools settings). 216 protocol methods, each with a permission.
+- **The library:** 352 games and apps from eggs, their yolks, six presets.
+- **Running servers:** the crash explainer and "Ask AI", safe updates, players and
+  worlds, the memory guide, imports, keep-awake and auto-stop, backups with destinations
+  (folders and S3-compatible storage) and real schedules, playit.gg, databases (MariaDB,
+  MySQL, PostgreSQL, Valkey, MongoDB), blueprints.
+- **The data folder** has a version and migrations from 0.1 on, and Settings → Storage
+  can keep servers somewhere else.
+- **Other machines and teams:** machines over SSH; Raptr Cloud live at cloud.raptr.dev
+  (accounts by email with GitHub, Google and Discord, passkeys and authenticator apps,
+  the web and phone app, end-to-end encrypted sessions); teams with roles, per-server
+  grants, invites, protected servers, the audit log, service accounts and API tokens.
+- **Around it:** raptr.dev with the docs and the legal pages, fuzz targets, cargo-deny,
+  CI, and a release workflow that signs, checks and drafts releases.
+
+**What's left for 0.1.0** (all on [the owner's checklist](#the-owners-checklist-before-shipping)):
+the first runs on real Windows and Linux machines, the signing secrets (Apple, Windows
+and the updater key in the `release` environment), and a release dry run from `main`
+with them before tagging.
 
 ### Layout
 ```
 crates/
   raptr-core/        the engine; its protocol module is the contract every client uses
-  raptr-cli/         the `raptr` binary: serve, mcp, control commands
-  raptr-desktop/     the Tauri 2 shell: engine in-process, tray, rpc + subscribe, plugins
-  raptr-relay/       the game relay (release 3; a placeholder for now)
+  raptr-cli/         the `raptr` binary: serve, mcp, proxy, link, update, control commands
+  raptr-desktop/     the Tauri 2 shell: engine in-process, tray, rpc + subscribe, plugins,
+                     SSH and Raptr Cloud sessions
+  raptr-relay/       our own game relay (after 1.0; a placeholder for now)
 web/                 pnpm workspace
-  apps/app/          the React app (desktop now; web and phone in release 2)
+  apps/app/          the React app: the desktop UI, and the web and phone app
   apps/site/         raptr.dev (Astro + Starlight)
-  apps/cloud/        Raptr Cloud, cloud.raptr.dev (release 2; a placeholder for now)
-  packages/protocol/ generated types, the typed client, transports (tauri, fake)
+  apps/cloud/        Raptr Cloud, cloud.raptr.dev (Workers, D1, Durable Objects)
+  packages/protocol/ generated types, the typed client, transports (tauri, fake, websocket)
   packages/tokens/   design tokens → CSS variables and the Tailwind theme
 eggs/               every kind of server: <category>/<name>/{egg.yaml, install.sh, icon.png}
 presets/            ready-made setups that name an egg (survival with friends, …)
@@ -106,9 +129,10 @@ Before the protocol, because its types (server types, "run in", create) depend o
       the Windows memory budget measured and set (needs those machines; see phase 5).
 
 ### Design pass (before phase 3)
-- [ ] Clickable mockups of the key screens (sidebar, server page, console, new-server flow,
+- [x] Clickable mockups of the key screens (sidebar, server page, console, new-server flow,
       settings), light and dark, reviewed before any UI code, so phase 3 and 4 are
-      assembly rather than discovery.
+      assembly rather than discovery. *(2026-12-17: done as a design pass across every
+      screen after phase 4 instead, #133.)*
 
 ### Phase 3: the frame and design system
 - [x] Tailwind theme from `@raptr/tokens`; fonts (Hanken Grotesk, JetBrains Mono, Latin
@@ -125,8 +149,9 @@ Before the protocol, because its types (server types, "run in", create) depend o
 - [x] **Server page**: header and banners (state, address, start/stop, updates,
       crash diagnosis with fix buttons and "Ask AI"), **Console** (xterm.js, history,
       command input), **Network** (LAN, UPnP, playit.gg), **Players and worlds**,
-      **Files** (tree, list, CodeMirror editor, upload, trash), **Backups** (browser,
-      restore), **Schedules** (editor), **Add-ons** (Modrinth; modpacks in the app move to 1.1), **Activity**,
+      **Files** (tree, list, Monaco editor, upload, trash), **Backups** (browser,
+      restore), **Schedules** (editor), **Add-ons** (Modrinth; modpacks from the
+      `raptr` command), **Activity**,
       **Settings** (server and Minecraft settings, auto-stop, memory).
 - [x] **App settings**: general, your tools (editors, terminals, "Open in…"), AI tools
       (Claude Code, Codex, Gemini CLI, Cursor, VS Code, Zed, Windsurf, T3 Code; which
@@ -149,12 +174,16 @@ Before the protocol, because its types (server types, "run in", create) depend o
 - [x] Review pass and polish pass.
 - [ ] Real Windows and Linux runs (the owner's checklist).
 - [x] Site: screenshots of the new app, download page and docs checked; version
-      `0.1.0`, changelog, release notes.
+      `0.1.0`, changelog, release notes. *(2026-12-17: the changelog and release notes
+      rewritten to cover everything 0.1 holds, after the audit found them describing
+      the desktop app alone.)*
+- [ ] A release dry run from `main` with the real signing keys (`release.yml`, "signed";
+      [RELEASING.md](RELEASING.md#dry-run)).
 
 ### The owner's checklist before shipping
 1. **GitHub Actions billing**, so CI and releases run.
 2. **Domains:** `raptr.dev` and `raptr.games`; trademark search for "Raptr".
-3. **Signing secrets:** Apple Developer ID and notarisation (`APPLE_CERTIFICATE`,
+3. **Signing secrets**, in the `release` environment ([RELEASING.md](RELEASING.md)): Apple Developer ID and notarisation (`APPLE_CERTIFICATE`,
    `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`,
    `APPLE_TEAM_ID`); without them the Mac app is ad-hoc signed. Windows code signing:
    CAs no longer hand out `.pfx` files (keys live on an HSM since 2023), so use Azure
@@ -174,32 +203,43 @@ Before the protocol, because its types (server types, "run in", create) depend o
    the three GHCR packages public (`raptr-yolks`, `raptr-installers`, `raptr-steamcmd`:
    Package settings → Change visibility); packages first pushed while the repository
    was private stay private, and `yolks.yml` fails until anyone can pull them.
-7. **Ship:** turn on private vulnerability reporting, tag `v0.1.0` (the release
-   workflow makes the draft with `docs/releases/v0.1.0.md`), publish the
-   draft (which points the
-   update manifests at it), deploy the site.
+7. **Dry run:** the release workflow from `main` with "signed" ticked, then the checks in
+   [RELEASING.md](RELEASING.md#dry-run).
+8. **Legal review** of the privacy policy and terms (the open items are listed in the
+   pull request that last changed them): a postal address, an EU/UK representative, a
+   DMCA agent, the venue, the trademark search, Mojang's entity name, game logos, age
+   limits.
+9. **Ship:** private vulnerability reporting (on since 2026-12-17), tag `v0.1.0` (the
+   release workflow makes the draft with `docs/releases/v0.1.0.md`), publish the draft
+   (which points the update manifests at it and rebuilds the site).
 
 ---
 
 ## Later (0.2 and on)
 Bulk egg import from a repository folder (Pelican's egg repositories and the like);
 `raptr egg test` (run an egg's `test:` section for real); moving a server between
-running natively and in a container; installing Modrinth modpacks from the app (the
-engine can, the protocol doesn't yet); the file editor refusing to save over a file that
-changed on disk while it was open.
+running natively and in a container; the file editor refusing to save over a file that
+changed on disk while it was open; a Windows service and `install.ps1` for headless
+Windows machines; expiring and rotating desktop sign-ins; the `raptr://` link and the
+live demo on raptr.dev ([0004](decisions/0004-website-and-web-app.md)).
 
 ## Raptr 0.1: remote servers and teams
-Also in 0.1, built in three steps: machines over SSH, then Raptr Cloud with the web and
-phone app, then teams. The plan and its pull requests: [0011](decisions/0011-beta-and-remote-machines.md).
+Also in 0.1, built in three steps, all done: machines over SSH, then Raptr Cloud with the
+web and phone app, then teams. The plan and its pull requests:
+[0011](decisions/0011-beta-and-remote-machines.md).
 
-Per-device tokens, roles and per-server grants checked in the engine
-([0005](decisions/0005-organisations.md)), chunked files; `raptr serve` as a system
-service; SSH remote; Raptr Cloud ([0002](decisions/0002-link-and-tunnel.md)): accounts,
-passkeys, pairing, organisations, audit log, API tokens; the same React app on the web
-(`cloud.raptr.dev`, `websocket` transport, separate from the Astro site:
-[0004](decisions/0004-website-and-web-app.md)) and phones (installable first; Tauri
-mobile or Capacitor only when push needs it); a live demo on raptr.dev from the fake
-engine; move servers between machines; push notifications; status pages; org templates.
+Built: roles and per-server grants checked in the engine
+([0005](decisions/0005-organisations.md)), chunked files; `raptr serve` as a service
+(systemd and launchd); SSH machines; Raptr Cloud ([0002](decisions/0002-link-and-tunnel.md)):
+accounts, sign-in by email link, GitHub, Google, Discord or passkey, two-factor checks,
+pairing, organisations, invites by link and email, the audit log, API tokens; the same
+React app on the web (`cloud.raptr.dev`, `websocket` transport, separate from the Astro
+site: [0004](decisions/0004-website-and-web-app.md)) and on phones as an installable web
+app.
+
+Later: a live demo on raptr.dev from the fake engine; moving servers between machines;
+push notifications (then Tauri mobile or Capacitor); status pages; org templates;
+maintenance windows and approvals.
 
 ## After 1.0: Share online with our own relay
 Minecraft Java MVP on `raptr.games`, UDP games, regions, wake on join, custom domains,

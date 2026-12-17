@@ -1,7 +1,8 @@
 # 0004: Website (Astro) and web app: side by side, not embedded
 
 Status: accepted (2026-12-07), amended 2026-12-15 (the web app and Raptr Cloud share one
-origin); the web app's stack is in [0007](0007-stack.md)
+origin); the web app's stack is in [0007](0007-stack.md). The `raptr://` link and the
+live demo are deferred (note at the end).
 
 ## Decision
 - `raptr.dev`: an **Astro** site (landing, features, download, pricing, blog), with
@@ -43,3 +44,13 @@ landing page built from the app's fake engine (a real console or server card, no
 backend). Using TanStack Router in the app keeps a later move to Start small, if public
 pages ever need to live inside the app (status pages and directories would be Astro pages
 or a small Worker first).
+
+## Deferred (note, 2026-12-17)
+Two things above weren't built for 0.1 and are deferred to a later release:
+- **The `raptr://` link** from the download page to an installed desktop app. The
+  desktop app registers no URL scheme yet, so the download page offers the downloads only.
+- **The live demo** on the landing page from the app's fake engine. The site shows
+  screenshots and an animated sequence instead.
+
+The site, the docs, the blog and the changelog are built as decided; `/pricing` says
+Raptr Cloud is free in 0.1.

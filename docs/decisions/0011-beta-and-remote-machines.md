@@ -1,6 +1,6 @@
 # 0011: Raptr 0.1, a beta with your servers on any machine and teams
 
-Status: accepted (2026-12-12); steps 1, 2 and 3 built
+Status: accepted (2026-12-12); steps 1, 2 and 3 built. What changed since is in the note at the end (2026-12-17).
 
 ## Context
 The roadmap shipped the desktop app as 1.0, remote servers as release 2 and our own relay
@@ -86,7 +86,8 @@ the one before, and each is tested and merged on its own along the way.
   network checks) need `status`; database methods and app-level settings, eggs, imports
   and machines need `admin`; per-server changes use 0005's names. `local_only` is a hint
   to clients (the engine doesn't refuse these calls): `raptr mcp --machine` leaves those
-  tools out, and the app hides them.
+  tools out, and the app hides them. *(Note, 2026-12-17: the engine now refuses
+  `local_only` methods from any caller that isn't local, such as a Raptr Cloud session.)*
 - **Chunked files.** 1 MiB chunks (base64 in the line), at most 16 uploads at once,
   dropped after 10 idle minutes. A chunk may repeat bytes already received, so a retry
   is harmless and an empty chunk at offset 0 says where to resume. The SHA-256 is checked
@@ -350,7 +351,8 @@ while building it; the wire is [the Link protocol](../link-protocol.md):
 **Left out of 0.1** (later releases, when someone needs them):
 - maintenance windows (0005's "optional maintenance windows");
 - approvals (one person asks, another approves a protected action);
-- email invites: links work now; email waits for the owner's email sender;
+- ~~email invites: links work now; email waits for the owner's email sender;~~ built:
+  invites can be sent by email (note, 2026-12-17);
 - billing, and so the owner-only billing rights;
 - pinning machine keys in `raptr mcp --cloud` between runs.
 
@@ -431,3 +433,22 @@ are behind it and the formats freeze. Our own relay and `name.raptr.games` come 
   that true.
 - People can run Raptr on a headless box and drive it from their Mac with no account and
   nothing hosted (SSH), or sign in to Raptr Cloud for the web, phone and teams.
+
+## Since then (note, 2026-12-17)
+- **Device tokens were replaced.** The engine-side device tokens planned in PR 3
+  (`raptr devices add/list/revoke`) were never built. Callers are the owner (the local
+  socket, or SSH as the machine's user) or a Raptr Cloud session holding a short-lived
+  link token signed by Cloud; desktops and browsers are Cloud devices, and revoking one
+  closes its sessions ([the Link protocol](../link-protocol.md)). Desktop sign-ins don't
+  expire yet; approving a new one needs the account's second factor when 2FA is on, and
+  sends a security notice.
+- **`local_only` is enforced.** `control::authorize` refuses a `local_only` method from a
+  caller that isn't local, as well as hiding it in the app and in `raptr mcp --machine`.
+- **Services:** `install.sh` sets up systemd (Linux) and launchd (macOS), skips the
+  service when the desktop app is installed, and as root on Linux makes a `raptr` user
+  with lingering on (`--user raptr`). **The Windows service and `install.ps1` are
+  deferred**: a Windows computer runs the desktop app and reaches other machines, but
+  can't yet be reached as a headless machine.
+- **Email invites** are built, within Cloud's daily email budget.
+- **Signed CLI archives** (the follow-up above) are still open: `install.sh` and
+  `raptr update` check `SHA256SUMS`, which proves an archive arrived whole, not who made it.
