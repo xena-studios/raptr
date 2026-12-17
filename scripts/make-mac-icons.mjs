@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds Raptr's macOS app icons from the claw R (assets/icons/mark.svg):
+// Builds Raptr's macOS app icons from the claw R (assets/brand/source/claw-r.svg):
 //
 // - assets/icons/app/{32x32,128x128,256x256,512x512,1024x1024}.png and raptr.icns: the
 //   red tile on Apple's icon grid (an 824px rounded square with its shadow, centred in a
@@ -22,8 +22,8 @@ const { chromium } = createRequire(join(root, "web/apps/app/package.json"))("@pl
 
 const RED = "#F05653";
 const INK = "#1B0A09";
-// The claw R as it sits in mark.svg's 512 box.
-const claw = readFileSync(join(root, "assets/icons/mark.svg"), "utf8").match(/ d="([^"]+)"/)[1];
+// The claw R, placed in a 512 box (as the app's Logo draws it).
+const claw = readFileSync(join(root, "assets/brand/source/claw-r.svg"), "utf8").match(/ d="([^"]+)"/)[1];
 const glyph = (fill) =>
   `<path fill="${fill}" fill-rule="evenodd" transform="translate(-14.4 452.8) scale(0.536)" d="${claw}"/>`;
 

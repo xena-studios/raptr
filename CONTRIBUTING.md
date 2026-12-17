@@ -20,14 +20,18 @@ web/packages/tokens/   design tokens shared by the app and the site
 eggs/                  the server library: one folder per egg (egg.yaml, install.sh, icon.png)
 yolks/                 the images eggs run in (raptr-yolks, raptr-installers, raptr-steamcmd)
 presets/               ready-made setups (YAML) that name an egg
-assets/                app icons and the Raptr logo files
+assets/                brand/ (logo masters and the press kit) and icons/ (app and tray icons)
 fuzz/                  cargo-fuzz targets (nightly, not a workspace member)
-docs/                  ROADMAP, ARCHITECTURE, PLATFORMS, EGG-QA, decisions/
+docs/                  ROADMAP, ARCHITECTURE, PLATFORMS, EGG-QA, BRAND, decisions/
 scripts/               check-cross, check-dco, make-windows-icon
 .github/               CI (Rust, web, yolks, fuzz), DCO check, templates, Dependabot
 ```
 
 `web/` is a pnpm workspace with its own README.
+
+**Brand:** the name, logos, colours and voice are in [docs/BRAND.md](docs/BRAND.md). Logo
+files are drawn from `assets/brand/source/` by `node scripts/brand.mjs`; never edit a
+generated copy.
 
 ## Setup
 

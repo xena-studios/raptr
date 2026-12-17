@@ -97,6 +97,7 @@ checks to run before a pull request.
 - [docs/ROADMAP.md](docs/ROADMAP.md): what's next
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it fits together
 - [docs/decisions](docs/decisions/): why things are the way they are
+- [docs/BRAND.md](docs/BRAND.md): the name, logos, colours and voice, and the press kit
 
 ## Licence
 Raptr is free and open source under the [GNU AGPL-3.0](LICENSE). Fork it and improve it;
@@ -104,4 +105,5 @@ if you share a modified version, or run one as a service for others, publish its
 under the same licence. Contributions use the [DCO](CONTRIBUTING.md#developer-certificate-of-origin-dco).
 
 The licence covers the code. The Raptr name and logos are Xena Studios marks: forks are
-welcome, but please give yours its own name and icon.
+welcome, but please give yours its own name and icon. What you may do with the name and
+logos is in [docs/BRAND.md](docs/BRAND.md#using-the-raptr-name-and-logo).

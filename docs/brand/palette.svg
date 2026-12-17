@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1088" height="160" viewBox="0 0 1088 160">
+  <title>Console (top) and Daylight (bottom): bg, raised, sunken, muted, rule, text, text-muted, accent, accent-strong, accent-wash, on-accent, ok, warn, danger, terminal</title>
+  <rect y="0" width="1088" height="80" fill="#0F0808"/>
+  <rect x="8" y="8" width="64" height="64" rx="4" fill="#0F0808" stroke="#342C2B"/>
+  <rect x="80" y="8" width="64" height="64" rx="4" fill="#181110" stroke="#342C2B"/>
+  <rect x="152" y="8" width="64" height="64" rx="4" fill="#0A0505" stroke="#342C2B"/>
+  <rect x="224" y="8" width="64" height="64" rx="4" fill="#221918" stroke="#342C2B"/>
+  <rect x="296" y="8" width="64" height="64" rx="4" fill="#342C2B" stroke="#342C2B"/>
+  <rect x="368" y="8" width="64" height="64" rx="4" fill="#F5F0F0" stroke="#342C2B"/>
+  <rect x="440" y="8" width="64" height="64" rx="4" fill="#A39A99" stroke="#342C2B"/>
+  <rect x="512" y="8" width="64" height="64" rx="4" fill="#F05653" stroke="#342C2B"/>
+  <rect x="584" y="8" width="64" height="64" rx="4" fill="#F47C79" stroke="#342C2B"/>
+  <rect x="656" y="8" width="64" height="64" rx="4" fill="#3A1716" stroke="#342C2B"/>
+  <rect x="728" y="8" width="64" height="64" rx="4" fill="#1B0A09" stroke="#342C2B"/>
+  <rect x="800" y="8" width="64" height="64" rx="4" fill="#66DA85" stroke="#342C2B"/>
+  <rect x="872" y="8" width="64" height="64" rx="4" fill="#F7B83D" stroke="#342C2B"/>
+  <rect x="944" y="8" width="64" height="64" rx="4" fill="#FB718C" stroke="#342C2B"/>
+  <rect x="1016" y="8" width="64" height="64" rx="4" fill="#0A0C11" stroke="#342C2B"/>
+  <rect y="80" width="1088" height="80" fill="#F9F6F5"/>
+  <rect x="8" y="88" width="64" height="64" rx="4" fill="#F9F6F5" stroke="#DED5D4"/>
+  <rect x="80" y="88" width="64" height="64" rx="4" fill="#F4EFEE" stroke="#DED5D4"/>
+  <rect x="152" y="88" width="64" height="64" rx="4" fill="#EFE9E8" stroke="#DED5D4"/>
+  <rect x="224" y="88" width="64" height="64" rx="4" fill="#E9E2E1" stroke="#DED5D4"/>
+  <rect x="296" y="88" width="64" height="64" rx="4" fill="#DED5D4" stroke="#DED5D4"/>
+  <rect x="368" y="88" width="64" height="64" rx="4" fill="#190F0E" stroke="#DED5D4"/>
+  <rect x="440" y="88" width="64" height="64" rx="4" fill="#5F5554" stroke="#DED5D4"/>
+  <rect x="512" y="88" width="64" height="64" rx="4" fill="#D01025" stroke="#DED5D4"/>
+  <rect x="584" y="88" width="64" height="64" rx="4" fill="#A50A1C" stroke="#DED5D4"/>
+  <rect x="656" y="88" width="64" height="64" rx="4" fill="#FBE3E2" stroke="#DED5D4"/>
+  <rect x="728" y="88" width="64" height="64" rx="4" fill="#FFFFFF" stroke="#DED5D4"/>
+  <rect x="800" y="88" width="64" height="64" rx="4" fill="#1D7A3F" stroke="#DED5D4"/>
+  <rect x="872" y="88" width="64" height="64" rx="4" fill="#8A5A00" stroke="#DED5D4"/>
+  <rect x="944" y="88" width="64" height="64" rx="4" fill="#B4123A" stroke="#DED5D4"/>
+  <rect x="1016" y="88" width="64" height="64" rx="4" fill="#0A0C11" stroke="#DED5D4"/>
+</svg>
