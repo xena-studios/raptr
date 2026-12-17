@@ -3,8 +3,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { inDesktop, usingFake } from "./raptr";
 
+// Spelled out (not imported) so the web app's bundler drops the fake engine (lib/raptr.ts).
+const fakeShips = !(import.meta.env.VITE_RAPTR_WEB === "1" && import.meta.env.PROD);
+
 async function load(): Promise<string[]> {
-  if (usingFake) {
+  if (fakeShips && usingFake) {
     const { FAKE_SSH_HOSTS } = await import("@raptr/protocol/fake");
     return [...FAKE_SSH_HOSTS];
   }

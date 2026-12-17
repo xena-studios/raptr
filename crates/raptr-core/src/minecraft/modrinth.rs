@@ -1019,7 +1019,7 @@ pub async fn project_page(
             .await
             .map_err(offline)?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Err(Error::InvalidState(format!(
+            return Err(Error::NotFound(format!(
                 "Modrinth has no add-on called {project}."
             )));
         }

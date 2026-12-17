@@ -288,7 +288,7 @@ const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * DAY).toISOStrin
 
 function find(project: string): Entry {
   const e = CATALOG.find((c) => c.id === project || c.slug === project);
-  if (!e) throw new RpcError(ErrorCode.InvalidParams, `No add-on ${project} on Modrinth.`);
+  if (!e) throw new RpcError(ErrorCode.NotFound, `Modrinth has no add-on called ${project}.`);
   return e;
 }
 

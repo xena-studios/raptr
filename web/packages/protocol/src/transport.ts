@@ -35,6 +35,11 @@ export class RpcError extends Error {
   get needsReason(): boolean {
     return this.code === ErrorCode.ReasonRequired;
   }
+
+  /** It doesn't exist (any more): an unknown server, or an add-on its source doesn't have. */
+  get isNotFound(): boolean {
+    return this.code === ErrorCode.NotFound;
+  }
 }
 
 export const ErrorCode = {
@@ -53,6 +58,8 @@ export const ErrorCode = {
   Forbidden: -32004,
   /** A protected server's power action through Raptr Cloud, without a `reason`. */
   ReasonRequired: -32005,
+  /** No such thing: an unknown (or deleted) server, or an add-on its source doesn't have. */
+  NotFound: -32006,
 } as const;
 
 /** Turns whatever a transport rejected with into an {@link RpcError}. */

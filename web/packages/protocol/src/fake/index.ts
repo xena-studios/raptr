@@ -1421,7 +1421,7 @@ export class FakeEngine implements Transport {
     const server = this.servers.get(id);
     if (!server)
       throw new RpcError(
-        ErrorCode.Failed,
+        ErrorCode.NotFound,
         `no server with id "${id}"; call list_servers to see them`,
       );
     return server;

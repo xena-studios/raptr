@@ -26,6 +26,15 @@ export const SettingsPanel = lazyPreload<{ section: string; onClose: () => void 
   import("@/routes/settings").then((m) => ({ default: m.SettingsPanel })),
 );
 
+/** Moving a Cloud machine to another organisation (the teams code, ~1600 lines, comes
+ *  with it; the entry doesn't need it). */
+export const MoveMachineDialog = lazyPreload<{
+  machine: string;
+  name: string;
+  from: string;
+  onClose: () => void;
+}>(() => import("@/components/orgs").then((m) => ({ default: m.MoveMachineDialog })));
+
 /** The files tab's editor pane, and Monaco inside it. */
 export const EditorPane = lazyPreload(() => import("@/routes/server/files/editor-pane"));
 export const MonacoEditor = lazyPreload(() => import("@/components/monaco"));

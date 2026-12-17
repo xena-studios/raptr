@@ -203,6 +203,9 @@ impl RpcError {
     pub const FORBIDDEN: i64 = -32004;
     /// A power action on a protected server through Raptr Cloud, without a reason.
     pub const REASON_REQUIRED: i64 = -32005;
+    /// No such thing: an unknown server, or an add-on its source doesn't have. The app
+    /// shows its "Nothing here" page for it.
+    pub const NOT_FOUND: i64 = -32006;
 
     fn new(code: i64, message: impl Into<String>) -> Self {
         Self {
@@ -220,6 +223,7 @@ impl From<crate::Error> for RpcError {
     fn from(e: crate::Error) -> Self {
         let code = match e {
             crate::Error::Conflict(_) => Self::CONFLICT,
+            crate::Error::UnknownServer(_) | crate::Error::NotFound(_) => Self::NOT_FOUND,
             _ => Self::FAILED,
         };
         Self::new(code, e.to_string())

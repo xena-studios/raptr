@@ -43,6 +43,14 @@ fn control_round_trip() {
 
     let mut client = Client::connect(&paths).unwrap();
     assert_eq!(client.hello["app"], "raptr");
+    // A server that isn't there has its own error code (the app shows "Nothing here").
+    let missing = client
+        .call("server_status", json!({ "id": "no-such-server" }))
+        .unwrap_err();
+    assert!(
+        matches!(missing, ControlError::Remote { code: -32006, .. }),
+        "{missing}"
+    );
     // Imported eggs are found with the library's.
     let mine = client
         .call("eggs_search", json!({ "query": "fake" }))

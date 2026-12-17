@@ -4,12 +4,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { useState } from "react";
-import { Empty, Failed, Loading } from "@/components/empty";
+import { Failed, Loading } from "@/components/empty";
 import { ScreenHeader, Section } from "@/components/page";
 import { Switch } from "@/components/ui/switch";
 import { bytes } from "@/lib/format";
 import { Link } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
+import { NotFound } from "@/routes/not-found";
 import { RunningQueries, SqlEditor, TablesBrowser, TabRow } from "./browse";
 import { DocumentsBrowser } from "./documents";
 import { KeysBrowser } from "./keys";
@@ -35,14 +36,8 @@ export function DatabasePage() {
         <Failed error={all.error} retry={() => void all.refetch()} />
       </div>
     );
-  if (!db)
-    return (
-      <div className="p-8">
-        <Empty title="No such database">
-          It may have been deleted. <Link to="/databases">See them all</Link>.
-        </Empty>
-      </div>
-    );
+  // Deleted, or an old link.
+  if (!db) return <NotFound />;
   return (
     <div className="flex h-full flex-col">
       <ScreenHeader

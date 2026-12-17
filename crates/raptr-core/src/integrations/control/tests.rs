@@ -49,6 +49,14 @@ fn conflicts_have_their_own_code() {
 }
 
 #[test]
+fn missing_things_have_their_own_code() {
+    let server = RpcError::from(crate::Error::UnknownServer("gone".into()));
+    assert_eq!(server.code, RpcError::NOT_FOUND);
+    let addon = RpcError::from(crate::Error::NotFound("No such add-on.".into()));
+    assert_eq!(addon.code, RpcError::NOT_FOUND);
+}
+
+#[test]
 fn long_lines_are_cut_on_a_char_boundary() {
     let c = Consoles::default();
     c.push("s", "server", "é".repeat(MAX_CONSOLE_LINE));

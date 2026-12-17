@@ -43,7 +43,7 @@ pub(super) fn reply<R: Serialize>(result: R) -> RpcResult {
 pub(super) fn server(core: &Core, id: &str) -> Result<ServerInfo, RpcError> {
     core.server(id).ok_or_else(|| {
         RpcError::new(
-            RpcError::FAILED,
+            RpcError::NOT_FOUND,
             format!("no server with id {id:?}; call list_servers to see them"),
         )
     })

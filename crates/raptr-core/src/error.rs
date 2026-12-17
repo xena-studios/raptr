@@ -19,6 +19,9 @@ pub enum Error {
     UnknownServer(String),
     #[error("{0}")]
     InvalidState(String),
+    /// It doesn't exist (an add-on its source doesn't have).
+    #[error("{0}")]
+    NotFound(String),
     /// Someone else changed it first (a file edited since it was opened).
     #[error("{0}")]
     Conflict(String),

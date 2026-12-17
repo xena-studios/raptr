@@ -434,7 +434,7 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
 
       {groups.map((g) => (
         <section key={g.date.toDateString()}>
-          <h2 className="sticky top-0 z-[1] -mx-2 mb-1 bg-background/90 px-2 py-1.5 font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase backdrop-blur">
+          <h2 className="sticky top-0 z-[1] -mx-2 mb-1 bg-background px-2 py-1.5 font-mono text-[0.6875rem] tracking-[0.08em] text-muted-foreground uppercase">
             {dayLabel(g.date)}
           </h2>
           <ol className="relative flex flex-col border-l pl-5">

@@ -46,8 +46,12 @@ function webPrimary(local: Transport): Machines {
   };
 }
 
+// The web app's build has no fake engine: this is spelled out here (not imported) so the
+// bundler sees a constant and drops loadFake and its chunk.
+const fakeShips = !(import.meta.env.VITE_RAPTR_WEB === "1" && import.meta.env.PROD);
+
 async function load(): Promise<Machines> {
-  if (usingFake) return loadFake();
+  if (fakeShips && usingFake) return loadFake();
   if (inDesktop) {
     // Rust runs every connection, Raptr Cloud's too.
     const { tauriMachines } = await import("@raptr/protocol/tauri");
