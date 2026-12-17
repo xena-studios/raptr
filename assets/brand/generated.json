@@ -1,0 +1,24 @@
+{
+  "$description": "Written by scripts/brand.mjs: each PNG and the hash of the SVG it was drawn from, so `--check` can tell a stale PNG without rasterising.",
+  "png": {
+    "assets/brand/press/png/raptr-logo-on-dark-2048.png": "3e7cdf40c5be41a5 2048w",
+    "assets/brand/press/png/raptr-logo-on-light-2048.png": "511ef3ced60c04e5 2048w",
+    "assets/brand/press/png/raptr-logo-black-2048.png": "1702b1365518bc3e 2048w",
+    "assets/brand/press/png/raptr-logo-white-2048.png": "a87ea353a4590baa 2048w",
+    "assets/brand/press/png/raptr-cloud-logo-on-dark-2048.png": "849005f6e254eb99 2048w",
+    "assets/brand/press/png/raptr-cloud-logo-on-light-2048.png": "b84f099ef8ad304e 2048w",
+    "assets/brand/press/png/raptr-cloud-logo-black-2048.png": "556ec7af10f066cb 2048w",
+    "assets/brand/press/png/raptr-cloud-logo-white-2048.png": "0171ecd66b52bb0e 2048w",
+    "assets/brand/press/png/raptr-mark-on-dark-1024.png": "8fb98b8368f8aea4 1024w",
+    "assets/brand/press/png/raptr-mark-on-light-1024.png": "c36dbf502e9be012 1024w",
+    "assets/brand/press/png/raptr-mark-black-1024.png": "1731693a3afc1088 1024w",
+    "assets/brand/press/png/raptr-mark-white-1024.png": "71206abbeab3126e 1024w",
+    "assets/brand/press/png/raptr-wordmark-on-dark-2048.png": "3db8f8bbdf48adf6 2048w",
+    "assets/brand/press/png/raptr-wordmark-on-light-2048.png": "9ec420cf7bde218d 2048w",
+    "assets/brand/press/png/raptr-icon-512.png": "cd895cc705994756 512w",
+    "assets/brand/press/png/raptr-icon-1024.png": "cd895cc705994756 1024w",
+    "assets/brand/press/png/raptr-icon-dark-512.png": "442de0d0ae93c886 512w",
+    "assets/brand/press/png/raptr-icon-dark-1024.png": "442de0d0ae93c886 1024w",
+    "assets/brand/press/png/raptr-avatar-1024.png": "2315d3a6959ed436 1024w"
+  }
+}

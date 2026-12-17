@@ -55,7 +55,8 @@ eggs into **recipes**, an internal word. In the app, people see "server", "game"
 Fallbacks for player addresses if needed: `raptr.page`, `raptr.world`, `raptr.club`.
 
 ## Brand
-The RAPTR wordmark and the Raptr mark; the look comes from `@raptr/tokens`.
+The RAPTR wordmark and the Raptr mark; the look comes from `@raptr/tokens`. The guide,
+the files and the trademark policy are in [docs/BRAND.md](../BRAND.md).
 
 ## Before launch
 - Register `raptr.dev` and `raptr.games` (and consider `raptr.page` defensively).
