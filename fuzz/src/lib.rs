@@ -86,6 +86,15 @@ pub fn exercise_recipe(recipe: &raptr_core::Recipe) {
         let _ = v.check(&v.default);
         let _ = v.check("25565");
     }
+    // A database's values, so `{{db.<label>.<key>}}` placeholders are exercised too.
+    let db: std::collections::BTreeMap<String, String> = [
+        ("db.main.host", "127.0.0.1"),
+        ("db.main.port", "3306"),
+        ("db.main.user", "raptr"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
     let ctx = TemplateContext {
         values: &values,
         java: Some("java"),
@@ -93,6 +102,7 @@ pub fn exercise_recipe(recipe: &raptr_core::Recipe) {
         jvm_flags: &[],
         args_file: None,
         server_dir: Some("/home/container".into()),
+        db: Some(&db),
     };
     let _ = ctx.argv(&recipe.startup.command);
     for file in &recipe.config_files {

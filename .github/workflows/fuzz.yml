@@ -1,9 +1,15 @@
 name: Fuzz
 
-# The fuzz targets in fuzz/ (CONTRIBUTING.md, "Fuzzing"): a short run of each every
-# week. Crashes are uploaded as artifacts; reproduce one with
-# `cargo +nightly fuzz run <target> <file>`.
+# The fuzz targets in fuzz/ (CONTRIBUTING.md, "Fuzzing"): type-checked on every pull
+# request that touches the engine or the targets (so a change to raptr-core can't break
+# them unnoticed), and a short run of each every week. Crashes are uploaded as
+# artifacts; reproduce one with `cargo +nightly fuzz run <target> <file>`.
 on:
+  pull_request:
+    paths: ["crates/**", "fuzz/**", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/fuzz.yml"]
+  push:
+    branches: [main]
+    paths: ["crates/**", "fuzz/**", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/fuzz.yml"]
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
@@ -16,15 +22,36 @@ permissions:
   contents: read
 
 concurrency:
-  group: fuzz
-  cancel-in-progress: true
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # The targets build against this raptr-core, with fuzz/Cargo.lock as committed. Stable
+  # (rust-toolchain.toml) is enough to type-check them; running them needs nightly.
+  check:
+    name: Fuzz targets build
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The pinned toolchain
+        run: rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz
+      - name: cargo check
+        working-directory: fuzz
+        run: cargo check --locked --bins
+
   fuzz:
     name: ${{ matrix.target }}
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -40,7 +67,9 @@ jobs:
           - control_request
           - archive_paths
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
         with:
@@ -51,7 +80,7 @@ jobs:
           workspaces: fuzz
 
       - name: Install cargo-fuzz
-        run: cargo install cargo-fuzz --locked
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
 
       - name: Seed the corpus
         run: python3 fuzz/seed.py
@@ -65,7 +94,7 @@ jobs:
 
       - name: Upload crashes
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-crash-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}
