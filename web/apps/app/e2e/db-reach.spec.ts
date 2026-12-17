@@ -12,8 +12,10 @@ async function violations(page: Page): Promise<string[]> {
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .exclude("[data-base-ui-focus-guard]")
     .analyze();
+  // With what axe measured, so a failure says why.
   return results.violations.map(
-    (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`,
+    (v) =>
+      `${v.id}: ${v.nodes.map((n) => `${n.target.join(" ")} ${n.html.slice(0, 120)} (${n.failureSummary?.replace(/\s+/g, " ") ?? ""})`).join(", ")}`,
   );
 }
 

@@ -15,9 +15,10 @@ export async function localImages(page: Page) {
 
 /**
  * Until the page is at rest: nothing loading (no `aria-busy`), the fonts in, every image
- * on screen decoded, and no animation or transition running (a colour mid-transition
- * has a contrast of its own). It has to hold for a few checks in a row, so a gap between
- * one load and the next doesn't count.
+ * on screen decoded, no animation or transition running (a colour mid-transition has a
+ * contrast of its own), and no "done" notification still up (it fades out on its own
+ * after a few seconds, which could be in the middle of a check). It has to hold for a
+ * few checks in a row, so a gap between one load and the next doesn't count.
  */
 export async function settled(page: Page) {
   await page.evaluate(() => {
@@ -31,7 +32,7 @@ export async function settled(page: Page) {
         return r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
       };
       const calm =
-        !document.querySelector('[aria-busy="true"]') &&
+        !document.querySelector('[aria-busy="true"], [data-type="success"]') &&
         document.fonts.status === "loaded" &&
         [...document.images].every((img) => img.complete || !onScreen(img)) &&
         document.getAnimations().every((a) => a.playState !== "running");
