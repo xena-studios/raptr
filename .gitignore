@@ -7,6 +7,8 @@ web/**/dist-web/
 web/**/.astro/
 web/**/.wrangler/
 web/**/.dev.vars
+# Raptr Cloud's emails rendered for review (pnpm -C web/apps/cloud emails:preview)
+web/apps/cloud/emails-preview/
 *.log
 .env
 .env.*

@@ -1,0 +1,12 @@
+A recovery code was used
+
+A recovery code was used to sign in on your Raptr Cloud account.
+
+9 recovery codes are left. You can make new ones in Settings → Sign-in & security.
+
+If this was you, there's nothing to do. If it wasn't, sign in and check Settings → Sign-in & security and Settings → Devices, or reply to this email.
+
+--
+You got this email because it's the address of a Raptr Cloud account. We email it about every change to how you sign in.
+Raptr Cloud is run by Xena Studios. Questions? Reply to this email or write to support@raptr.dev.
+https://raptr.dev · Privacy: https://raptr.dev/legal/privacy/

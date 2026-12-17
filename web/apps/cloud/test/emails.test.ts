@@ -1,11 +1,13 @@
 // Every email Cloud sends, rendered: golden files in test/emails/ (open the .html ones in a
-// browser to review), and the rules each must keep: a preheader, one button with the link
-// spelled out, the expiry, a "didn't ask" line, the footer, no images or tracking, escaped
-// text, and a plain-text version that says the same. Also invites sent by email.
+// browser, or run `pnpm emails:preview` for more states), and the rules each must keep: a
+// preheader, one button with the link spelled out, the expiry, a "didn't ask" line, the
+// footer, nothing loaded but the mark and fonts on raptr.dev (no tracking), escaped text,
+// and a plain-text version that says the same. Also invites sent by email.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import {
   accountDeletedEmail,
+  EMAIL_ASSETS,
   type Email,
   emailChangedNotice,
   emailChangeEmail,
@@ -40,41 +42,64 @@ const all: Record<string, Email> = {
     expires: "This invite works once and expires in 7 days.",
   }),
   account_deleted: accountDeletedEmail({ to: TO, key: "k" }),
+  // A sign-in's second step that took a recovery code.
+  "security_notice-recovery": securityNoticeEmail({
+    to: TO,
+    key: "k",
+    what: "A recovery code was used to sign in",
+    heading: "A recovery code was used",
+    more: "9 recovery codes are left. You can make new ones in Settings → Sign-in & security.",
+  }),
 };
 
 describe("emails", () => {
-  for (const [type, mail] of Object.entries(all)) {
-    it(`renders ${type}`, async () => {
-      expect(mail.type).toBe(type);
-      await expect(mail.html).toMatchFileSnapshot(`./emails/${type}.html`);
-      await expect(mail.text).toMatchFileSnapshot(`./emails/${type}.txt`);
+  for (const [name, mail] of Object.entries(all)) {
+    it(`renders ${name}`, async () => {
+      expect(mail.type).toBe(name.split("-")[0]);
+      await expect(mail.html).toMatchFileSnapshot(`./emails/${name}.html`);
+      await expect(mail.text).toMatchFileSnapshot(`./emails/${name}.txt`);
 
-      // The layout: one 560px column of tables, light and dark, a hidden preheader.
-      expect(mail.html).toMatch(/^<!doctype html>/);
-      expect(mail.html).toContain("max-width:560px");
+      // The layout: one 600px column of tables, light and dark, a hidden preheader, the
+      // language, and every table marked as layout.
+      expect(mail.html).toMatch(/^<!doctype html>\n<html lang="en"/);
+      expect(mail.html).toContain("max-width:600px");
       expect(mail.html).toContain('<meta name="color-scheme" content="light dark">');
       expect(mail.html).toContain("prefers-color-scheme:dark");
       expect(mail.html).toMatch(/<div style="display:none;[^"]*">[^<]+/);
-      // Nothing loaded from elsewhere, nothing tracked, nothing to unsubscribe from.
-      expect(mail.html).not.toMatch(/<img|<script|<link |url\(|unsubscribe/i);
+      const tables = mail.html.match(/<table\b[^>]*>/g) ?? [];
+      for (const t of tables) expect(t).toContain('role="presentation"');
+      // Well under Gmail's 102KB clipping.
+      expect(new TextEncoder().encode(mail.html).length).toBeLessThan(20_000);
+      // Nothing loaded but the mark and the fonts on raptr.dev (the same for everyone, so
+      // nothing can tell who opened what), nothing tracked, nothing to unsubscribe from.
+      expect(mail.html).not.toMatch(/<script|<link |<svg|unsubscribe/i);
+      const images = mail.html.match(/<img\b[^>]*>/g) ?? [];
+      expect(images).toHaveLength(2);
+      for (const img of images) expect(img).toMatch(/ width="\d+" height="\d+" alt=""/);
+      const loaded = [
+        ...[...mail.html.matchAll(/<img\b[^>]* src="([^"]+)"/g)].map((m) => m[1]),
+        ...[...mail.html.matchAll(/url\(([^)]*)\)/g)].map((m) => m[1]),
+      ];
+      expect(loaded.sort()).toEqual(Object.values(EMAIL_ASSETS).sort());
       const hrefs = [...mail.html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
       for (const href of hrefs)
         expect(href).toMatch(
-          /^(https:\/\/raptr\.dev|https:\/\/cloud\.raptr\.dev\/|mailto:support@raptr\.dev$)/,
+          /^(https:\/\/raptr\.dev(\/legal\/privacy\/)?$|https:\/\/cloud\.raptr\.dev\/|mailto:support@raptr\.dev$)/,
         );
-      // The footer, in both versions.
+      // The footer, in both versions: who runs it, where to ask, why this came.
       for (const part of [mail.html, mail.text]) {
         expect(part).toContain("support@raptr.dev");
-        expect(part).toContain("Raptr Cloud");
+        expect(part).toContain("Raptr Cloud is run by Xena Studios.");
+        expect(part).toContain("https://raptr.dev/legal/privacy/");
         expect(part).toMatch(/You got this email because/);
       }
       // A link: one button, the same link spelled out, and when it stops working.
       const link = /(https:\/\/cloud\.raptr\.dev\/\S+)/.exec(mail.text)?.[1];
       if (link) {
-        expect(mail.html.match(/class="btn-a"/g)).toHaveLength(1);
+        expect(mail.html.match(/class="btn-a\b/g)).toHaveLength(1);
         expect(hrefs.filter((h) => h === link)).toHaveLength(2);
         expect(mail.text).toMatch(/expires in (15 minutes|7 days)/);
-      } else expect(mail.html).not.toContain('class="btn-a"');
+      } else expect(mail.html).not.toContain('class="btn-a');
     });
   }
 
@@ -88,7 +113,8 @@ describe("emails", () => {
       role: "viewer",
       expires: "Soon.",
     });
-    expect(mail.html).not.toContain("<img");
+    expect(mail.html).not.toContain("<img src=x");
+    expect(mail.html.match(/<img\b/g)).toHaveLength(2);
     expect(mail.html).not.toContain("<script>");
     expect(mail.html).toContain("A&amp;B &lt;script&gt;");
   });

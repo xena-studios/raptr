@@ -182,12 +182,20 @@ The page asks `link` what the token is for and shows "Sign in as <email>" (or th
 address to confirm) with a button; only the button posts the token to `verify` or `confirm`.
 
 Emails are transactional: plain text and HTML, from `EMAIL_FROM` with replies to
-`EMAIL_REPLY_TO`, no unsubscribe link, no images and no tracking. One layout
-(`src/email.ts`): a preheader, the Raptr wordmark as text, a heading, one button with the
-link spelled out under it and when it expires, a "didn't ask for this" line, and a footer
-(Raptr Cloud, raptr.dev, support@raptr.dev, and why this address got it); tables and
-inline styles, at most 560px wide, with a dark scheme where the client has one.
-`web/apps/cloud/test/emails/` has every one rendered. Each carries a Resend tag `type`
+`EMAIL_REPLY_TO`, no unsubscribe link and no tracking (Resend's open and click tracking
+stay off, so links are never rewritten). One layout (`src/email.ts`), in the site's and
+app's look: a preheader; the "RAPTR | CLOUD" wordmark, with the raptor as a 2x PNG and
+the name as text; a heading; one button with the link spelled out under it and when it
+expires; a "didn't ask for this" line; and a footer (why this address got it, "Raptr
+Cloud is run by Xena Studios", support@raptr.dev, raptr.dev and the privacy policy).
+Tables and inline styles, at most 600px wide, Daylight inline (so it reads right where
+a client drops the `<style>` block) and the Console where a client honours
+`prefers-color-scheme`. All it loads is the same for everyone, from
+`https://raptr.dev/email/` (web/apps/site/public/email: the mark in each theme's red,
+and Hanken Grotesk and JetBrains Mono for clients with web fonts), so the site deploys
+before a change to them. `web/apps/cloud/test/emails/` has every one rendered, and
+`pnpm -C web/apps/cloud emails:preview` writes them in more states to
+`web/apps/cloud/emails-preview/`. Each carries a Resend tag `type`
 (`sign_in`, `email_change`, `email_changed_notice`, `security_notice`, `invite`,
 `account_deleted`) and an `Idempotency-Key` made from a hash of its challenge (a security
 notice: of a fresh id; an invite: its id; the goodbye: the user id), so a retried request

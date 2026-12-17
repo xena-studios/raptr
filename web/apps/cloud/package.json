@@ -11,7 +11,8 @@
     "test": "vitest run",
     "vectors": "node scripts/vectors.ts && biome format --write test/vectors/e2e.json",
     "keygen": "node scripts/keygen.ts",
-    "e2e:engine": "node scripts/e2e-engine.ts"
+    "e2e:engine": "node scripts/e2e-engine.ts",
+    "emails:preview": "node --experimental-transform-types --no-warnings scripts/emails-preview.ts"
   },
   "dependencies": {
     "@raptr/protocol": "workspace:*",

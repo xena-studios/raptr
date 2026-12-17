@@ -12,7 +12,8 @@
       "!**/src/protocol.json",
       "!**/test-results",
       "!**/playwright-report",
-      "!apps/cloud/test/emails"
+      "!apps/cloud/test/emails",
+      "!apps/cloud/emails-preview"
     ]
   },
   "formatter": {

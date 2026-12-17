@@ -1,14 +1,15 @@
 Sign in to Raptr Cloud
 
-Use this link to sign in as ada@example.com. If you don't have an account yet, it makes one.
+Use this link to sign in as ada@example.com. New here? Signing in makes your account.
 
-Sign in to Raptr Cloud:
+Sign in:
 https://cloud.raptr.dev/signin/email#token=AbC_dEf-123
 
 This link works once and expires in 15 minutes.
 
-If you didn't ask for this, ignore this email. Nobody can sign in without the link.
+Didn't ask for this? Ignore this email. Nobody can sign in without the link.
 
 --
-Raptr Cloud · https://raptr.dev · support@raptr.dev
 You got this email because someone asked to sign in to Raptr Cloud with this address.
+Raptr Cloud is run by Xena Studios. Questions? Reply to this email or write to support@raptr.dev.
+https://raptr.dev · Privacy: https://raptr.dev/legal/privacy/
