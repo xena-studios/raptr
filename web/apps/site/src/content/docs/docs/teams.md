@@ -1,6 +1,6 @@
 ---
 title: Teams
-description: Share machines with friends or staff through Raptr Cloud. Everyone signs in with their own account and gets a role; per-server access, protected servers, API tokens for scripts and AI tools, and an audit log.
+description: Share machines with friends or staff through Raptr Cloud, with roles, per-server access, protected servers, API tokens and an audit log.
 ---
 
 Running an SMP with friends, or a network with staff? Raptr Cloud lets you share your
@@ -9,8 +9,10 @@ machines without sharing a password. Everyone signs in with their own
 machine checks every request itself, so a role is enforced on the machine, not just hidden
 in the app.
 
-If you use Raptr on your own, none of this shows: **Settings → Raptr Cloud** has one
-"Working with others?" line until you create an organisation or invite someone.
+If you use Raptr on your own, none of this gets in the way: signed in, **Settings →
+Teams** is one page with **Invite someone** and **Create an organisation**. Once you've
+done either, the **Teams** group in Settings has **Overview**, **Members**, **Invites**,
+**Roles & access**, **API tokens** and **Audit log** (owners and admins see them all).
 
 ## Organisations
 
@@ -26,10 +28,10 @@ Every account has a **personal organisation** holding its machines. To work with
 | Role | What they can do on every machine in the organisation |
 |---|---|
 | **Owner** | Everything, including moving machines and deleting the organisation |
-| **Admin** | Everything on the machines, and the people; not the organisation itself |
-| **Operator** | Start and stop, the console, files, add-ons and backups. No deleting, no settings, no people |
-| **Viewer** | Watch: status and the console (read only), players and the activity log |
-| **Guest** | Nothing until you grant it (below) |
+| **Admin** | Everything on every machine, and the people. Not the organisation itself |
+| **Operator** | Start and stop, the console, files, add-ons and backups. No deleting, no people |
+| **Viewer** | Sees status, the console, players and logs. Changes nothing |
+| **Guest** | Nothing until you grant it, per machine, server or group |
 
 An organisation always has at least one owner. Admins manage everyone but owners. Adding a
 server to a machine is an owner's or admin's job: it picks what runs there.
@@ -37,34 +39,37 @@ server to a machine is an owner's or admin's job: it picks what runs there.
 The app only offers what your role can do: a viewer sees a server's status and console but
 no power buttons, files, backups or settings.
 
-## Extra access (grants)
+## Extra access
 
 On top of a role, give someone access to one **server**, one sidebar **group** (say
 "prod"), or a whole **machine**, with the permissions you pick: see it, read the console,
-send commands, start and stop, force stop, read files, change files, back up, restore,
-add-ons, settings, delete. It's how Pterodactyl's subusers work.
+send commands, start, stop and restart, force stop, read files, change files, back up,
+restore backups, add-ons, settings, delete, and machine settings and new servers. It's
+how Pterodactyl's subusers work.
 
-Open **Settings → Raptr Cloud → Organisations → Access**, pick the person (or service
-account) and the machine, and add access. A guest with access to one server sees only
+Open **Settings → Roles & access**. Under **Extra access**, pick the person (or service
+account) and the machine, and **Add access**. A guest with access to one server sees only
 that server.
 
 ## Invites
 
-**Invite** makes a link (`https://cloud.raptr.dev/invite/…`) with a role, and optionally
-extra access on a machine. Send it to one person: it works once, for 7 days. Opening it
-shows who invited them, to which organisation and as what; they sign in or make an
-account with their email and choose **Join**. Pending invites are listed under **Invites**,
-where you can revoke them.
+**Invite someone** makes a link with a role, and optionally extra access on one server.
+Type their email and Raptr Cloud emails them the link, or leave it empty and send the
+link yourself. Each link works once, for 7 days. Opening it shows who invited them, to
+which organisation and as what; they sign in or make an account with their email and
+join. Links nobody has used yet are listed under **Settings → Invites**, where you can
+revoke them.
 
 ## Removing someone
 
 Removing a member, or changing their role or access, takes effect at once: their open
-sessions close, and their next connection carries the new permissions.
+sessions close, and their next connection carries the new permissions. The API tokens
+they made in that organisation stop working with them.
 
 ## Protected servers
 
-For a server people rely on, turn on **Settings → Protection → Protected** (owners and
-admins see it). Then:
+For a server people rely on, turn on **Protected** in the server's **Settings** tab, under
+**Protection** (owners and admins see it). Then:
 
 - only owners and admins can force stop, delete, restore a backup, reset or delete a
   world, delete a backup, reinstall, update, change its version or settings values, or
@@ -77,16 +82,15 @@ On the machine itself (or over SSH) you're its owner and nothing is asked.
 
 ## Run a server you share in a container
 
-A server can run **on the computer itself** or **in a container** (Docker), which you pick
-when you make it. On the computer itself it runs as you, so anyone who can change its
-files or add-ons could run programs as you. So on those servers, only owners and admins
-can change files, install add-ons, change settings values or Java, change the version,
-update, reinstall or sync a blueprint. Everyone else sees: "This server runs on the
-computer itself. Team members who can change its files could run programs as you. Run it
-in a container to share it safely."
+A server can run **on the computer itself** or **in a container**, which you pick under
+**Advanced** when you make it. On the computer itself it runs as you, so anyone who can
+change its files or add-ons could run programs as you. So on those servers, only owners
+and admins of the whole machine can change files, install add-ons, change settings or
+Java, change the version, update, reinstall or sync a blueprint. Everyone else sees why,
+and is asked to have the server set up again in a container.
 
 They can still start and stop it, use the console, read files and make backups, as their
-role allows. **To share a server with an operator who edits its files, run it in a
+role allows. **To share a server with someone who edits its files, run it in a
 container.** In a container, roles and access work as described above.
 
 ## Schedules
@@ -97,10 +101,16 @@ by someone keeps running after they leave; turn it off or delete it if you don't
 
 ## Service accounts and API tokens
 
-For scripts, CI and AI tools: **Service accounts → New service account**, give it the
-smallest role that does the job, then **New token**. The token (`rat_…`) is shown once:
-copy it then, and keep it like a password. Revoke it, or delete the account, whenever you
-like; whatever uses it stops at once.
+For scripts, CI and AI tools: **Settings → API tokens → New service account**, give it
+the smallest role that does the job, then **New token**. The token (`rat_…`) is shown
+once: copy it then, and keep it like a password.
+
+- A token expires after **90 days** unless whoever makes it picks otherwise; the list
+  shows when.
+- Each token records who made it. When that person leaves the organisation, or drops
+  below admin, their tokens stop working.
+- Revoke a token, or delete the service account, whenever you like; whatever uses it
+  stops at once.
 
 With an AI tool (Claude Code, Codex, Gemini CLI and others), save the token in a file only
 you can read and add Raptr as an MCP server:
@@ -115,7 +125,7 @@ start, stop or change anything. See [AI tools](/docs/ai-tools/).
 
 ## The audit log
 
-**Organisations → Audit log** shows who did what in Raptr Cloud: invites, joins, role and
+**Settings → Audit log** shows who did what in Raptr Cloud: invites, joins, role and
 access changes, machines moved, service accounts and tokens, sessions opened, with the
 device and a shortened address. It's kept for 90 days, and downloads as **JSON** or
 **CSV**.
@@ -125,6 +135,5 @@ which device) is in each server's **Activity** tab, which has an **Export** butt
 
 ## Not yet
 
-- **Maintenance windows** (times when changes are allowed) and **approvals** (a second
-  person says yes) are planned after 0.1.
-- **Email invites:** for now, send the invite link yourself.
+**Maintenance windows** (times when changes are allowed) and **approvals** (a second
+person says yes) are planned after 0.1.

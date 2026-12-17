@@ -1,5 +1,6 @@
 // Draws the social card (public/og.png, 1200×630), the Apple touch icon
-// (public/apple-touch-icon.png) and the images Raptr Cloud's emails load
+// (public/apple-touch-icon.png), favicon.ico (for browsers and tools that ask for it
+// whatever the page says) and the images Raptr Cloud's emails load
 // (public/email/: the RAPTR | CLOUD lockup and the XENA mark) from the brand
 // marks and the site's own fonts, with no system fonts, so the result is the
 // same on every machine.
@@ -93,7 +94,7 @@ const og = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" v
   <text x="${pad}" y="330" ${mono} font-size="22" letter-spacing="1.8" fill="${c["text-muted"]}"><tspan fill="${c.accent}">//</tspan> RAPTR.DEV</text>
   <text x="${pad}" y="412" ${sans} font-weight="700" font-size="76" letter-spacing="-1.1" fill="${c.text}">Your own game server,</text>
   <text x="${pad}" y="498" ${sans} font-weight="700" font-size="76" letter-spacing="-1.1" fill="${c.accent}">in a couple of clicks.</text>
-  <text x="${pad}" y="${H - 64}" ${sans} font-size="26" fill="${c["text-muted"]}">Minecraft and ${count}+ games  ·  macOS, Windows, Linux  ·  Free and open source</text>
+  <text x="${pad}" y="${H - 64}" ${sans} font-size="26" fill="${c["text-muted"]}">${count}+ games and apps  ·  macOS, Windows, Linux  ·  Free and open source</text>
 </svg>`;
 writeFileSync(join(site, "public/og.png"), new Resvg(og, { font }).render().asPng());
 
@@ -103,6 +104,28 @@ writeFileSync(
   join(site, "public/apple-touch-icon.png"),
   new Resvg(icon, { fitTo: { mode: "width", value: 180 } }).render().asPng(),
 );
+
+// favicon.ico: the tile, rounded as in favicon.svg, at 16, 32 and 48 px, each a PNG inside the ICO (fine for every
+// browser since Windows Vista).
+const icoSizes = [16, 32, 48];
+const tile = readFileSync(join(site, "src/assets/brand/icon.svg"), "utf8");
+const icoImages = icoSizes.map((size) => new Resvg(tile, { fitTo: { mode: "width", value: size } }).render().asPng());
+const icoHeader = Buffer.alloc(6 + 16 * icoSizes.length);
+icoHeader.writeUInt16LE(0, 0);
+icoHeader.writeUInt16LE(1, 2);
+icoHeader.writeUInt16LE(icoSizes.length, 4);
+let icoOffset = icoHeader.length;
+icoSizes.forEach((size, i) => {
+  const at = 6 + 16 * i;
+  icoHeader.writeUInt8(size, at);
+  icoHeader.writeUInt8(size, at + 1);
+  icoHeader.writeUInt16LE(1, at + 4);
+  icoHeader.writeUInt16LE(32, at + 6);
+  icoHeader.writeUInt32LE(icoImages[i].length, at + 8);
+  icoHeader.writeUInt32LE(icoOffset, at + 12);
+  icoOffset += icoImages[i].length;
+});
+writeFileSync(join(site, "public/favicon.ico"), Buffer.concat([icoHeader, ...icoImages]));
 
 // The emails' images (web/apps/cloud/src/email.ts), at 2x: SVG doesn't show in Gmail or
 // Outlook. The lockup is the app's "RAPTR | CLOUD" (Wordmark with a label), 32px tall,
@@ -165,4 +188,4 @@ writeFileSync(
 sizes["xena-mark"] = `${xw}x12`;
 
 rmSync(fontDir, { recursive: true, force: true });
-console.log("og: wrote public/og.png, public/apple-touch-icon.png and public/email/*.png", sizes);
+console.log("og: wrote public/og.png, public/apple-touch-icon.png, public/favicon.ico and public/email/*.png", sizes);

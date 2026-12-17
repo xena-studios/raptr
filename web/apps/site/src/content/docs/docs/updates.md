@@ -5,15 +5,16 @@ description: How Raptr updates itself, the stable and beta channels, and the cra
 
 ## Updates
 
-Raptr looks for a new version when it opens and every 12 hours, with one request to
-GitHub. When there is one, the sidebar says so ("Update to 0.1.1"). Nothing installs
-until you press it.
+Raptr looks for a new version when it opens and twice a day, with one request to
+GitHub. Nothing about you is sent. When there is one, the sidebar says so ("Update to
+Raptr 0.1.1"). Nothing installs until you press it.
 
 **Settings → General → Updates** has the switches:
 
 - **Check for new versions of Raptr** (on by default). Off, Raptr never asks; **Check
   now** still works.
-- **Channel**: **Stable** gets finished releases; **Beta** also gets prereleases, sooner.
+- **Channel**: **Stable** gets finished releases; **Beta** also gets prereleases, sooner,
+  and sometimes new bugs.
 
 ### What updating does
 
@@ -33,14 +34,19 @@ until you press it.
 A copy of Raptr you built yourself can't update itself; it says so and points to the
 releases.
 
+`raptr serve` on a server updates with `raptr update`. For your other machines, see
+[Your servers on another machine](/docs/other-machines/#updates). For your game servers'
+own updates, see [Server updates](/docs/running/updates/).
+
 ## Crash reports
 
 If Raptr (or `raptr serve`) closes unexpectedly, it writes a report to the `crashes`
-folder in its data folder: the version, your OS, where it failed, and the last log
-lines. Passwords, tokens, webhook addresses and your home folder's path are hidden.
+folder in its [data folder](/docs/data-folder/): the version, your OS, where it failed,
+and the last log lines. Passwords, tokens, webhook addresses and your home folder's path
+are hidden.
 
-The next time it opens, a notice at the top says **Raptr closed unexpectedly** with
-**Copy report** and a way to dismiss it. `raptr serve` prints where the report is.
+The next time it opens, a notice at the top says Raptr closed unexpectedly, with **Copy
+report** and a way to dismiss it. `raptr serve` prints where the report is.
 
 **Settings → About → Copy the last crash report** copies the newest one again, to paste
 into a [GitHub issue](https://github.com/xena-studios/raptr/issues).

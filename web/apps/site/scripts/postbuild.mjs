@@ -28,6 +28,6 @@ if (!text.includes(placeholder)) throw new Error("_headers has no inline-script 
 await writeFile(headersFile, text.replace(placeholder, [...hashes].sort().map((h) => ` ${h}`).join("")));
 console.log(`postbuild: ${hashes.size} inline script hashes in _headers`);
 
-for (const file of ["index.html", "404.html", "install.sh", "og.png", "robots.txt", "sitemap-index.xml", "docs/index.html", "blog/rss.xml"]) {
+for (const file of ["index.html", "404.html", "install.sh", "og.png", "favicon.ico", "robots.txt", "sitemap-index.xml", "docs/index.html", "blog/rss.xml"]) {
   if (!existsSync(join(dist, file))) throw new Error(`postbuild: dist/${file} is missing`);
 }

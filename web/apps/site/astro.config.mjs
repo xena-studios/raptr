@@ -12,6 +12,11 @@ export default defineConfig({
   trailingSlash: "ignore",
   // Hashed build files go in /assets (cached forever by public/_headers).
   build: { assets: "assets" },
+  // Section addresses with no page of their own go to the section's first page.
+  redirects: {
+    "/docs/getting-started": "/docs/getting-started/install/",
+    "/docs/running": "/docs/running/console/",
+  },
   vite: {
     plugins: [tailwindcss()],
     // Fonts are files, not data: URLs, since the CSP's font-src is 'self'.
@@ -21,7 +26,7 @@ export default defineConfig({
     starlight({
       title: "Raptr Docs",
       description:
-        "How to install Raptr, make and run game servers on your own computer, share them online, and drive them from Claude Code, Codex and other AI tools.",
+        "How to install Raptr, run game servers on your own computer, share them online, and drive them from AI tools.",
       logo: {
         dark: "./src/assets/brand/logo-dark.svg",
         light: "./src/assets/brand/logo-light.svg",
@@ -32,16 +37,21 @@ export default defineConfig({
       disable404Route: true,
       customCss: ["./src/styles/starlight.css"],
       // Download beside GitHub in the docs header, as on every other page.
-      components: { SocialIcons: "./src/components/docs/SocialIcons.astro" },
+      // The footer ends with the legal links and the Xena row, as on every other page.
+      components: {
+        SocialIcons: "./src/components/docs/SocialIcons.astro",
+        Footer: "./src/components/docs/Footer.astro",
+      },
       head: [
+        { tag: "link", attrs: { rel: "icon", href: "/favicon.ico", sizes: "32x32" } },
         { tag: "meta", attrs: { property: "og:image", content: "https://raptr.dev/og.png" } },
         { tag: "meta", attrs: { name: "twitter:card", content: "summary_large_image" } },
-        // Keyboard access: a code block that scrolls sideways takes focus (so arrow keys
+        // Keyboard access: a code block or table that scrolls sideways takes focus (so arrow keys
         // scroll it), and the search button's name includes the shortcut it shows.
         {
           tag: "script",
           content:
-            'addEventListener("DOMContentLoaded",()=>{const f=()=>{for(const p of document.querySelectorAll(".expressive-code pre"))p.scrollWidth>p.clientWidth?p.setAttribute("tabindex","0"):p.removeAttribute("tabindex")};f();addEventListener("resize",f);const b=document.querySelector("button[data-open-modal]"),k=b&&b.querySelector(":scope>kbd");if(k&&getComputedStyle(k).display!=="none")b.setAttribute("aria-label","Search "+[...k.querySelectorAll("kbd")].map(x=>x.textContent).join(" "))})',
+            'addEventListener("DOMContentLoaded",()=>{const f=()=>{for(const p of document.querySelectorAll(".expressive-code pre,.sl-markdown-content table"))p.scrollWidth>p.clientWidth?p.setAttribute("tabindex","0"):p.removeAttribute("tabindex")};f();addEventListener("resize",f);const b=document.querySelector("button[data-open-modal]"),k=b&&b.querySelector(":scope>kbd");if(k&&getComputedStyle(k).display!=="none")b.setAttribute("aria-label","Search "+[...k.querySelectorAll("kbd")].map(x=>x.textContent).join(" "))})',
         },
       ],
       // Commands look like the terminal they're pasted into, in both themes.
@@ -61,7 +71,7 @@ export default defineConfig({
       },
       social: [{ icon: "github", label: "Source code", href: "https://github.com/xena-studios/raptr" }],
       editLink: { baseUrl: "https://github.com/xena-studios/raptr/edit/main/web/apps/site/" },
-      plugins: [starlightLinksValidator({ exclude: ["/", "/download", "/download/", "/pricing", "/blog", "/blog/**", "/cloud", "/cloud/", "/features", "/legal", "/legal/", "/legal/privacy", "/legal/privacy/", "/legal/terms", "/legal/terms/", "/install.sh"] })],
+      plugins: [starlightLinksValidator({ exclude: ["/", "/download", "/download/", "/pricing", "/blog", "/blog/**", "/cloud", "/cloud/", "/features", "/legal", "/legal/", "/legal/privacy", "/legal/privacy/", "/legal/terms", "/legal/terms/", "/install.sh", "/docs/uninstall/"] })],
       sidebar: [
         {
           label: "Getting started",
@@ -81,18 +91,39 @@ export default defineConfig({
             "docs/running/players",
             "docs/running/files",
             "docs/running/addons",
+            "docs/running/game-mods",
             "docs/running/backups",
+            "docs/running/databases",
             "docs/running/schedules",
             "docs/running/crashes",
             "docs/running/updates",
             "docs/running/power",
+            "docs/running/move",
           ],
         },
-        { label: "Sharing online", items: ["docs/sharing-online"] },
-        { label: "Other machines", items: ["docs/other-machines", "docs/raptr-cloud", "docs/teams"] },
+        { label: "Sharing online", items: ["docs/sharing-online", "docs/custom-domains"] },
+        {
+          label: "Other machines",
+          items: [
+            "docs/other-machines",
+            "docs/raptr-cloud",
+            "docs/teams",
+            "docs/self-hosting-cloud",
+            "docs/cloud-troubleshooting",
+          ],
+        },
         { label: "AI tools", items: ["docs/ai-tools"] },
         { label: "Command line", items: ["docs/cli", "docs/headless"] },
-        { label: "Help", items: ["docs/troubleshooting", "docs/updates", "docs/uninstall", "docs/faq"] },
+        {
+          label: "Help",
+          items: [
+            "docs/troubleshooting",
+            "docs/data-folder",
+            "docs/updates",
+            "docs/uninstall",
+            "docs/faq",
+          ],
+        },
       ],
     }),
   ],

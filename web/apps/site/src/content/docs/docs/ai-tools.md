@@ -1,6 +1,6 @@
 ---
 title: AI tools
-description: Let Claude Code, Codex, Gemini CLI, Cursor, VS Code, Zed and other AI tools create, run and fix your game servers through Raptr's built-in MCP server, raptr mcp.
+description: Let your AI tool (Claude Code, Codex, Gemini CLI, Cursor and others) create, run and fix your game servers through raptr mcp.
 ---
 
 Raptr works with the AI tool you already use: Claude Code, Codex, Gemini CLI, Cursor,
@@ -31,7 +31,7 @@ Open **Settings → AI tools**. Raptr lists the AI tools it found on your comput
 - Windsurf
 - Zed
 
-Click **SET UP** next to one. Raptr adds a `raptr` entry to that tool's MCP settings and
+Click **Set up** next to one. Raptr adds a `raptr` entry to that tool's MCP settings and
 keeps a copy of the original file next to it (ending in `.raptr-backup`). If it can't
 safely change a file (for example, a JSON file with comments), it leaves it alone and
 gives you the snippet to paste yourself.
@@ -52,10 +52,10 @@ If `raptr` isn't on your `PATH`, use the full path to the binary that ships with
 
 - **macOS:** inside the app (`/Applications/Raptr.app/Contents/MacOS/raptr`). Move Raptr
   to Applications first: run from the download or the open `.dmg`, its path doesn't
-  last, and **SET UP** says so.
+  last, and **Set up** says so.
 - **Windows:** next to `raptr-desktop.exe`, in the install folder (`%LOCALAPPDATA%\Raptr`).
 - **Linux `.deb`:** on your `PATH` (`/usr/bin/raptr`).
-- **Linux AppImage:** the AppImage's own copy disappears when it closes, so **SET UP**
+- **Linux AppImage:** the AppImage's own copy disappears when it closes, so **Set up**
   copies `raptr` to `~/.local/share/raptr/bin/raptr` (and links `~/.local/bin/raptr` to
   it if that's free) and gives your AI tools that path. Use it by hand too.
 
@@ -78,8 +78,9 @@ day to day. The rest come in groups you turn on:
 | `advanced` | more file and backup tools, backup destinations, imports and exports, modpacks, eggs, game versions, activity and container engines | 49 |
 <!-- end: tool-groups -->
 
-Turn groups on in **Settings → AI tools** (then click **UPDATE** next to tools you set
-up before), or by hand with `--tools`. Core is always on, and `--tools all` offers every
+Turn groups on in **Settings → AI tools**, under **What they can use** (Worlds and game
+mods, Databases, Blueprints, Network and sharing, Everything else), then click **Update**
+next to the tools you set up before. By hand, use `--tools`. Core is always on, and `--tools all` offers every
 tool:
 
 ```sh
@@ -96,7 +97,9 @@ anything itself: it passes each request to the app over a private, local connect
 only your user account can use. If the app isn't open, `raptr mcp` starts it in the
 background.
 
-Nothing goes over the internet: your AI tool talks to Raptr on your computer.
+The connection between your AI tool and Raptr stays on your computer. What the AI tool
+does with what it reads (server names, console lines, file contents) is up to the tool:
+most send your conversation, and what their tools return, to their model provider.
 
 ### Servers on another machine
 
@@ -114,8 +117,8 @@ copy files from it aren't offered for another machine.
 ### Through Raptr Cloud, with an API token
 
 For a machine in a Raptr Cloud organisation (a CI job, a script, an AI agent on a server
-of its own), make a service account and an API token for it in **Settings → Raptr Cloud
-→ Organisations**, save the token in a file only you can read, and give your AI tool
+of its own), make a service account and an API token for it in **Settings → API tokens**
+(see [Teams](/docs/teams/)), save the token in a file only you can read, and give your AI tool
 `raptr mcp --cloud <machine> --token-file <path>`, where `<machine>` is the machine's name
 or id:
 
@@ -128,7 +131,8 @@ gemini mcp add --scope user raptr-prod raptr mcp --cloud prod-box --token-file ~
 Instead of `--token-file`, you can set `RAPTR_CLOUD_TOKEN`. A self-hosted Cloud takes
 `--cloud-url <url>` (or `RAPTR_CLOUD_URL`).
 
-The session is end-to-end encrypted, like the app's. The AI tool is offered only the
+The session is end-to-end encrypted, like the app's. A token expires after 90 days
+unless you chose otherwise when you made it. The AI tool is offered only the
 tools the token's role and grants allow: a viewer's token can read status and the
 console but gets no start or stop, and only an admin's gets the tools that change Raptr
 itself (creating servers, databases). The machine checks every call too. What the tool
@@ -340,10 +344,10 @@ one's full description and parameters.
 
 ## Ask AI about a crash
 
-When a server crashes, its page has **ASK AI**: it opens your AI assistant (Claude Code,
-Codex or Gemini CLI) in a terminal in the server's folder with the crash already in its
-prompt. Pick which one in **Settings → AI tools**; otherwise Raptr uses the first one it
-finds. See [When a server crashes](/docs/running/crashes/).
+When a server crashes, its page has **Ask AI**: it opens your AI assistant (Claude Code,
+Codex, Gemini CLI or another installed one) in a terminal in the server's folder with the
+crash already in its prompt. Pick which one under **AI assistant** in **Settings → Editors
+& terminals**; otherwise Raptr uses the first one it finds. See [When a server crashes](/docs/running/crashes/).
 
 ## AGENTS.md and CLAUDE.md
 

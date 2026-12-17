@@ -1,17 +1,19 @@
 ---
-title: Write or import an egg
-description: Every game and app Raptr runs is an egg, the format Pterodactyl made popular. How to import a Pterodactyl or Pelican egg, export one for a panel, and write your own.
+title: Pterodactyl eggs
+description: Import a Pterodactyl or Pelican egg into Raptr, export any server type for a panel, and write your own.
 ---
 
-Every game and app in Raptr's [server library](/docs/library/) is an **egg**: what the
-server is, which image it runs in, how to install it and how to start it. Raptr's eggs are
-Pterodactyl's eggs written as YAML, so eggs from Pterodactyl and Pelican work in Raptr, and
-Raptr's eggs work on a Pterodactyl or Pelican panel.
+Pterodactyl and Pelican describe each kind of server in an **egg**: what the server is,
+which image it runs in, how to install it and how to start it. Raptr's
+[server library](/docs/library/) is written in the same format (as YAML), so eggs from
+Pterodactyl and Pelican work in Raptr, and anything in Raptr's library works on a
+Pterodactyl or Pelican panel.
 
 ## Import an egg
 
-In the app: **New server** → **Other ways to add…** → **Import an egg…**, and pick a
-Pterodactyl or Pelican egg file (`.json` or `.yaml`), or paste a link to one. From a
+In the app: **New server** → **Import**, then under **An egg** pick a Pterodactyl or
+Pelican egg file (`.json` or `.yaml`), or paste a link to one, and click **Import the
+egg**. From a
 terminal:
 
 ```sh
@@ -35,7 +37,7 @@ leave it out.
 
 ## Write your own
 
-An egg is a folder:
+A server type in Raptr's format is a folder:
 
 ```
 my-game/
