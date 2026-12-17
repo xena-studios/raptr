@@ -85,7 +85,8 @@ test("export a server from its menu, and download the .zip", async ({ page }) =>
   await expect(dialog).toContainText("Raptr pauses saving while it copies the files");
   const download = page.waitForEvent("download");
   await dialog.getByRole("button", { name: /^Export/ }).click();
-  expect((await download).suggestedFilename()).toBe("Survival SMP.zip");
+  // WebKit on Linux swaps the space for an underscore in what it saves.
+  expect((await download).suggestedFilename()).toMatch(/^Survival[ _]SMP\.zip$/);
   await expect(dialog).toContainText("Exported");
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(dialog).toBeHidden();

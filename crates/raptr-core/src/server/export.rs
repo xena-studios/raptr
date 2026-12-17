@@ -183,16 +183,20 @@ pub(crate) fn write_zip(
                 Err(e) => return Err(Error::io("read", path)(e)),
             };
             let ext = rel.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
-            let mut options = if ext.is_some_and(|e| PACKED.contains(&e.as_str())) {
+            let options = if ext.is_some_and(|e| PACKED.contains(&e.as_str())) {
                 stored
             } else {
                 deflated
             };
+            // Start scripts and the Bedrock server stay runnable.
             #[cfg(unix)]
-            if let Ok(meta) = f.metadata() {
-                use std::os::unix::fs::PermissionsExt as _;
-                options = options.unix_permissions(meta.permissions().mode() & 0o777);
-            }
+            let options = match f.metadata() {
+                Ok(meta) => {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    options.unix_permissions(meta.permissions().mode() & 0o777)
+                }
+                Err(_) => options,
+            };
             zip.start_file(rel.as_str(), options).map_err(zip_error)?;
             loop {
                 let n = f.read(&mut buf).map_err(Error::io("read", path))?;
