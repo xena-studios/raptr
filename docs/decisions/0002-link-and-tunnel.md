@@ -1,6 +1,7 @@
 # 0002: Remote access (Link) and the relay: one product, two networks
 
-Status: accepted (2026-12-07); built in releases 2 and 3
+Status: accepted (2026-12-07). Link (Raptr Cloud) built for 0.1; the game relay (Tunnel)
+deferred to after 1.0. See the note at the end.
 
 ## Context
 Remote control (consoles, files, commands) and public game traffic (players joining a
@@ -37,3 +38,20 @@ end-to-end encryption so the relay only forwards sealed messages.
 
 Both are AGPL and self-hostable; the app lets you choose the relay. playit.gg stays a
 sharing option.
+
+## As built (note, 2026-12-17)
+- **Accounts aren't passkey-only.** An account is a verified email address: an emailed
+  link signs in, and GitHub, Google and Discord sign in with the same verified address.
+  Passkeys and authenticator apps (TOTP, with recovery codes) are second factors, and a
+  passkey also signs in on its own. See [the Link protocol](../link-protocol.md),
+  "Accounts and sign-in".
+- **No shared `link` crate.** The engine's Link code lives in
+  `crates/raptr-core/src/integrations/link/`; the TypeScript side (the Worker and the web
+  app) shares `@raptr/protocol/link`. Both are checked against the same test vectors.
+- **End-to-end encryption is always on**, not optional: Cloud's relay only forwards sealed
+  messages. (A debugging switch allows plain sessions, and only with a Cloud running on
+  the same computer.) What Cloud is still trusted with (it serves the web app's code, and vouches
+  for device keys in link tokens) is in the Link protocol's "What Cloud can and can't see".
+- **The Tunnel isn't built.** `crates/raptr-relay` is a placeholder; our own relay and
+  `name.raptr.games` come after 1.0 ([roadmap](../ROADMAP.md)). playit.gg is how 0.1
+  shares a server online.

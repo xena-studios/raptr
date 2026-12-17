@@ -1,6 +1,6 @@
 # 0005: Organisations, roles and permissions (Raptr Cloud)
 
-Status: accepted (2026-12-07); built in release 2
+Status: accepted (2026-12-07); built for 0.1 (step 3 of [0011](0011-beta-and-remote-machines.md)), with the differences in the note at the end
 
 ## Context
 A production server on a remote machine needs several people (and bots) with different
@@ -37,3 +37,25 @@ levels of access, and an audit trail.
 ## Order (release 2)
 Permission checks in the engine first (also used by SSH access), then Link accounts,
 orgs, invites and the audit log, then the web and phone clients.
+
+## As built (note, 2026-12-17)
+The wire is [the Link protocol](../link-protocol.md), "Teams". Where it differs from the
+above:
+- **Roles** are Owner, Admin, Operator and Viewer as written, plus **Guest**: no access of
+  its own, only what per-server grants give (a Pterodactyl subuser). A personal org can
+  have members but only its own owner.
+- **Invites** are single-use links (`/invite#token=…`), optionally sent by email, accepted
+  by a signed-in account with any sign-in method, not only a passkey. They last 7 days.
+- **E2E with teams.** Keys aren't signed once when a member joins. Each device registers
+  its own key, and every link token (10 minutes at most) names that device's key, so the
+  engine encrypts each session to it. Removing a member, or changing their role or
+  grants, closes their sessions through the relay at once, and the engine refuses their
+  older tokens; there's nothing left to wait out.
+- **API tokens** record who made them, and are revoked (and every machine of the org
+  told) when that person leaves the org, drops below admin there, or deletes their
+  account, as of #139. New tokens expire after 90 days unless set otherwise.
+- **Not built in 0.1:** maintenance windows, approvals, billing, and the `databases` and
+  `databases.secrets` grants from [0010](0010-databases.md) (database methods need
+  `admin`). Protected servers, the reason note on power actions, groups in grants, the
+  audit log and its CSV export, machine transfers, service accounts and the engine-side
+  checks are built.

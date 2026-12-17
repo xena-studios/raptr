@@ -7,39 +7,70 @@ and [Conventional Commits](https://www.conventionalcommits.org).
 
 ## [0.1.0]
 
-The first release, a beta (Raptr stays at 0.x until 1.0): the desktop app (Tauri and
-React) around the engine, the `raptr` command, and raptr.dev. [Release
+The first release, a beta (Raptr stays at 0.x until 1.0). [Release
 notes](docs/releases/v0.1.0.md).
 
 ### Added
-- **The desktop app:** a sidebar of servers, the server page (console, files, players,
-  worlds, add-ons, backups, schedules, network, activity, settings), New server (the
-  library, presets, import a server or an egg), and app settings (appearance, containers,
-  editors and terminals, AI tools, alerts, checks). Light, dark, high contrast and calm
-  looks; text size; keyboard shortcuts. Lives in the menu bar or tray; notifications for
-  crashes and finished installs.
-- **The engine** (`raptr-core`): servers native or in a container (Docker, Podman,
-  OrbStack, Colima, Rancher Desktop), eggs (Pterodactyl-compatible, with Raptr's own
-  features), the crash explainer and its fixes, safe updates with rollback, backups,
-  schedules, players and worlds, Modrinth add-ons, playit.gg sharing, UPnP, webhooks.
-- **The control protocol:** one typed contract (84 methods and the event stream) for the
-  app, the `raptr` command and AI tools; the TypeScript client is generated from it.
-- **`raptr`:** `serve` (headless), `mcp` (the MCP server for Claude Code, Codex, Gemini
-  CLI, Cursor and others) and commands for everything the app does.
-- **Updates and releases:** the app updates itself from signed GitHub releases (stable
-  and beta); crash reports stay on your computer with Copy report; the release workflow
-  builds macOS, Windows and Linux with `raptr` inside.
-- **Raptr Cloud accounts:** email-based (sign in with an emailed link, or GitHub, Google
-  or Discord where a Cloud sets them up), with optional two-factor authentication by
-  passkey or authenticator app and recovery codes; a passkey also signs in on its own.
-  With 2FA on, every change to the ways in takes a fresh check with a factor you already
-  have, and each change is emailed to you.
-  Raptr Cloud lives at cloud.raptr.dev. Its emails come from
-  notifications@cloud.raptr.dev with replies to support@raptr.dev, in plain text and HTML,
-  and opening a link only asks: a button signs in or confirms, so mail scanners can't use
-  it up.
-- **Quality:** Playwright flows and axe checks on the fake engine, contract tests against
-  a real engine, fuzzed egg parsing, and measured [performance budgets](docs/PERFORMANCE.md).
+- **Desktop app** (Tauri 2 and React) for macOS, Windows and Linux: servers in a sidebar;
+  a server page with console, files (Monaco editor, trash), players, worlds, config,
+  add-ons, backups, databases, schedules, network, activity and settings; New server;
+  app settings. Light, dark, high-contrast and calm looks, text size, keyboard
+  shortcuts. Runs in the menu bar or tray, notifies on crashes and finished installs,
+  keeps the computer awake while servers run, and stops empty servers if asked.
+- **Server library:** 352 games and apps from eggs (Raptr's `RPTR_v2` format;
+  Pterodactyl and Pelican eggs import and export). Minecraft (Paper, Purpur, Folia,
+  Fabric, Forge, NeoForge, Vanilla, Velocity, Bedrock), Terraria and Steam games run
+  natively; the rest in a container (Docker, Podman, OrbStack, Colima, Rancher Desktop).
+- **Presets:** Survival with friends (asks who can join), Modded: Fabric + performance,
+  Creative build server, Valheim, Palworld and Terraria setups. Memory guide; imports of
+  a server folder or a backup; a Modrinth modpack from New server (search Modrinth, or a
+  `.mrpack` file); Export server to a zip that imports again.
+- **Running servers:** crash explainer with one-press fixes and Ask AI; Share log to
+  mclo.gs (the last 200, 1,000 or 5,000 lines, previewed, secrets and IPs hidden); safe
+  updates with automatic rollback; players, whitelists, ops, bans and worlds; Modrinth
+  add-ons; Thunderstore, uMod and Steam Workshop
+  mods; activity log; webhook alerts.
+- **Backups:** incremental and deduplicated, with restore; scheduled every N hours;
+  copies at destinations (a folder, or S3-compatible storage, optionally encrypted);
+  retention per place; manual backups never pruned.
+- **Schedules:** multi-step (warn, wait, back up, restart, update, command).
+- **Sharing:** LAN address, UPnP, a connection check, your own domain, and Share online
+  through playit.gg.
+- **Databases:** MariaDB, MySQL, PostgreSQL, Valkey and MongoDB hosts in containers,
+  linked to servers and wired into known plugins, with dumps, imports and exports, a
+  browser, updates with rollback, alerts, read-only users, and LAN or internet access
+  with an allowlist and TLS.
+- **Blueprints:** servers described in Git, with locked add-ons and releases.
+- **Other machines:** add a machine over SSH (`raptr proxy`); install and update Raptr
+  there; root logins get a `raptr` user.
+- **Raptr Cloud** (cloud.raptr.dev, optional, free): accounts by email link, GitHub,
+  Google or Discord; passkeys and authenticator apps as second factors, with recovery
+  codes; the web and phone app (installable); machines linked by code and reached
+  through an end-to-end encrypted relay; desktop sign-in by device code.
+- **Teams:** organisations with Owner, Admin, Operator, Viewer and Guest roles,
+  per-server and per-group grants, invites by link or email, protected servers, an
+  audit log with CSV export, machine transfers, service accounts and API tokens.
+- **AI tools:** `raptr mcp` with 182 tools in groups (a core set by default,
+  `--tools` for more), set up from Settings → AI tools for Claude Code, Codex, Gemini
+  CLI, Cursor, VS Code, Windsurf, Zed and T3 Code; Ask AI; editor and terminal choice.
+- **`raptr` command:** `serve`, `mcp`, `proxy`, `link`, `update` and commands for
+  everything the app does; `install.sh` with a systemd or launchd service.
+- **Data folder:** versioned with migrations; Settings → Storage moves servers, backups
+  and the trash elsewhere.
+- **Updates:** signed, stable and beta channels; crash reports kept locally.
+- **Uninstall:** Settings → About → "Remove Raptr from this computer…", `raptr
+  uninstall` and `install.sh --uninstall` remove the command, the service, login items,
+  AI tool entries and the Cloud link; data and containers only if asked.
+- **Quality:** a typed protocol (226 methods with permissions) shared by the app, CLI and
+  AI tools; Playwright and axe on the fake engine; contract tests; fuzzing; measured
+  [performance budgets](docs/PERFORMANCE.md).
+
+### Known issues
+- Windows and Linux builds haven't been run on real machines yet.
+- GNOME without the AppIndicator extension has no tray; closing the window quits.
+- WebKitGTK performance on Linux isn't measured yet.
+- The phone app's safe areas on iOS aren't checked on a device yet.
+- A Windows computer can't be reached as another machine (no service yet).
 
 [Unreleased]: https://github.com/xena-studios/raptr/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/xena-studios/raptr/releases/tag/v0.1.0

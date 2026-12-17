@@ -1,6 +1,6 @@
 # 0010: Databases
 
-Status: accepted (2026-12-12); stage 1 in progress; MySQL 8.4 added (2026-12-12)
+Status: accepted (2026-12-12); stages 1, 2 and 3 built, with MySQL 8.4 and MongoDB as well (note, 2026-12-17: the `databases` grants are not built; see "Remote and organisations")
 
 ## Context
 
@@ -360,6 +360,10 @@ The engine owns all of this, so a remote engine (release 2) has databases the sa
 Decision 0005 gains two grants: `databases` (see, create, link, back up) and
 `databases.secrets` (show and rotate passwords; open to LAN or internet). The audit log
 records database actions, never passwords or query text.
+
+*Note, 2026-12-17:* the two grants weren't built for 0.1. Every database method needs
+`admin` on the machine, so through Raptr Cloud only owners and admins work with
+databases.
 
 ### Limits lifted (as built, after stage 3)
 

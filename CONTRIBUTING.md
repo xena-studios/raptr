@@ -7,24 +7,32 @@ where things live and where new ones go. Setup and checks are below; the
 ## Layout
 
 ```
-crates/raptr-core/     the engine (no UI): servers, runtimes, containers, eggs, backups,
-                       schedules, files, add-ons, control API, playit.gg, AI tools, import
-crates/raptr-cli/      the `raptr` binary: serve, mcp and the control commands
+crates/raptr-core/     the engine (no UI): servers, runtimes, containers, eggs, backups and
+                       destinations, schedules, files, add-ons, databases, blueprints, the
+                       control API, machines over SSH, the Raptr Cloud link, playit.gg
+crates/raptr-cli/      the `raptr` binary: serve, mcp, proxy, link, update and the control
+                       commands
 crates/raptr-desktop/  the Tauri shell (Raptr.app / Raptr for Windows and Linux)
-crates/raptr-relay/    the game relay (release 3, placeholder)
-web/apps/app/          the React app (the desktop UI; web and phone later)
-web/apps/site/         raptr.dev (Astro + Starlight)
-web/apps/cloud/        Raptr Cloud on Cloudflare Workers (release 2, placeholder)
-web/packages/protocol/ generated protocol types, the typed client and its transports
+crates/raptr-relay/    our own game relay (planned for after 1.0; a placeholder today)
+web/apps/app/          the React app: the desktop UI, and the web and phone app at
+                       cloud.raptr.dev
+web/apps/site/         raptr.dev (Astro + Starlight), install.sh and the legal pages
+web/apps/cloud/        Raptr Cloud on Cloudflare Workers: accounts, teams, pairing and the
+                       end-to-end encrypted relay for remote sessions
+web/packages/protocol/ generated protocol types, the typed client, its transports and the
+                       Link crypto
 web/packages/tokens/   design tokens shared by the app and the site
 eggs/                  the server library: one folder per egg (egg.yaml, install.sh, icon.png)
 yolks/                 the images eggs run in (raptr-yolks, raptr-installers, raptr-steamcmd)
 presets/               ready-made setups (YAML) that name an egg
-assets/                brand/ (logo masters and the press kit) and icons/ (app and tray icons)
+schemas/               the blueprint JSON Schema
+assets/                brand/ (logo sources and the press kit) and icons/ (app and tray icons)
 fuzz/                  cargo-fuzz targets (nightly, not a workspace member)
-docs/                  ROADMAP, ARCHITECTURE, PLATFORMS, EGG-QA, BRAND, decisions/
-scripts/               check-cross, check-dco, make-windows-icon
-.github/               CI (Rust, web, yolks, fuzz), DCO check, templates, Dependabot
+docs/                  ROADMAP, ARCHITECTURE, PLATFORMS, RELEASING, BRAND, PERFORMANCE,
+                       EGG-QA, link-protocol, decisions/, releases/
+scripts/               check-cross, check-dco, check-lock-age, brand, icons and image checks
+.github/               CI (Rust, web, Cloud, site, yolks, fuzz, databases), release, DCO
+                       check, templates, Dependabot
 ```
 
 `web/` is a pnpm workspace with its own README.
@@ -50,19 +58,48 @@ Node 24 and pnpm (`corepack enable`).
     libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
   ```
 
-Then:
+Then, from the repository's root:
 
 ```sh
-pnpm --dir web install
-pnpm --dir web desktop                 # the app, with hot reload
+pnpm --dir web install                 # once, and after pulling
+pnpm --dir web desktop                 # the desktop app, with hot reload
 pnpm --dir web app                     # the React app in a browser, on the fake engine
+pnpm --dir web site                    # raptr.dev
+pnpm --dir web cloud                   # Raptr Cloud under wrangler dev
 cargo run -p raptr-cli -- help         # the raptr command
 cargo run -p raptr-cli -- serve        # the engine headless
 ```
 
-Set `RAPTR_HOME` to a scratch folder so testing never touches your real servers.
+Set `RAPTR_HOME` to a scratch folder so testing never touches your real servers:
+`RAPTR_HOME=/tmp/raptr-dev pnpm --dir web desktop`.
+
+`desktop` and `app` both serve the React app on port 5173, the port Tauri's dev window
+expects. To run the browser app on another port, pass it on:
+`pnpm --dir web --filter @raptr/app dev --port 5300`. In the browser, the app runs on a
+fake engine in the page, so no Rust build is needed; `?machines` adds made-up SSH
+machines and `?web` shows the web app against a made-up Raptr Cloud.
+
+The first `desktop` or `cargo` run compiles the workspace, which takes a few minutes.
 
 Installers: `pnpm --dir web tauri build`; see [docs/PLATFORMS.md](docs/PLATFORMS.md).
+
+### Scripts
+
+`web/package.json` runs these from the root with `pnpm --dir web <script>`:
+
+| Script | What it does |
+|---|---|
+| `desktop` | the desktop app (`tauri dev`), with hot reload |
+| `app` | the React app in a browser, on the fake engine |
+| `site` | raptr.dev's dev server |
+| `cloud` | Raptr Cloud under `wrangler dev` |
+| `tauri` | the Tauri CLI, run in `crates/raptr-desktop` (`tauri build`, `tauri signer …`) |
+| `check` | Biome, then type checks for every package, and that the brand files are up to date |
+| `format` | Biome, writing its fixes |
+| `test` | Vitest for the protocol package, the app and Cloud |
+| `e2e` | Playwright flows for the app (WebKit and Chromium) on the fake engine |
+| `e2e:perf` | the console flood measurement in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
+| `build` | builds the tokens, the desktop app's UI, the web app, Cloud and the site |
 
 ## Checks
 
@@ -74,7 +111,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 scripts/check-cross.sh        # type-checks Windows and Linux from macOS
 cargo deny check              # optional locally: cargo install cargo-deny
+
+pnpm --dir web check          # Biome and the type checks
+pnpm --dir web test
+pnpm --dir web build
+pnpm --dir web e2e            # when you change the app
 ```
+
+The e2e flows need Playwright's browsers once (`pnpm --dir web/apps/app exec playwright
+install chromium webkit`) and serve the app on port 5199; set `RAPTR_E2E_PORT` to use
+another.
 
 `scripts/check-cross.sh` catches code behind `#[cfg(windows)]` or
 `#[cfg(target_os = "linux")]` that doesn't build. It needs no cross toolchain: build
@@ -185,6 +231,18 @@ breaking change to the protocol or the data folder gets a `!` (`feat(protocol)!:
 `BREAKING CHANGE:` line in the body.
 
 Add a line to `CHANGELOG.md` under "Unreleased" for anything a user would notice.
+
+## Releases
+
+Raptr is at 0.x: one minor version per big release (0.2, 0.3, …) until 1.0, when the
+formats freeze. A maintainer tags a release with git (`v0.1.0`); the release workflow
+builds, signs and checks every app and CLI archive and drafts the GitHub release from
+`docs/releases/v<version>.md`, and publishing the draft points the app's updater at it.
+How to cut one, dry runs included, is in [docs/RELEASING.md](docs/RELEASING.md).
+
+Until 1.0 the egg format and the protocol may change, but the data folder may not break:
+every change to what Raptr stores comes with a migration and a test (see "Versions and
+migrations" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#versions-and-migrations)).
 
 ## The server library
 
