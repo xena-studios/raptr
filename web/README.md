@@ -50,16 +50,27 @@ workflow must attach exactly these names (also in `src/data/release.ts`):
 | `SHA256SUMS` | `sha256sum` output for all of the above |
 
 Until a published release has every desktop asset (or while the repo is private), the build
-shows a "coming soon" state. It checks GitHub once per build; `RAPTR_RELEASE=none` skips that.
+shows a "coming soon" state. It checks GitHub once per build; `RAPTR_RELEASE=none` skips that,
+and `RAPTR_RELEASE=required` fails the build instead of showing "coming soon" (the deploy
+that runs when a release is published sets it).
 
 ## Deploying
 The site is static files served by a Cloudflare Worker with static assets only
 (`apps/site/wrangler.jsonc`, Worker `raptr-site`, custom 404, headers from
-`public/_headers`). `.github/workflows/site.yml` builds and deploys it on every push to
-`main` that touches the site, or by hand with "Run workflow", using the `production`
-environment's Cloudflare token. The `raptr.dev` custom domain is attached to the Worker in
-the dashboard.
+`public/_headers`). `.github/workflows/site.yml` checks, builds and deploys it, using the
+`production` environment's Cloudflare token: from `.github/workflows/web.yml` once every
+check has passed for a push to `main` that touches the site, its tokens or the lockfile;
+when a release is published (so the download page shows it); or by hand with "Run
+workflow". The `raptr.dev` custom domain is attached to the Worker in the dashboard.
 
 Raptr Cloud (`cloud.raptr.dev`: the web app and the API, one Worker) deploys from
-`.github/workflows/cloud.yml` with the `production` environment's credentials; its
-domain is attached by hand too ([Deploying](../docs/link-protocol.md#deploying)).
+`.github/workflows/cloud.yml` with the `production` environment's credentials, the same
+way: from `web.yml` once its checks pass, or by hand. Its domain is attached by hand too
+([Deploying](../docs/link-protocol.md#deploying)).
+
+The web app deploys from `main`, ahead of engine releases, so Cloud fixes don't wait for
+one. The rule that keeps that safe: **the web app must work with the oldest engine it
+supports** (the last release, and engines up to `COMPAT_MINOR_SKEW` minor versions
+behind: `packages/protocol/src/compat.ts`). A feature that needs a newer engine checks the
+engine's version and says so, rather than failing. `web.yml`'s "Released engine" job runs
+the protocol contract test against the newest released `raptr` before every Cloud deploy.

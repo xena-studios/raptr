@@ -1090,9 +1090,9 @@ first). One `wrangler deploy` from `web/apps/cloud` uploads both.
    `gh-raptr-deploy` (account: Workers Scripts Write, Account Settings Read, D1 Write;
    zone `raptr.dev`: Zone Read, Workers Routes Write), and the variable
    `CLOUDFLARE_ACCOUNT_ID`. With both set, every push to `main` that touches
-   `web/apps/cloud`, `web/apps/app` or `web/packages` checks, tests, applies the D1
-   migrations, builds the web app and deploys the Worker with it; "Run workflow" does it
-   by hand.
+   `web/apps/cloud`, `web/apps/app`, `web/packages` or the lockfile, once `web.yml`'s
+   checks have passed for it, checks, tests, applies the D1 migrations, builds the web
+   app and deploys the Worker with it; "Run workflow" does it by hand.
 6. A budget: Workers, Durable Objects (billed per request and per connected machine; idle
    machines hibernate) and D1.
 7. **Email** (required: accounts are email-based), through [Resend](https://resend.com):
