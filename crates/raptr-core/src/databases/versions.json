@@ -61,7 +61,6 @@
     {
       "line": "8.0",
       "releases": [
-        {"version": "8.0.34", "image": "mongo:8.0.34@sha256:b9924c330a8bbc5800fe9c69f04a84e221eca7b28fd049a0354147d9908fa142", "pushed": "2026-10-27"},
         {"version": "8.0.38", "image": "mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4", "pushed": "2026-12-02"}
       ]
     },

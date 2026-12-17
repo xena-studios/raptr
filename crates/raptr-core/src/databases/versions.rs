@@ -303,8 +303,16 @@ mod tests {
         let top = &pick(DbEngine::Mariadb, Some("11.8")).unwrap().1.image;
         let e = target(DbEngine::Mariadb, "11.8", top, Some("11.4")).unwrap_err();
         assert!(e.contains("can't go back"), "{e}");
-        let old = &pick(DbEngine::Mongodb, Some("8.0.34")).unwrap().1.image;
-        let u = updates(DbEngine::Mongodb, "8.0", old);
+        let old = &pick(DbEngine::Mongodb, Some("9.0.4")).unwrap().1.image;
+        let u = updates(DbEngine::Mongodb, "9.0", old);
+        assert_eq!(u.patch.map(|r| r.version.as_str()), Some("9.0.8"));
+        assert!(u.majors.is_empty());
+        // 8.0.34 refuses to start on Linux 6.19 and newer (SERVER-121912): gone from the
+        // table, a host still on it is offered 8.0.38.
+        let gone =
+            "mongo:8.0.34@sha256:b9924c330a8bbc5800fe9c69f04a84e221eca7b28fd049a0354147d9908fa142";
+        let u = updates(DbEngine::Mongodb, "8.0", gone);
+        assert!(u.current.is_none());
         assert_eq!(u.patch.map(|r| r.version.as_str()), Some("8.0.38"));
         assert_eq!(
             u.majors

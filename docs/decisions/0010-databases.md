@@ -400,8 +400,8 @@ As built (asked for after stage 3): MongoDB is a fifth engine, `mongodb`, with
 collections of documents instead of tables. Everything a host and a database do works
 for it; what differs is below.
 
-- **Image.** The official `mongo` image, 8.0 (8.0.34 and 8.0.38 tested, 8.0.38 for new
-  hosts) and 9.0 for a major move, pinned by multi-arch index digest in the versions
+- **Image.** The official `mongo` image, 8.0 (8.0.38; 8.0.34 refuses to start on Linux
+  6.19 and newer, SERVER-121912) and 9.0 for a major move, pinned by multi-arch index digest in the versions
   table like the others. Its licence is the SSPL (MariaDB's is the GPL, PostgreSQL's its
   own, Valkey's BSD); Raptr runs the image as published and doesn't bundle it.
 - **Host.** Port 19017+ on this computer (27017 inside), 39017+ for other computers:

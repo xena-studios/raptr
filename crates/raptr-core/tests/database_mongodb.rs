@@ -587,21 +587,23 @@ fn update(core: &Core, id: &str, to: Option<&str>) -> (UpdateState, String) {
     }
 }
 
+/// A patch update within a line, cut short and finished on the next start. On 9.0: the
+/// 8.0 line has one release Raptr offers, as 8.0.34 refuses to start on Linux 6.19 and
+/// newer kernels, Ubuntu 26.04's among them (SERVER-121912, SERVER-131779).
 #[test]
 #[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
-fn mongodb_updates_in_place_and_moves_to_a_new_version() {
+fn mongodb_finishes_a_patch_cut_short() {
     if !enabled() {
         return;
     }
     let (dir, core) = common::setup_empty();
     let paths = Paths::at(dir.path().to_path_buf());
     let _cleanup = Cleanup(host::scope(&paths));
-    core.block_on(core.create_db_host(None, DbEngine::Mongodb, None, Some("8.0.34".into())))
+    core.block_on(core.create_db_host(None, DbEngine::Mongodb, None, Some("9.0.4".into())))
         .unwrap();
     let db = core
         .block_on(core.create_database_with(None, Some("mongodb".into()), "lp", None))
         .unwrap();
-    core.block_on(core.add_database_reader(&db.id)).unwrap();
     let name = host::docker_name(&paths, "mongodb");
     let c = core.database_connection(&db.id, None).unwrap();
     as_user(
@@ -610,9 +612,9 @@ fn mongodb_updates_in_place_and_moves_to_a_new_version() {
         "d.perms.insertMany([{ _id: 1 }, { _id: 2 }]); print(1);",
     );
     let u = core.db_host_updates("mongodb").unwrap();
-    assert_eq!(u.running, "8.0.34");
-    assert_eq!(u.patch.as_deref(), Some("8.0.38"));
-    assert_eq!(u.majors, ["9.0"]);
+    assert_eq!(u.running, "9.0.4");
+    assert_eq!(u.patch.as_deref(), Some("9.0.8"));
+    assert!(u.majors.is_empty(), "{:?}", u.majors);
 
     // A patch cut short (Raptr closed) after its image changed: the next start picks it
     // up and finishes it with its check (every collection validated, the feature
@@ -626,16 +628,16 @@ fn mongodb_updates_in_place_and_moves_to_a_new_version() {
         serde_json::from_str(&std::fs::read_to_string(&state_file).unwrap()).unwrap();
     let old_image = state["hosts"][0]["image"].as_str().unwrap().to_string();
     let new_image = old_image.replace(
-        "8.0.34@sha256:b9924c330a8bbc5800fe9c69f04a84e221eca7b28fd049a0354147d9908fa142",
-        "8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4",
+        "9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058",
+        "9.0.8@sha256:f3ab7aaf2a3e69494655e418eb450569a0bb6a1a913c3dc624245a0000bfaf4b",
     );
     assert_ne!(old_image, new_image);
     state["hosts"][0]["image"] = new_image.clone().into();
     state["patches"] = serde_json::json!([{
         "host": "mongodb",
-        "from": "8.0.34",
+        "from": "9.0.4",
         "from_image": old_image,
-        "to": "8.0.38",
+        "to": "9.0.8",
         "to_image": new_image,
         "backup": backup.name,
     }]);
@@ -647,7 +649,7 @@ fn mongodb_updates_in_place_and_moves_to_a_new_version() {
     let p = u.progress.expect("the update picked up");
     assert_eq!(p.state, UpdateState::Done, "{p:?}");
     assert!(p.steps.iter().any(|s| s.contains("check clean")), "{p:?}");
-    assert_eq!(u.running, "8.0.38");
+    assert_eq!(u.running, "9.0.8");
     let state: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&state_file).unwrap()).unwrap();
     assert!(
@@ -655,6 +657,35 @@ fn mongodb_updates_in_place_and_moves_to_a_new_version() {
         "{state}"
     );
     assert_eq!(ids(&name, &c, "perms"), "1,2");
+}
+
+/// A major move to a new line on a new volume, and going back.
+#[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
+fn mongodb_moves_to_a_new_version_and_back() {
+    if !enabled() {
+        return;
+    }
+    let (dir, core) = common::setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _cleanup = Cleanup(host::scope(&paths));
+    core.block_on(core.create_db_host(None, DbEngine::Mongodb, None, None))
+        .unwrap();
+    let db = core
+        .block_on(core.create_database_with(None, Some("mongodb".into()), "lp", None))
+        .unwrap();
+    core.block_on(core.add_database_reader(&db.id)).unwrap();
+    let name = host::docker_name(&paths, "mongodb");
+    let c = core.database_connection(&db.id, None).unwrap();
+    as_user(
+        &name,
+        &c,
+        "d.perms.insertMany([{ _id: 1 }, { _id: 2 }]); print(1);",
+    );
+    let u = core.db_host_updates("mongodb").unwrap();
+    assert_eq!(u.running, "8.0.38");
+    assert!(u.patch.is_none(), "{:?}", u.patch);
+    assert_eq!(u.majors, ["9.0"]);
 
     // A major move: a new volume set up on 9.0, the data and users put in.
     let (state, message) = update(&core, "mongodb", Some("9.0"));
