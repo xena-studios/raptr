@@ -152,13 +152,15 @@ const FONT =
   "'Hanken Grotesk',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 const MONO = "'JetBrains Mono',ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace";
 
-/** What the emails load, all from raptr.dev (web/apps/site/public/email): the mark as a 2x
- *  PNG in each theme's red, and the two fonts for clients that use web fonts. Never a
- *  per-email URL: nothing here can tell who opened what. */
+/** What the emails load, all from raptr.dev (web/apps/site/public/email, drawn by the
+ *  site's `pnpm og`): the "RAPTR | CLOUD" lockup as a 2x PNG in each theme (SVG doesn't
+ *  show in Gmail or Outlook), the XENA mark, and the two fonts for clients that use web
+ *  fonts. Never a per-email URL: nothing here can tell who opened what. */
 const ASSETS = "https://raptr.dev/email";
 export const EMAIL_ASSETS = {
-  markLight: `${ASSETS}/raptr-mark-light.png`,
-  markDark: `${ASSETS}/raptr-mark-dark.png`,
+  lockupLight: `${ASSETS}/raptr-cloud-light.png`,
+  lockupDark: `${ASSETS}/raptr-cloud-dark.png`,
+  xena: `${ASSETS}/xena-mark.png`,
   sans: `${ASSETS}/hanken-grotesk-latin.woff2`,
   mono: `${ASSETS}/jetbrains-mono-latin.woff2`,
 };
@@ -227,9 +229,13 @@ export function renderEmail(input: EmailContent): Email {
 </table>
 <p class="muted" style="margin:12px 0 0;font-size:14px;line-height:22px;color:${L.muted}">${e(m.action.expires)}</p>`
     : "";
-  // The mark: the light one inline; the dark one hidden unless the dark scheme applies.
-  const mark = (src: string) =>
-    `<img src="${src}" width="58" height="28" alt="" style="display:block;width:58px;height:28px;border:0;outline:none">`;
+  // The lockup: the Daylight one shows; the Console one only where the client says it's
+  // dark (prefers-color-scheme, or Outlook.com's data-ogsc). Where a client forces its own
+  // dark mode without saying so, the Daylight one's halo keeps it readable. Alt text in the
+  // email's own type, for when images are off.
+  const lockup = (src: string) =>
+    `<img src="${src}" width="245" height="36" alt="Raptr Cloud" style="display:block;width:245px;max-width:100%;height:auto;border:0;outline:none;font-family:${FONT};font-size:18px;line-height:36px;font-weight:700;color:${L.text}">`;
+  const year = new Date().getUTCFullYear();
   // Preheader filler keeps clients from pulling body text into the preview.
   const filler = "&#8199;&#65279;&#847; ".repeat(40);
   const html = `<!doctype html>
@@ -265,6 +271,8 @@ a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important
 .mark-light{display:none!important}
 .mark-dark{display:block!important;max-height:none!important;overflow:visible!important}
 }
+[data-ogsc] .mark-light{display:none!important}
+[data-ogsc] .mark-dark{display:block!important;max-height:none!important;overflow:visible!important}
 @media (max-width:600px){
 .outer{padding:24px 8px!important}
 .pad{padding:28px 20px 24px!important}
@@ -277,13 +285,7 @@ a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important
 <tr><td class="outer" align="center" style="padding:40px 12px">
 <!--[if mso]><table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;border-collapse:separate;font-family:${FONT}">
-<tr><td style="padding:0 4px 24px">
-<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
-<td style="padding:0 12px 0 0;vertical-align:middle"><a href="https://raptr.dev" target="_blank" style="text-decoration:none"><div class="mark-light">${mark(EMAIL_ASSETS.markLight)}</div><div class="mark-dark" style="display:none;max-height:0;overflow:hidden;mso-hide:all">${mark(EMAIL_ASSETS.markDark)}</div></a></td>
-<td style="vertical-align:middle;font-family:${FONT};font-size:21px;line-height:28px;font-weight:800;letter-spacing:0.05em;text-transform:uppercase"><a class="text" href="https://raptr.dev" target="_blank" style="color:${L.text};text-decoration:none">Raptr</a></td>
-<td style="padding:0 0 0 12px;vertical-align:middle"><div class="muted rule mono" style="border-left:1px solid ${L.rule};padding:2px 0 2px 12px;${label};font-size:13px;line-height:16px;font-weight:500;color:${L.muted}">Cloud</div></td>
-</tr></table>
-</td></tr>
+<tr><td style="padding:0 2px 22px"><a href="https://raptr.dev" target="_blank" style="text-decoration:none"><div class="mark-light">${lockup(EMAIL_ASSETS.lockupLight)}</div><div class="mark-dark" style="display:none;max-height:0;overflow:hidden;mso-hide:all">${lockup(EMAIL_ASSETS.lockupDark)}</div></a></td></tr>
 <tr><td class="card pad" bgcolor="${L.raised}" style="background:${L.raised};border:1px solid ${L.rule};border-radius:6px;padding:36px 36px 32px">
 <h1 class="text" style="margin:0 0 16px;font-family:${FONT};font-size:24px;line-height:32px;font-weight:700;letter-spacing:-0.02em;color:${L.text}">${e(m.heading)}</h1>
 ${m.body.map(para).join("\n")}
@@ -296,6 +298,12 @@ ${action}
 <p style="margin:0 0 8px">${e(m.reason)}</p>
 <p style="margin:0 0 16px">Raptr Cloud is run by Xena Studios. Questions? Reply to this email or write to <a class="muted" href="mailto:${SUPPORT}" style="color:${L.muted};text-decoration:underline">${SUPPORT}</a>.</p>
 <p class="mono" style="margin:0;${label};font-size:12px;line-height:18px"><a class="muted" href="https://raptr.dev" target="_blank" style="color:${L.muted};text-decoration:underline">raptr.dev</a> &middot; <a class="muted" href="${PRIVACY}" target="_blank" style="color:${L.muted};text-decoration:underline">Privacy</a></p>
+</td></tr>
+<tr><td style="padding:24px 4px 0">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
+<td style="padding:0 16px 0 0;vertical-align:middle"><img src="${EMAIL_ASSETS.xena}" width="73" height="12" alt="" style="display:block;width:73px;height:12px;border:0;outline:none"></td>
+<td class="muted mono" style="vertical-align:middle;${label};font-size:12px;line-height:12px;color:${L.muted}">&copy; ${year} Xena Studios</td>
+</tr></table>
 </td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
@@ -380,7 +388,7 @@ export function securityNoticeEmail(a: {
     subject: "Security notice for your Raptr Cloud account",
     preheader: `${what[0]}.`,
     heading: a.heading ?? "A change to how you sign in",
-    body: [...what.map((w) => `${w} on your Raptr Cloud account.`), ...(a.more ? [a.more] : [])],
+    body: [...what.map((w) => `${w}.`), ...(a.more ? [a.more] : [])],
     note: "If this was you, there's nothing to do. If it wasn't, sign in and check Settings → Sign-in & security and Settings → Devices, or reply to this email.",
     reason: `${BECAUSE_ACCOUNT} We email it about every change to how you sign in.`,
   });

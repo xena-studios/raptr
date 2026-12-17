@@ -1,6 +1,6 @@
 A change to how you sign in
 
-A passkey ("Phone") was added on your Raptr Cloud account.
+A passkey ("Phone") was added.
 
 If this was you, there's nothing to do. If it wasn't, sign in and check Settings → Sign-in & security and Settings → Devices, or reply to this email.
 

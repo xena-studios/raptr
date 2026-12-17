@@ -56,7 +56,12 @@ describe("emails", () => {
   for (const [name, mail] of Object.entries(all)) {
     it(`renders ${name}`, async () => {
       expect(mail.type).toBe(name.split("-")[0]);
-      await expect(mail.html).toMatchFileSnapshot(`./emails/${name}.html`);
+      // The footer's year is the year it's sent.
+      const year = new RegExp(`&copy; ${new Date().getUTCFullYear()} Xena Studios`);
+      expect(mail.html).toMatch(year);
+      await expect(mail.html.replace(year, "&copy; YEAR Xena Studios")).toMatchFileSnapshot(
+        `./emails/${name}.html`,
+      );
       await expect(mail.text).toMatchFileSnapshot(`./emails/${name}.txt`);
 
       // The layout: one 600px column of tables, light and dark, a hidden preheader, the
@@ -70,12 +75,16 @@ describe("emails", () => {
       for (const t of tables) expect(t).toContain('role="presentation"');
       // Well under Gmail's 102KB clipping.
       expect(new TextEncoder().encode(mail.html).length).toBeLessThan(20_000);
-      // Nothing loaded but the mark and the fonts on raptr.dev (the same for everyone, so
-      // nothing can tell who opened what), nothing tracked, nothing to unsubscribe from.
+      // Nothing loaded but the lockup, the XENA mark and the fonts on raptr.dev (the same for
+      // everyone, so nothing can tell who opened what), nothing tracked, nothing to
+      // unsubscribe from. The lockup in each theme, named for when images are off.
       expect(mail.html).not.toMatch(/<script|<link |<svg|unsubscribe/i);
       const images = mail.html.match(/<img\b[^>]*>/g) ?? [];
-      expect(images).toHaveLength(2);
-      for (const img of images) expect(img).toMatch(/ width="\d+" height="\d+" alt=""/);
+      expect(images).toHaveLength(3);
+      for (const img of images) expect(img).toMatch(/ width="\d+" height="\d+" alt="[^"]*"/);
+      expect(images.filter((i) => i.includes('alt="Raptr Cloud"'))).toHaveLength(2);
+      // The Console lockup stays hidden unless the client says it's dark.
+      expect(mail.html).toMatch(/<div class="mark-dark" style="display:none;[^"]*mso-hide:all">/);
       const loaded = [
         ...[...mail.html.matchAll(/<img\b[^>]* src="([^"]+)"/g)].map((m) => m[1]),
         ...[...mail.html.matchAll(/url\(([^)]*)\)/g)].map((m) => m[1]),
@@ -114,7 +123,7 @@ describe("emails", () => {
       expires: "Soon.",
     });
     expect(mail.html).not.toContain("<img src=x");
-    expect(mail.html.match(/<img\b/g)).toHaveLength(2);
+    expect(mail.html.match(/<img\b/g)).toHaveLength(3);
     expect(mail.html).not.toContain("<script>");
     expect(mail.html).toContain("A&amp;B &lt;script&gt;");
   });

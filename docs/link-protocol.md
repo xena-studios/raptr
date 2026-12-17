@@ -184,16 +184,20 @@ address to confirm) with a button; only the button posts the token to `verify` o
 Emails are transactional: plain text and HTML, from `EMAIL_FROM` with replies to
 `EMAIL_REPLY_TO`, no unsubscribe link and no tracking (Resend's open and click tracking
 stay off, so links are never rewritten). One layout (`src/email.ts`), in the site's and
-app's look: a preheader; the "RAPTR | CLOUD" wordmark, with the raptor as a 2x PNG and
-the name as text; a heading; one button with the link spelled out under it and when it
+app's look: a preheader; the "RAPTR | CLOUD" lockup as a 2x PNG (SVG doesn't show in
+Gmail or Outlook); a heading; one button with the link spelled out under it and when it
 expires; a "didn't ask for this" line; and a footer (why this address got it, "Raptr
-Cloud is run by Xena Studios", support@raptr.dev, raptr.dev and the privacy policy).
-Tables and inline styles, at most 600px wide, Daylight inline (so it reads right where
-a client drops the `<style>` block) and the Console where a client honours
-`prefers-color-scheme`. All it loads is the same for everyone, from
-`https://raptr.dev/email/` (web/apps/site/public/email: the mark in each theme's red,
-and Hanken Grotesk and JetBrains Mono for clients with web fonts), so the site deploys
-before a change to them. `web/apps/cloud/test/emails/` has every one rendered, and
+Cloud is run by Xena Studios", support@raptr.dev, raptr.dev and the privacy policy, then
+the XENA mark and the copyright, as on every Xena site). Tables and inline styles, at
+most 600px wide, Daylight inline (so it reads right where a client drops the `<style>`
+block) and the Console where a client says it's dark (`prefers-color-scheme`, or
+Outlook.com's `data-ogsc`); where a client forces its own dark mode without saying so
+(the Gmail apps, Outlook on Windows), it recolours the text and the Daylight lockup's
+hairline halo keeps it readable. All it loads is the same for everyone, from
+`https://raptr.dev/email/` (web/apps/site/public/email, drawn by the site's `pnpm og`:
+the lockup in each theme, the XENA mark, and Hanken Grotesk and JetBrains Mono for
+clients with web fonts), so the site deploys before (or with) a change to them; emails
+already sent keep pointing there, so those paths stay put. `web/apps/cloud/test/emails/` has every one rendered, and
 `pnpm -C web/apps/cloud emails:preview` writes them in more states to
 `web/apps/cloud/emails-preview/`. Each carries a Resend tag `type`
 (`sign_in`, `email_change`, `email_changed_notice`, `security_notice`, `invite`,

@@ -1,6 +1,6 @@
 A recovery code was used
 
-A recovery code was used to sign in on your Raptr Cloud account.
+A recovery code was used to sign in.
 
 9 recovery codes are left. You can make new ones in Settings → Sign-in & security.
 
