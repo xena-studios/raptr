@@ -259,7 +259,8 @@ touches the owner's. The `hello` reply says `"window": true` for the app.
 ## The data folder
 
 `storage::paths::Paths`. By default `~/Library/Application Support/Raptr` (macOS),
-`%LOCALAPPDATA%\Raptr` (Windows) or `$XDG_DATA_HOME/raptr`, usually `~/.local/share/raptr`
+`%LOCALAPPDATA%\Xena Studios\Raptr` (Windows; `%LOCALAPPDATA%\Raptr` is the app's
+install folder, which data never shares) or `$XDG_DATA_HOME/raptr`, usually `~/.local/share/raptr`
 (Linux); `RAPTR_HOME` overrides it everywhere. The engine, the `raptr` command, the
 desktop app and `install.sh`'s service all use `Paths::default_location`, so they agree.
 A folder in a pre-0.1 default place (`dev.raptr.Raptr`, Roaming `raptr\Raptr\data`) is

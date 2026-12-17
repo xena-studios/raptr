@@ -211,7 +211,16 @@ raptr list --json
 ## A different data folder
 
 Raptr keeps everything (servers, backups, settings) in its data folder; `raptr doctor`
-prints where it is. Set `RAPTR_HOME` to use another folder, for example on a bigger disk:
+prints where it is. By default that's:
+
+| OS | Data folder |
+|---|---|
+| macOS | `~/Library/Application Support/Raptr` |
+| Windows | `%LOCALAPPDATA%\Xena Studios\Raptr` (the app itself is in `%LOCALAPPDATA%\Raptr`) |
+| Linux | `~/.local/share/raptr` |
+
+To keep servers and their backups on another drive, use Settings → Storage in the app.
+Set `RAPTR_HOME` to use another data folder altogether, for example on a bigger disk:
 
 ```sh
 RAPTR_HOME=/srv/raptr raptr serve

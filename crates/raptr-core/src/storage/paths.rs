@@ -6,7 +6,8 @@ use crate::{Error, Result};
 /// Where Raptr keeps its files: the data folder.
 ///
 /// - macOS: `~/Library/Application Support/Raptr`
-/// - Windows: `%LOCALAPPDATA%\Raptr`
+/// - Windows: `%LOCALAPPDATA%\Xena Studios\Raptr` (`%LOCALAPPDATA%\Raptr` is where the
+///   installer puts the app itself)
 /// - Linux: `~/.local/share/raptr` (`$XDG_DATA_HOME/raptr`)
 ///
 /// `RAPTR_HOME` puts it anywhere. Servers, their backups, the trash and `tmp/` can live
@@ -206,9 +207,11 @@ fn default_root() -> Result<PathBuf> {
         .ok_or_else(|| Error::Other("couldn't find your home folder".into()))?;
     #[cfg(target_os = "macos")]
     let root = base.data_dir().join("Raptr");
-    // Local, not Roaming: servers are big, and they belong to this computer.
+    // Local, not Roaming: servers are big, and they belong to this computer. Not
+    // `%LOCALAPPDATA%\Raptr`: that's the app's own install folder (Tauri's per-user
+    // installer), and data must never share a folder with the app.
     #[cfg(windows)]
-    let root = base.data_local_dir().join("Raptr");
+    let root = base.data_local_dir().join("Xena Studios").join("Raptr");
     #[cfg(not(any(target_os = "macos", windows)))]
     let root = base.data_dir().join("raptr");
     Ok(root)
@@ -343,7 +346,13 @@ mod tests {
         let name = root.file_name().unwrap().to_string_lossy().to_lowercase();
         assert_eq!(name, "raptr");
         #[cfg(windows)]
-        assert!(!root.to_string_lossy().contains("Roaming"));
+        {
+            assert!(!root.to_string_lossy().contains("Roaming"));
+            // Not the installer's folder for the app (`%LOCALAPPDATA%\<productName>`).
+            let base = directories::BaseDirs::new().unwrap();
+            assert_ne!(root, base.data_local_dir().join("Raptr"));
+            assert!(root.starts_with(base.data_local_dir()));
+        }
     }
 
     #[test]

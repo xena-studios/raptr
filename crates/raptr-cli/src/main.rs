@@ -121,7 +121,7 @@ worlds and db) to drive the engine on another machine over SSH.
 Add --json to versions, list, doctor, tools, addons list/search/info, schedules list,
 players, worlds and the commands above for machine-readable output.
 Set RAPTR_HOME to use a different data folder (by default ~/Library/Application Support/Raptr,
-%LOCALAPPDATA%\\Raptr or ~/.local/share/raptr).";
+%LOCALAPPDATA%\\Xena Studios\\Raptr or ~/.local/share/raptr).";
 
 /// Why a command that changes servers here is refused while the app owns them.
 pub(crate) const APP_IS_OPEN: &str = "Raptr is open: do this in the app, or quit it first.";

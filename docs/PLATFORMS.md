@@ -25,8 +25,11 @@ the background.
 | OS | Folder |
 |---|---|
 | macOS | `~/Library/Application Support/Raptr` |
-| Windows | `%LOCALAPPDATA%\Raptr` |
+| Windows | `%LOCALAPPDATA%\Xena Studios\Raptr` |
 | Linux | `$XDG_DATA_HOME/raptr` (usually `~/.local/share/raptr`) |
+
+On Windows the app itself is installed in `%LOCALAPPDATA%\Raptr` (Tauri's per-user
+installer). Data has its own folder, so updating or uninstalling the app never touches it.
 
 `RAPTR_HOME` overrides it on every OS. Servers, their backups and the trash can live
 somewhere else, such as an external drive: Settings → Storage.
