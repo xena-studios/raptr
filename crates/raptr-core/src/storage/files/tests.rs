@@ -881,9 +881,13 @@ fn windows_drives_streams_and_devices_are_refused() {
         zip.write_all(b"x").unwrap();
     }
     zip.finish().unwrap();
-    assert_eq!(extract(&paths, "s", "w.zip").unwrap(), 1);
+    // A leading drive is dropped (the zip crate's own rule), so that entry lands
+    // inside; the device and the stream are skipped.
+    assert_eq!(extract(&paths, "s", "w.zip").unwrap(), 2);
     assert!(root.join("ok.txt").is_file());
+    assert!(root.join("evil.txt").is_file());
     assert!(!dir.path().join("evil.txt").exists());
+    assert!(!root.join("x.txt").exists());
 }
 
 /// A broken symlink planted where a copy would go is never written through: the copy
