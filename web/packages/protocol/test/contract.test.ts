@@ -88,7 +88,9 @@ describe.skipIf(!bin || !unix)("the real engine", () => {
   it("fails the way the client expects", async () => {
     const missing = await raptr.call("start", { id: "nope" }).catch((e) => e);
     expect(missing).toBeInstanceOf(RpcError);
-    expect((missing as RpcError).code).toBe(ErrorCode.Failed);
+    // An unknown server has its own code (the app shows "Nothing here").
+    expect((missing as RpcError).code).toBe(ErrorCode.NotFound);
+    expect((missing as RpcError).isNotFound).toBe(true);
     const typo = await raptr
       .call("list_files", { id: "nope", pathh: "x" } as never)
       .catch((e) => e);
