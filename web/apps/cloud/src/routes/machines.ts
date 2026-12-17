@@ -13,6 +13,7 @@ import {
   TICKET_TYP,
   verifyTicket,
 } from "../link/token.ts";
+import { checkName, fitName } from "../profile.ts";
 import { canManage, computePerms, type GrantRow, membersOf, revokeUser } from "../teams.ts";
 import {
   ApiError,
@@ -24,6 +25,7 @@ import {
   formatCode,
   ipBucket,
   LIMITS,
+  netBucket,
   newCode,
   newId,
   normalizeCode,
@@ -85,19 +87,24 @@ function machinesQuery(p: Principal, where: string): string {
 const GUEST_FILTER = `(om.role != 'guest' OR EXISTS (SELECT 1 FROM grants g
   WHERE g.org_id = m.org_id AND g.user_id = om.user_id AND g.machine_id = m.id))`;
 
-/** A linked machine in one of the principal's orgs, with their role there; 404 otherwise.
- *  (A guest without grants on it gets 403 when asking for a token.) */
+/** A linked machine in one of the principal's orgs, with their role there; 404 otherwise,
+ *  and for a guest without grants on it (it isn't theirs to know about). */
 async function machineFor(
   c: Context<AppEnv>,
   machineId: string,
   p: Principal,
 ): Promise<MachineRow> {
-  const m = await c.env.DB.prepare(machinesQuery(p, "m.id = ?"))
+  const m = await c.env.DB.prepare(machinesQuery(p, `m.id = ? AND ${GUEST_FILTER}`))
     .bind(p.userId, machineId)
     .first<MachineRow>();
   if (!m) throw new ApiError(404, "not_found", "No such machine.");
   return m;
 }
+
+/** A machine's name as typed: the name rules, up to 100 characters; a hostname
+ *  (`mc.example.net`) is fine, since machine names never reach an email. */
+const machineName = (input: string): string =>
+  checkName(input, "A machine's name", 100, { links: true });
 
 function isEd25519Public(x: string): boolean {
   try {
@@ -126,7 +133,8 @@ machineRoutes.post("/pair/start", async (c) => {
       '"machine_public_key" must be an Ed25519 public key (32 bytes, base64url).',
     );
   }
-  const name = reqStr(body, "name", 100);
+  // The machine's hostname, from its engine: cleaned, never refused.
+  const name = fitName(reqStr(body, "name", 400), "Machine", 100, { links: true });
   const os = reqStr(body, "os", 32);
   const arch = reqStr(body, "arch", 32);
   const version = reqStr(body, "version", 32);
@@ -155,14 +163,23 @@ machineRoutes.post("/pair/start", async (c) => {
 
 machineRoutes.post("/pair/claim", requireAuth, async (c) => {
   const p = c.get("principal");
-  await rateLimit(c.env, LIMITS.pairClaim, ipBucket(clientIp(c)));
+  const ip = clientIp(c);
+  const net = netBucket(ip);
+  await rateLimit(c.env, LIMITS.pairClaim, ipBucket(ip));
   await rateLimit(c.env, LIMITS.pairClaimUser, p.userId);
+  await checkLimit(c.env, LIMITS.pairClaimFailedUser, p.userId);
+  await checkLimit(c.env, LIMITS.pairClaimFailedNet, net);
   await checkLimit(c.env, LIMITS.pairClaimFailed, "all");
   const body = await readBody(c);
   const code = normalizeCode(reqStr(body, "code", 20));
-  // A wrong code counts against everyone's guesses together.
+  // A wrong code counts against the account, its network, and everyone's guesses together
+  // (a breaker set far above what one account or network can reach).
   const invalid = async () => {
-    await rateLimit(c.env, LIMITS.pairClaimFailed, "all");
+    await Promise.all([
+      rateLimit(c.env, LIMITS.pairClaimFailedUser, p.userId).catch(() => {}),
+      rateLimit(c.env, LIMITS.pairClaimFailedNet, net).catch(() => {}),
+      rateLimit(c.env, LIMITS.pairClaimFailed, "all").catch(() => {}),
+    ]);
     return new ApiError(
       404,
       "invalid_code",
@@ -199,7 +216,8 @@ machineRoutes.post("/pair/claim", requireAuth, async (c) => {
     throw new ApiError(403, "forbidden", "You can't add machines to that organisation.");
 
   const machineId = newId("mch");
-  const name = str(body, "name", { max: 100, optional: true }) ?? pair.name;
+  const asked = str(body, "name", { max: 400, optional: true });
+  const name = asked ? machineName(asked) : pair.name;
   const t = now();
   // The machine's owner now has PAIR_TTL to confirm who claimed it, on the machine.
   const claimed = await c.env.DB.prepare(
@@ -375,8 +393,7 @@ machineRoutes.patch("/machines/:id", requireAuth, async (c) => {
   const m = await machineFor(c, c.req.param("id"), p);
   if (!canManage(m.role)) throw new ApiError(403, "forbidden", "You can't rename this machine.");
   const body = await readBody(c);
-  const name = reqStr(body, "name", 100).trim();
-  if (!name) throw new ApiError(400, "bad_request", '"name" is required.');
+  const name = machineName(reqStr(body, "name", 400));
   await c.env.DB.prepare("UPDATE machines SET name = ? WHERE id = ?").bind(name, m.id).run();
   return c.json(machineJson({ ...m, name }));
 });
@@ -400,6 +417,11 @@ machineRoutes.delete("/machines/:id", requireAuth, async (c) => {
 });
 
 machineRoutes.post("/machines/:id/token", requireAuthOrToken, async (c) => {
+  // Issued as of when the request came in, before the caller, their role and grants were
+  // read: a change (or revocation) that lands while this runs revokes with an `at` at or
+  // after this `iat`, so the engine refuses a token made from what was there before (it
+  // refuses `iat <= at`).
+  const iat = c.get("t0") ?? now();
   const p = c.get("principal");
   const m = await machineFor(c, c.req.param("id"), p);
   // An API token is its own device: the token's name and key, the service account's name.
@@ -426,7 +448,6 @@ machineRoutes.post("/machines/:id/token", requireAuthOrToken, async (c) => {
   if (!perms)
     throw new ApiError(403, "forbidden", "You don't have any access to this machine yet.");
   const key = await signingKey(c.env);
-  const iat = now();
   const claims: LinkClaims = {
     iss: c.env.CLOUD_URL,
     aud: m.id,

@@ -22,6 +22,8 @@ export default defineConfig(async () => {
             DISCORD_CLIENT_SECRET: "discord-secret",
             // Emails are logged, not sent (helpers/setup.ts keeps them).
             EMAIL_DEV_LOG: "1",
+            // Far above what the tests send in a day (test/budget.test.ts tries the cap).
+            EMAIL_DAILY_LIMIT: "1000000",
           },
         },
       }),

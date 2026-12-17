@@ -33,6 +33,9 @@ export interface Env {
   EMAIL_FROM?: string;
   /** Where replies go: a monitored address (support@raptr.dev), never a no-reply one. */
   EMAIL_REPLY_TO?: string;
+  /** The whole Cloud's emails a day (a whole number, default 90): kept below the sender's
+   *  own quota, with a fifth held for security notices (src/outbox.ts). */
+  EMAIL_DAILY_LIMIT?: string;
   /** "1": write emails to the log instead of sending them (tests, local development; a
    *  loopback CLOUD_URL without a sender does the same). */
   EMAIL_DEV_LOG?: string;
@@ -52,5 +55,9 @@ export interface Principal {
 
 export interface AppEnv {
   Bindings: Env;
-  Variables: { principal: Principal };
+  Variables: {
+    principal: Principal;
+    /** When the request came in (unix seconds), before anything was read for it. */
+    t0: number;
+  };
 }

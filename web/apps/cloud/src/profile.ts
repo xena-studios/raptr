@@ -28,24 +28,48 @@ const VISIBLE = /[\p{L}\p{N}\p{S}]/u;
  *  and invites, and must not read as links. */
 const LOOKS_LIKE_URL = /[a-z][a-z0-9+.-]*:\/\/|[\p{L}\p{N}-]\.[a-z]{2,63}(?![\p{L}\p{N}])/iu;
 
-/** Why a name (already trimmed) isn't allowed, or null. */
-function nameProblem(name: string, max: number): string | null {
+/** Why a name (already trimmed) isn't allowed, or null. `links`: it may read as a domain
+ *  (a machine's hostname, `mc.example.net`), for names that never reach an email. */
+function nameProblem(name: string, max: number, links = false): string | null {
   if (!name) return "can't be empty";
   if ([...name].length > max) return `can be at most ${max} characters`;
   if (BAD_NAME_CHARS.test(name)) return "can't contain control or invisible characters";
   if (!VISIBLE.test(name)) return "needs at least one letter, digit or symbol";
-  if (LOOKS_LIKE_URL.test(name)) return "can't be a web address or a domain";
+  if (!links && LOOKS_LIKE_URL.test(name)) return "can't be a web address or a domain";
   return null;
 }
 
-/** A name from a request (a display name, or with `what` and `max` an org's), or 400
- *  `bad_request` saying what's wrong with it. */
-export function checkName(input: unknown, what = "Your name", max = NAME_MAX): string {
+/** A name from a request (a display name, or with `what` and `max` an org's, a passkey's,
+ *  a token's…), or 400 `bad_request` saying what's wrong with it. */
+export function checkName(
+  input: unknown,
+  what = "Your name",
+  max = NAME_MAX,
+  opts: { links?: boolean } = {},
+): string {
   if (typeof input !== "string") throw new ApiError(400, "bad_request", '"name" must be a string.');
   const name = input.normalize("NFC").trim();
-  const problem = nameProblem(name, max);
+  const problem = nameProblem(name, max, opts.links);
   if (problem) throw new ApiError(400, "bad_request", `${what} ${problem}.`);
   return name;
+}
+
+/** Whether a name (as stored) is fit for an email: no web addresses or domains. */
+export const nameFitsEmail = (name: string): boolean => nameProblem(name, 200) === null;
+
+/** A name sent by software rather than typed (a machine's hostname, a desktop's "Raptr on
+ *  …"): cleaned of control and invisible characters and cut to `max`, or `fallback` when
+ *  nothing visible is left. Never refused, so pairing and signing in can't fail on it. */
+export function fitName(
+  input: string | null | undefined,
+  fallback: string,
+  max: number,
+  opts: { links?: boolean } = {},
+): string {
+  if (!input) return fallback;
+  const chars = [...input.normalize("NFC").replace(BAD_NAME_CHARS_ALL, "").trim()];
+  const name = chars.slice(0, max).join("").trim();
+  return nameProblem(name, max, opts.links) ? fallback : name;
 }
 
 /** A display name from a request: 1 to 60 characters, visible, not a web address. */
@@ -69,8 +93,13 @@ export function newAccountName(given: string | null | undefined, email: string):
 
 // --- Pictures --------------------------------------------------------------------------------
 
-/** At most 200 KB. The app sends a 256×256 WebP, a few KB. */
-export const AVATAR_MAX = 200 * 1024;
+/** At most 32 KB: the app sends a 256×256 WebP of a few KB, and providers' pictures are
+ *  asked for at 256 px. Pictures live in D1, so this keeps the database small. */
+export const AVATAR_MAX = 32 * 1024;
+
+/** The error for a picture over AVATAR_MAX. */
+export const tooBig = () =>
+  new ApiError(413, "payload_too_large", "That picture is too big (32 KB at most).");
 
 export type ImageType = "image/webp" | "image/png" | "image/jpeg";
 export const IMAGE_TYPES: readonly ImageType[] = ["image/webp", "image/png", "image/jpeg"];
@@ -143,12 +172,11 @@ export function imageSize(
   return null;
 }
 
-/** Checks a picture: an allowed type by its magic bytes, at most 200 KB, and at most
+/** Checks a picture: an allowed type by its magic bytes, at most 32 KB, and at most
  *  1024×1024 by its header (a small file can't claim a huge canvas). */
 export function checkImage(bytes: Uint8Array): ImageType {
   if (bytes.length === 0) throw new ApiError(400, "bad_image", "That picture is empty.");
-  if (bytes.length > AVATAR_MAX)
-    throw new ApiError(413, "payload_too_large", "That picture is too big (200 KB at most).");
+  if (bytes.length > AVATAR_MAX) throw tooBig();
   const type = sniffImage(bytes);
   if (!type) throw new ApiError(400, "bad_image", "A picture must be a WebP, PNG or JPEG image.");
   const size = imageSize(bytes, type);
@@ -270,13 +298,19 @@ const fetchFailed = () =>
 
 /**
  * Downloads a provider picture: an allowlisted HTTPS URL, no redirects, an image
- * content type, at most 200 KB (read in a stream, never more), then the magic-byte check.
+ * content type, at most 32 KB (read in a stream, never more), then the magic-byte check.
  */
 export async function fetchProviderAvatar(
   input: string,
 ): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: ImageType }> {
-  const url = providerAvatarUrl(input);
+  let url = providerAvatarUrl(input);
   if (!url) throw fetchFailed();
+  // Discord pictures saved before they were asked for as WebP: a PNG is often too big.
+  const u = new URL(url);
+  if (u.hostname === "cdn.discordapp.com" && u.pathname.endsWith(".png")) {
+    u.pathname = `${u.pathname.slice(0, -4)}.webp`;
+    url = u.toString();
+  }
   let res: Response;
   try {
     res = await fetch(url, {

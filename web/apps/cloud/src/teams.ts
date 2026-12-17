@@ -3,7 +3,7 @@
 // plus their grants on the machine; the engine enforces it and evaluates groups itself.
 import type { Context } from "hono";
 import type { AppEnv, Principal } from "./env.ts";
-import { ApiError, now } from "./util.ts";
+import { ApiError, auditStatement, now } from "./util.ts";
 
 export const ROLES = ["owner", "admin", "operator", "viewer", "guest"] as const;
 export type Role = (typeof ROLES)[number];
@@ -247,4 +247,82 @@ export async function revokeDeviceOn(
       }),
     ),
   );
+}
+
+export interface MadeToken {
+  id: string;
+  name: string;
+  org_id: string;
+  account: string;
+}
+
+/** The live API tokens `maker` made (in `orgId`, else anywhere). Tokens from before Cloud
+ *  kept who made each count as their service account's maker's. */
+export async function tokensMadeBy(
+  c: Context<AppEnv>,
+  maker: string,
+  orgId?: string,
+): Promise<MadeToken[]> {
+  const rows = await c.env.DB.prepare(
+    `SELECT t.id, t.name, s.org_id, s.name AS account FROM api_tokens t
+     JOIN service_accounts s ON s.id = t.service_account_id
+     WHERE t.revoked_at IS NULL AND (t.created_by = ?1 OR (t.created_by IS NULL AND s.created_by = ?1))
+     ${orgId ? "AND s.org_id = ?2" : ""}`,
+  )
+    .bind(...(orgId ? [maker, orgId] : [maker]))
+    .all<MadeToken>();
+  return rows.results;
+}
+
+/** Revoking these tokens, audited: statements to batch with the change that causes it. */
+export function revokeTokenStatements(
+  c: Context<AppEnv>,
+  tokens: MadeToken[],
+): D1PreparedStatement[] {
+  const db = c.env.DB;
+  const p = c.get("principal");
+  const t = now();
+  return tokens.flatMap((k) => [
+    db
+      .prepare("UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+      .bind(t, k.id),
+    auditStatement(c, {
+      action: "api_token_revoked",
+      userId: p.userId,
+      orgId: k.org_id,
+      deviceId: p.deviceId,
+      target: k.id,
+      detail: `${k.name} for ${k.account}: its maker can no longer manage tokens`,
+    }),
+  ]);
+}
+
+/** Tells every machine of each token's org that it's revoked. */
+export async function tokensRevokedOnMachines(
+  c: Context<AppEnv>,
+  tokens: MadeToken[],
+): Promise<void> {
+  const machines = new Map<string, string[]>();
+  for (const k of tokens) {
+    const ids = machines.get(k.org_id) ?? (await orgMachines(c, k.org_id));
+    machines.set(k.org_id, ids);
+    await revokeDeviceOn(c, ids, k.id);
+  }
+}
+
+/**
+ * Revokes the live API tokens `maker` made in `orgId`: when they leave the org or drop
+ * below admin there, what they made stops working with them (decision 0005). Each is
+ * audited, and every machine of the org is told.
+ */
+export async function revokeTokensMadeBy(
+  c: Context<AppEnv>,
+  maker: string,
+  orgId: string,
+): Promise<number> {
+  const tokens = await tokensMadeBy(c, maker, orgId);
+  if (!tokens.length) return 0;
+  await c.env.DB.batch(revokeTokenStatements(c, tokens));
+  await tokensRevokedOnMachines(c, tokens);
+  return tokens.length;
 }

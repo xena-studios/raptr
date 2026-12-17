@@ -4,9 +4,10 @@
 
 import { type Context, Hono } from "hono";
 import { clearSessionCookie, requireAuth } from "../auth.ts";
-import { accountDeletedEmail, sendEmail } from "../email.ts";
+import { accountDeletedEmail } from "../email.ts";
 import type { AppEnv } from "../env.ts";
 import { proveIfTwoFactor, secondFactors } from "../factors.ts";
+import { later, send } from "../outbox.ts";
 import {
   AVATAR_MAX,
   avatarUrl,
@@ -19,8 +20,14 @@ import {
   IMAGE_TYPES,
   type ImageType,
   saveAvatar,
+  tooBig,
 } from "../profile.ts";
-import { revokeUser } from "../teams.ts";
+import {
+  revokeTokenStatements,
+  revokeUser,
+  tokensMadeBy,
+  tokensRevokedOnMachines,
+} from "../teams.ts";
 import {
   ApiError,
   audit,
@@ -132,7 +139,7 @@ meRoutes.patch("/me", requireAuth, async (c) => {
 });
 
 /** Uploads a picture: the raw bytes (`Content-Type: image/webp`, `image/png` or
- *  `image/jpeg`), at most 200 KB, checked by their magic bytes. */
+ *  `image/jpeg`), at most 32 KB, checked by their magic bytes. */
 meRoutes.put("/me/avatar", requireAuth, async (c) => {
   const p = c.get("principal");
   const declared = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
@@ -142,8 +149,7 @@ meRoutes.put("/me/avatar", requireAuth, async (c) => {
       "unsupported_media_type",
       "Send the picture as image/webp, image/png or image/jpeg.",
     );
-  if (Number(c.req.header("content-length") ?? "0") > AVATAR_MAX)
-    throw new ApiError(413, "payload_too_large", "That picture is too big (200 KB at most).");
+  if (Number(c.req.header("content-length") ?? "0") > AVATAR_MAX) throw tooBig();
   await rateLimit(c.env, LIMITS.profile, p.userId);
   const bytes = await readCapped(c.req.raw, AVATAR_MAX);
   const type = checkImage(bytes);
@@ -243,7 +249,7 @@ async function readCapped(req: Request, max: number): Promise<Uint8Array<ArrayBu
     size += value.byteLength;
     if (size > max) {
       await reader.cancel();
-      throw new ApiError(413, "payload_too_large", "That picture is too big (200 KB at most).");
+      throw tooBig();
     }
     chunks.push(value);
   }
@@ -334,6 +340,11 @@ meRoutes.delete("/me", requireAuth, async (c) => {
       : [];
   const unlinking = await machinesOf(gone.map((o) => o.id));
   const leaving = await machinesOf(left.map((o) => o.id));
+  // The API tokens they made in the organisations that stay stop working with the account
+  // (those in the organisations that go, go with them).
+  const tokens = (await tokensMadeBy(c, p.userId)).filter((k) =>
+    left.some((o) => o.id === k.org_id),
+  );
   const t = now();
   await forgetAvatar(c.env, p.userId);
   try {
@@ -367,6 +378,11 @@ meRoutes.delete("/me", requireAuth, async (c) => {
       db.prepare("DELETE FROM device_codes WHERE approved_by = ?").bind(p.userId),
       db.prepare("DELETE FROM pair_codes WHERE claimed_by = ?").bind(p.userId),
       db.prepare("DELETE FROM challenges WHERE user_id = ?").bind(p.userId),
+      ...revokeTokenStatements(c, tokens),
+      // And any made since the list above was read.
+      db
+        .prepare("UPDATE api_tokens SET revoked_at = ? WHERE created_by = ? AND revoked_at IS NULL")
+        .bind(t, p.userId),
       // The organisations they stay out of keep a line in their logs.
       ...left.map((o) =>
         auditStatement(c, {
@@ -402,9 +418,14 @@ meRoutes.delete("/me", requireAuth, async (c) => {
   ]);
   const failed = relays.filter((r) => r.status === "rejected").length;
   if (failed) console.error(`account deleted: ${failed} relay call(s) failed`);
+  await tokensRevokedOnMachines(c, tokens).catch(() =>
+    console.error("account deleted: telling machines about revoked API tokens failed"),
+  );
   clearSessionCookie(c);
-  await sendEmail(c.env, accountDeletedEmail({ to: user.email, key: p.userId })).catch(() =>
-    console.error("account deleted: goodbye email failed"),
+  later(
+    c,
+    "account deleted email",
+    send(c.env, accountDeletedEmail({ to: user.email, key: p.userId })),
   );
   return c.json({ ok: true });
 });

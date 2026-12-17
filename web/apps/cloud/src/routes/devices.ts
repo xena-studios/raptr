@@ -5,6 +5,8 @@ import { importP256Public, p256Thumbprint } from "@raptr/protocol/link";
 import { type Context, Hono } from "hono";
 import { createDevice, requireAuth } from "../auth.ts";
 import type { AppEnv } from "../env.ts";
+import { proveIfTwoFactor, securityNotice } from "../factors.ts";
+import { fitName, nameFitsEmail } from "../profile.ts";
 import { revokeDeviceOn } from "../teams.ts";
 import {
   ApiError,
@@ -82,7 +84,10 @@ export const deviceRoutes = new Hono<AppEnv>();
 deviceRoutes.post("/device/code", async (c) => {
   await rateLimit(c.env, LIMITS.deviceCode, ipBucket(clientIp(c)));
   const body = await readBody(c);
-  const name = str(body, "name", { max: 100, optional: true }) ?? "Raptr desktop";
+  // The desktop's own name for itself ("Raptr on <host>"): cleaned, never refused.
+  const name = fitName(str(body, "name", { max: 400, optional: true }), "Raptr desktop", 100, {
+    links: true,
+  });
   const pub = str(body, "public_key", { max: 200, optional: true });
   if (pub) await checkDeviceKey(pub);
   const deviceCode = newSecret("rdc_");
@@ -175,6 +180,9 @@ deviceRoutes.post("/device/approve", requireAuth, async (c) => {
   const body = await readBody(c);
   const deny = body.deny === true;
   const row = await pendingCode(c, reqStr(body, "user_code", 20));
+  // A desktop gets a long-lived token to the whole account: with 2FA on, approving takes a
+  // fresh check (`code`, or `passkey: { flow_id, response }`). Declining never does.
+  if (!deny) await proveIfTwoFactor(c, p.userId, body);
   // Conditional, so two answers at once can't both win.
   const answered = await c.env.DB.prepare(
     deny
@@ -238,6 +246,11 @@ deviceRoutes.post("/device/token", async (c) => {
     tokenHash: await hashSecret(token),
   });
   await audit(c, { action: "signed_in", userId, deviceId, target: "desktop" });
+  await securityNotice(
+    c,
+    userId,
+    nameFitsEmail(row.name) ? `A desktop app ("${row.name}") signed in` : "A desktop app signed in",
+  );
   return c.json({ token, device_id: deviceId, user_id: userId });
 });
 

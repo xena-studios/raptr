@@ -102,7 +102,10 @@ describe("deleting an account", () => {
     const desktop = new Api();
     desktop.origin = undefined;
     const code = await desktop.post("/v1/device/code", { name: "Desktop" });
-    await ada.api.post("/v1/device/approve", { user_code: code.body.user_code });
+    await ada.api.post("/v1/device/approve", {
+      user_code: code.body.user_code,
+      ...(await proof(ada)),
+    });
     const token = await desktop.post("/v1/device/token", { device_code: code.body.device_code });
     desktop.bearer = token.body.token;
     expect((await desktop.get("/v1/me")).status).toBe(200);
@@ -154,8 +157,9 @@ describe("deleting an account", () => {
         ada.userId,
       ),
     ).toBe(1);
+    // Sent after the answer.
+    await vi.waitFor(() => expect(lastEmail(ada.email).type).toBe("account_deleted"));
     const bye = lastEmail(ada.email);
-    expect(bye.type).toBe("account_deleted");
     expect(bye.subject).toBe("Your Raptr Cloud account was deleted");
 
     // The address is free for a new account.
@@ -252,7 +256,8 @@ describe("deleting an account", () => {
     }
     // Both the unlink and the revoke were tried, though the first failed.
     expect(calls.sort()).toEqual(["/revoke-user", "/unlink"]);
-    expect(lastEmail(ada.email).type).toBe("account_deleted");
+    // The goodbye goes after the answer.
+    await vi.waitFor(() => expect(lastEmail(ada.email).type).toBe("account_deleted"));
     expect(await count("SELECT COUNT(*) AS n FROM users WHERE id = ?", ada.userId)).toBe(0);
   });
 });

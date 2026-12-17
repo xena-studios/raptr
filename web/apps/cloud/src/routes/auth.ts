@@ -20,6 +20,7 @@ import {
   securityNotice,
 } from "../factors.ts";
 import { assertionOptions, passkeyFailed, verifyAssertion } from "../passkeys.ts";
+import { checkName } from "../profile.ts";
 import {
   ApiError,
   appOrigins,
@@ -141,6 +142,9 @@ authRoutes.post("/passkeys/options", requireAuth, async (c) => {
 authRoutes.post("/passkeys", requireAuth, async (c) => {
   const p = c.get("principal");
   const body = await readBody(c);
+  // Checked first, so a bad name doesn't use up the ceremony. It reaches the security notice.
+  const asked = str(body, "name", { max: 400, optional: true });
+  const name = asked === undefined ? "Passkey" : checkName(asked, "A passkey's name", 100);
   const pending = await takeChallenge(c, reqStr(body, "flow_id"), "add");
   if (pending.user_id !== p.userId) throw passkeyFailed();
   let info: Awaited<ReturnType<typeof verifyRegistrationResponse>>["registrationInfo"];
@@ -157,7 +161,6 @@ authRoutes.post("/passkeys", requireAuth, async (c) => {
     info = undefined;
   }
   if (!info) throw passkeyFailed();
-  const name = str(body, "name", { max: 100, optional: true }) ?? "Passkey";
   const before = await secondFactors(c, p.userId);
   const recovery = before.passkey || before.totp ? null : await recoveryStatements(c, p.userId);
   const db = c.env.DB;

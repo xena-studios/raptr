@@ -79,6 +79,8 @@ describe("a stolen session (finding 1)", () => {
     // A second passkey.
     const phone = await Passkey.create();
     await addPasskey(ada.api, phone, "Phone", await proof(ada));
+    // Notices go after the answer.
+    await vi.waitFor(() => expect(notices(ada.email, from)).toHaveLength(1));
     expect(notices(ada.email, from).map((m) => m.text)).toEqual([
       expect.stringContaining('A passkey ("Phone") was added.'),
     ]);
@@ -107,15 +109,23 @@ describe("a stolen session (finding 1)", () => {
     vi.setSystemTime(clock * 1000);
     const off = await ada.api.del("/v1/auth/totp", { code: await code(setup.body.secret) });
     expect(off.body).toEqual({ ok: true, two_factor: true });
-    // The text's first line is the heading; the second says what changed.
-    expect(notices(ada.email, from).map((m) => m.text.split("\n\n")[1])).toEqual([
-      "An authenticator app was set up.",
-      "New recovery codes were made (the old ones stopped working).",
-      "A GitHub account (ada-gh@example.com) was connected.",
-      "A GitHub account was disconnected.",
-      'A passkey ("Phone") was removed.',
-      "The authenticator app was turned off.",
-    ]);
+    // The text's first line is the heading; the second says what changed. Each goes after
+    // its answer, so their order can vary.
+    await vi.waitFor(() => expect(notices(ada.email, from)).toHaveLength(6));
+    expect(
+      notices(ada.email, from)
+        .map((m) => m.text.split("\n\n")[1])
+        .sort(),
+    ).toEqual(
+      [
+        "An authenticator app was set up.",
+        "New recovery codes were made (the old ones stopped working).",
+        "A GitHub account (ada-gh@example.com) was connected.",
+        "A GitHub account was disconnected.",
+        'A passkey ("Phone") was removed.',
+        "The authenticator app was turned off.",
+      ].sort(),
+    );
   });
 });
 
@@ -245,6 +255,8 @@ describe("signing in with a recovery code", () => {
     let from = sent.length;
     const ok = await b.post("/v1/auth/mfa/verify", { flow_id: flow, code: ada.recoveryCodes[0] });
     expect(ok.status).toBe(200);
+    // Sent after the answer.
+    await vi.waitFor(() => expect(notices(ada.email, from)).toHaveLength(1));
     const [notice, ...more] = notices(ada.email, from);
     expect(more).toEqual([]);
     expect(notice?.text.split("\n\n").slice(0, 3)).toEqual([
@@ -256,6 +268,7 @@ describe("signing in with a recovery code", () => {
     from = sent.length;
     const renewed = await ada.api.post("/v1/auth/recovery-codes", { code: ada.recoveryCodes[1] });
     expect(renewed.status).toBe(200);
+    await vi.waitFor(() => expect(notices(ada.email, from)).toHaveLength(1));
     expect(notices(ada.email, from).map((m) => m.text.split("\n\n")[1])).toEqual([
       "New recovery codes were made (the old ones stopped working).",
     ]);
@@ -283,9 +296,10 @@ describe("joining an account by its email (finding 5)", () => {
     expect((await ada.api.get("/v1/me")).body.identities).toEqual([
       expect.objectContaining({ provider: "google", email: ada.email }),
     ]);
-    // One notice for the sign-in: the provider it connected and the recovery code it took.
+    // One notice for the sign-in: the provider it connected and the recovery code it took
+    // (sent after the answer).
+    await vi.waitFor(() => expect(notices(ada.email, from)).toHaveLength(1));
     const joined = notices(ada.email, from);
-    expect(joined).toHaveLength(1);
     expect(joined[0]?.text.split("\n\n").slice(1, 4)).toEqual([
       `A Google account (${ada.email}) was connected.`,
       "A recovery code was used to sign in.",

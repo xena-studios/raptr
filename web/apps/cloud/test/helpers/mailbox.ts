@@ -27,9 +27,14 @@ export function lastEmail(to: string): SentEmail {
   return mail;
 }
 
-/** The link in the last email sent to `to`, and its token. */
+/** Emails that carry a link to open (notices, sent after the answer, never do). */
+const WITH_LINK = new Set(["sign_in", "email_change", "invite"]);
+
+/** The link in the last email with one sent to `to`, and its token. */
 export function lastLink(to: string): { url: URL; token: string; kind: string } {
-  const m = /(https:\/\/\S+)/.exec(lastEmail(to).text);
+  const mail = [...sent].reverse().find((m) => m.to === to && WITH_LINK.has(m.type));
+  if (!mail) throw new Error(`no email with a link to ${to}`);
+  const m = /(https:\/\/\S+)/.exec(mail.text);
   if (!m) throw new Error("no link");
   const url = new URL(m[1] as string);
   const [kind, token] = url.hash.slice(1).split("=") as [string, string];

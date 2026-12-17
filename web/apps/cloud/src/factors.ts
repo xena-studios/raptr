@@ -9,8 +9,9 @@
 // so a stolen session can't swap in its own. Each change is emailed to the account.
 
 import type { Context } from "hono";
-import { securityNoticeEmail, sendEmail } from "./email.ts";
+import { securityNoticeEmail } from "./email.ts";
 import type { AppEnv } from "./env.ts";
+import { later, send } from "./outbox.ts";
 import { verifyAssertion } from "./passkeys.ts";
 import {
   hashRecoveryCode,
@@ -158,25 +159,26 @@ export function dropRecoveryIfNoFactors(c: Context<AppEnv>, userId: string): D1P
   ).bind(userId);
 }
 
-/** Tells the account's email about a change to its ways in (best effort: the change is done
- *  either way, and the address never reaches the log). Changes that happen together (a
- *  sign-in that connects a provider and uses a recovery code) go in one email. */
+/** Tells the account's email about a change to its ways in, after the answer (best effort:
+ *  the change is done either way, and the address never reaches the log). Changes that
+ *  happen together (a sign-in that connects a provider and uses a recovery code) go in one
+ *  email. Security notices have their own share of the day's email budget (src/outbox.ts). */
 export async function securityNotice(
   c: Context<AppEnv>,
   userId: string,
   what: string | string[],
   extra: { heading?: string; more?: string } = {},
 ): Promise<void> {
-  const user = await c.env.DB.prepare("SELECT email FROM users WHERE id = ?")
-    .bind(userId)
-    .first<{ email: string }>();
-  if (!user) return;
-  try {
-    await sendEmail(
-      c.env,
-      securityNoticeEmail({ to: user.email, key: newId("ntc"), what, ...extra }),
-    );
-  } catch (e) {
-    console.error(`security notice: ${e instanceof ApiError ? e.code : "failed"}`);
-  }
+  const env = c.env;
+  later(
+    c,
+    "security notice",
+    (async () => {
+      const user = await env.DB.prepare("SELECT email FROM users WHERE id = ?")
+        .bind(userId)
+        .first<{ email: string }>();
+      if (user)
+        await send(env, securityNoticeEmail({ to: user.email, key: newId("ntc"), what, ...extra }));
+    })(),
+  );
 }

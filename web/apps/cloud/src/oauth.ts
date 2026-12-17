@@ -38,10 +38,13 @@ interface ProviderInfo {
 }
 
 const UA = "raptr-cloud";
+/** A provider call gives up after this long (the sign-in then fails and can be retried). */
+const TIMEOUT = 10_000;
 
 async function getJson<T>(url: string, token: string, headers: Record<string, string> = {}) {
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...headers },
+    signal: AbortSignal.timeout(TIMEOUT),
   });
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
   return (await res.json()) as T;
@@ -122,10 +125,11 @@ export const PROVIDER_INFO: Record<Provider, ProviderInfo> = {
         avatar?: string | null;
       }>("https://discord.com/api/users/@me", token, { "User-Agent": UA });
       if (!u.id) throw new Error("discord: no id");
-      // Discord gives a hash; the picture is on its CDN (a still PNG, even when animated).
+      // Discord gives a hash; the picture is on its CDN (a still WebP, even when animated:
+      // a PNG at 256 px can pass the 32 KB cap).
       const avatar =
         typeof u.avatar === "string" && /^(a_)?[0-9a-f]{32}$/.test(u.avatar) && /^\d+$/.test(u.id)
-          ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.png?size=256`
+          ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.webp?size=256`
           : null;
       return {
         subject: u.id,
@@ -199,6 +203,7 @@ export async function fetchProfile(
       client_secret: creds.secret,
       code_verifier: verifier,
     }),
+    signal: AbortSignal.timeout(TIMEOUT),
   });
   const body = (await res.json().catch(() => ({}))) as { access_token?: unknown };
   if (!res.ok || typeof body.access_token !== "string") throw new Error(`${p}: token exchange`);

@@ -17,15 +17,10 @@ import {
   userByEmail,
 } from "../accounts.ts";
 import { requireAuth } from "../auth.ts";
-import {
-  emailChangedNotice,
-  emailChangeEmail,
-  emailConfigured,
-  sendEmail,
-  signInEmail,
-} from "../email.ts";
+import { emailChangedNotice, emailChangeEmail, emailConfigured, signInEmail } from "../email.ts";
 import type { AppEnv, Env } from "../env.ts";
 import { proveItsYou, secondFactors } from "../factors.ts";
+import { later, send } from "../outbox.ts";
 import { cleanName, displayName, newAccountName } from "../profile.ts";
 import {
   ApiError,
@@ -35,6 +30,7 @@ import {
   ipBucket,
   LIMITS,
   mailboxKey,
+  netBucket,
   newId,
   newSecret,
   now,
@@ -85,7 +81,9 @@ export const emailRoutes = new Hono<AppEnv>();
 /** Always `{ ok: true }`: whether an account has that email is never said. */
 emailRoutes.post("/email/start", async (c) => {
   needEmail(c.env);
-  await rateLimit(c.env, LIMITS.emailStart, ipBucket(clientIp(c)));
+  const ip = clientIp(c);
+  await rateLimit(c.env, LIMITS.emailStart, ipBucket(ip));
+  await rateLimit(c.env, LIMITS.emailStartNet, netBucket(ip));
   const body = await readBody(c);
   const email = emailOf(body);
   await limitTarget(c.env, email);
@@ -99,7 +97,7 @@ emailRoutes.post("/email/start", async (c) => {
     origin,
   };
   await saveFlow(c, { id, purpose: "email", data, ttl: LINK_TTL });
-  await sendEmail(
+  await send(
     c.env,
     signInEmail({ to: email, key: id, url: `${origin}/signin/email#token=${token}` }),
   );
@@ -182,7 +180,7 @@ emailRoutes.post("/email/change", requireAuth, async (c) => {
     data: { email },
     ttl: LINK_TTL,
   });
-  await sendEmail(
+  await send(
     c.env,
     emailChangeEmail({ to: email, key: id, url: `${origin}/signin/email#confirm=${token}` }),
   );
@@ -208,9 +206,11 @@ emailRoutes.post("/email/confirm", requireAuth, async (c) => {
   }
   await audit(c, { action: "email_changed", userId: p.userId, deviceId: p.deviceId });
   if (old && old.email !== email) {
-    // Best effort: the change is done either way.
-    await sendEmail(c.env, emailChangedNotice({ to: old.email, key: id, newEmail: email })).catch(
-      (e) => console.error(e),
+    // Best effort, after the answer: the change is done either way.
+    later(
+      c,
+      "email changed notice",
+      send(c.env, emailChangedNotice({ to: old.email, key: id, newEmail: email })),
     );
   }
   return c.json({ email });

@@ -16,6 +16,8 @@ export interface FakeProfile {
  *  API: the tests check nothing else is ever reached. */
 export const images = new Map<string, () => Response>();
 export const fetchedImages: string[] = [];
+/** Every outgoing fetch, and whether it was given a signal (a timeout). */
+export const outbound: { url: string; signal: boolean }[] = [];
 
 /** A small valid-looking PNG (its signature and IHDR, `width`×`height`), `size` bytes. */
 export function pngBytes(size = 64, width = 256, height = 256): Uint8Array<ArrayBuffer> {
@@ -109,6 +111,7 @@ export function installProviders(): void {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init);
     const url = req.url;
+    outbound.push({ url, signal: init?.signal instanceof AbortSignal });
     const provider = providerOfToken(url);
     if (provider) {
       const body = new URLSearchParams(await req.text());

@@ -16,11 +16,18 @@ import { mfaRoutes } from "./routes/mfa.ts";
 import { oauthRoutes } from "./routes/oauth.ts";
 import { AUDIT_DAYS, orgRoutes } from "./routes/orgs.ts";
 import { tokenRoutes } from "./routes/tokens.ts";
-import { ApiError, appOrigins, now, signingKey } from "./util.ts";
+import { ApiError, appOrigins, bucketsByWindow, LONGEST_WINDOW, now, signingKey } from "./util.ts";
 
 export { MachineRelay } from "./relay.ts";
 
 const app = new Hono<AppEnv>();
+
+// When the request came in, before anything is read for it: a link token's `iat`, so a
+// revocation that lands while the request runs always covers it.
+app.use("*", async (c, next) => {
+  c.set("t0", now());
+  await next();
+});
 
 // Nothing the Worker answers is to be read as another type (an error as HTML, a picture as
 // a script).
@@ -94,26 +101,60 @@ app.onError((err, c) => {
 });
 
 /** Hourly: drop expired codes, challenges, sessions, invites and rate-limit windows, and
- *  audit rows past 90 days. */
+ *  audit rows past 90 days. Each step on its own, so one failing (logged as `cleanup
+ *  failed`) doesn't stop the rest; it throws at the end if any did. */
 export async function cleanup(env: Env): Promise<void> {
   const t = now();
   const db = env.DB;
-  await db.batch([
-    // A machine claimed but never confirmed on the machine leaves the account.
-    db
-      .prepare(
-        "UPDATE machines SET unlinked_at = ? WHERE unlinked_at IS NULL AND id IN (SELECT machine_id FROM pair_codes WHERE expires_at < ? AND machine_id IS NOT NULL)",
-      )
-      .bind(t, t),
-    db.prepare("DELETE FROM pair_codes WHERE expires_at < ?").bind(t),
-    db.prepare("DELETE FROM device_codes WHERE expires_at < ?").bind(t),
-    db.prepare("DELETE FROM challenges WHERE expires_at < ?").bind(t),
-    db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(t),
-    db.prepare("DELETE FROM invites WHERE expires_at < ?").bind(t),
-    db.prepare("DELETE FROM audit WHERE at < ?").bind(t - AUDIT_DAYS * 86400),
-    // The longest rate-limit window is a day.
-    db.prepare("DELETE FROM rate_limits WHERE window < ?").bind(t - 2 * 86400),
-  ]);
+  const steps: [string, D1PreparedStatement[]][] = [
+    [
+      "pairing codes",
+      [
+        // A machine claimed but never confirmed on the machine leaves the account.
+        db
+          .prepare(
+            "UPDATE machines SET unlinked_at = ? WHERE unlinked_at IS NULL AND id IN (SELECT machine_id FROM pair_codes WHERE expires_at < ? AND machine_id IS NOT NULL)",
+          )
+          .bind(t, t),
+        db.prepare("DELETE FROM pair_codes WHERE expires_at < ?").bind(t),
+      ],
+    ],
+    ["device codes", [db.prepare("DELETE FROM device_codes WHERE expires_at < ?").bind(t)]],
+    ["challenges", [db.prepare("DELETE FROM challenges WHERE expires_at < ?").bind(t)]],
+    ["sessions", [db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(t)]],
+    ["invites", [db.prepare("DELETE FROM invites WHERE expires_at < ?").bind(t)]],
+    ["audit", [db.prepare("DELETE FROM audit WHERE at < ?").bind(t - AUDIT_DAYS * 86400)]],
+    ["rate limits", rateLimitCleanup(db, t)],
+  ];
+  let failed = 0;
+  for (const [what, statements] of steps) {
+    try {
+      await db.batch(statements);
+    } catch (e) {
+      failed++;
+      console.error(`cleanup failed (${what}): ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  if (failed) throw new Error(`cleanup failed: ${failed} step(s)`);
+}
+
+/** Rate-limit rows go once their window has ended: a 10-minute window's rows within the
+ *  hour after it, so rows keyed by an address live about as long as their window (an hour
+ *  at most, so under 2 hours with the hourly run). Buckets no limit names any more go
+ *  after the longest window. */
+function rateLimitCleanup(db: D1Database, t: number): D1PreparedStatement[] {
+  const out: D1PreparedStatement[] = [];
+  for (const [length, buckets] of bucketsByWindow()) {
+    out.push(
+      db
+        .prepare(
+          `DELETE FROM rate_limits WHERE window <= ? AND substr(key, 1, instr(key, ':') - 1) IN (${buckets.map(() => "?").join(", ")})`,
+        )
+        .bind(t - length, ...buckets),
+    );
+  }
+  out.push(db.prepare("DELETE FROM rate_limits WHERE window <= ?").bind(t - LONGEST_WINDOW));
+  return out;
 }
 
 export default {

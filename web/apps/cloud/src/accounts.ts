@@ -8,6 +8,7 @@ import { emailConfigured } from "./email.ts";
 import type { AppEnv, Env } from "./env.ts";
 import { secondFactors, securityNotice } from "./factors.ts";
 import { PROVIDER_INFO, type Provider, providerEnabled } from "./oauth.ts";
+import { fitName } from "./profile.ts";
 import { checkDeviceKey } from "./routes/devices.ts";
 import { ApiError, appOrigins, audit, newId, now, str } from "./util.ts";
 
@@ -28,7 +29,9 @@ export function deviceFields(body: Record<string, unknown>): DeviceIn {
     throw new ApiError(400, "bad_request", '"device" must be an object.');
   const o = d as Record<string, unknown>;
   return {
-    name: str(o, "name", { max: 100, optional: true }) ?? "Web browser",
+    name: fitName(str(o, "name", { max: 400, optional: true }), "Web browser", 100, {
+      links: true,
+    }),
     publicKey: str(o, "public_key", { max: 200, optional: true }),
     id,
   };
