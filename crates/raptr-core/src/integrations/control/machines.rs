@@ -49,10 +49,13 @@ fn machine(ctx: &Ctx, id: &str) -> Result<m::Machine, RpcError> {
     })
 }
 
-/// Runs `remote` on machine `id`, sending each line it prints as a `machine_output`
-/// event.
-async fn run_there(ctx: &Ctx, id: &str, remote: &str, limit: Duration) -> RpcResult {
-    let machine = machine(ctx, id)?;
+/// Runs `remote` on `machine`, sending each line it prints as a `machine_output` event.
+async fn run_on(
+    ctx: &Ctx,
+    machine: &m::Machine,
+    remote: &str,
+    limit: Duration,
+) -> Result<p::MachineRun, RpcError> {
     let events = ctx.events.clone();
     let id = machine.id.clone();
     let outcome = m::run(&machine.ssh, remote, limit, move |line| {
@@ -63,12 +66,69 @@ async fn run_there(ctx: &Ctx, id: &str, remote: &str, limit: Duration) -> RpcRes
     })
     .await
     .map_err(failed)?;
-    reply(p::MachineRun {
+    Ok(p::MachineRun {
         ok: outcome.code == Some(0),
         code: outcome.code,
         error: outcome.error.map(|e| e.to_string()),
         output: outcome.output,
+        root: false,
+        warning: None,
     })
+}
+
+/// Runs `remote` on machine `id` (see [`run_on`]).
+async fn run_there(ctx: &Ctx, id: &str, remote: &str, limit: Duration) -> RpcResult {
+    let machine = machine(ctx, id)?;
+    reply(run_on(ctx, &machine, remote, limit).await?)
+}
+
+/// Installs Raptr on a machine (for `user`, made there, when signed in as root), then
+/// checks it keeps running after logout.
+async fn install(ctx: &Ctx, q: p::MachineInstall) -> RpcResult {
+    let user = q
+        .user
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty());
+    if let Some(user) = &user {
+        m::check_service_user(user).map_err(|e| RpcError::params(e.to_string()))?;
+    }
+    let mut machine = machine(ctx, &q.id)?;
+    let mut run = run_on(
+        ctx,
+        &machine,
+        &m::install_command(user.as_deref()),
+        Duration::from_secs(10 * 60),
+    )
+    .await?;
+    if !run.ok {
+        run.root = run.code == Some(m::ROOT_EXIT);
+        return reply(run);
+    }
+    // Raptr lives with that user now: sign in as it from here on.
+    if let Some(user) = &user {
+        machine = m::set_user(ctx.core.paths(), &machine.id, user)?;
+        let _ = ctx.events.send(p::Event::MachinesChanged);
+    }
+    let host = machine.ssh.host.clone();
+    run.warning = match m::run(
+        &machine.ssh,
+        m::LINGER_CHECK,
+        Duration::from_secs(30),
+        |_| {},
+    )
+    .await
+    {
+        Ok(check) if check.code == Some(0) => m::linger_warning(&host, &check.output),
+        Ok(check) => match (check.error, &user) {
+            (Some(MachineError::Auth { .. }), Some(user)) => Some(format!(
+                "Raptr is installed for {user} on {host}, but this computer can't sign in as \
+                 {user} yet. Add your public SSH key to ~{user}/.ssh/authorized_keys there."
+            )),
+            _ => None,
+        },
+        Err(_) => None,
+    };
+    reply(run)
 }
 
 pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResult {
@@ -130,10 +190,7 @@ pub(super) async fn dispatch(ctx: &Ctx, method: &str, params: &Value) -> RpcResu
             }
             reply(p::MachineRemoved { removed })
         }
-        "machine_install" => {
-            let q: p::MachineId = parse(params)?;
-            run_there(ctx, &q.id, m::INSTALL_COMMAND, Duration::from_secs(10 * 60)).await
-        }
+        "machine_install" => install(ctx, parse(params)?).await,
         "machine_start" => {
             let q: p::MachineId = parse(params)?;
             run_there(ctx, &q.id, &m::start_command(), Duration::from_secs(60)).await

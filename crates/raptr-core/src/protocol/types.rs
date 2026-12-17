@@ -396,6 +396,15 @@ pub struct CreateServer {
     /// once they agree.
     #[serde(default)]
     pub confirm: bool,
+    /// With a Minecraft preset that turns the whitelist on (its `whitelist`): the
+    /// players' names to let in, added while it installs. Ask the user who should join;
+    /// without names nobody can until they're added (players_list, player_action).
+    #[serde(default)]
+    pub whitelist: Vec<String>,
+    /// With a Minecraft preset: players to let in and make operators (usually the
+    /// owner's own name).
+    #[serde(default)]
+    pub operators: Vec<String>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -1108,6 +1117,9 @@ pub struct PresetEntry {
     pub egg: String,
     /// The add-ons it installs.
     pub addons: Vec<String>,
+    /// It turns the whitelist on: ask who should join and pass their names as
+    /// create_server's whitelist (and the owner's as operators), or nobody can.
+    pub whitelist: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]

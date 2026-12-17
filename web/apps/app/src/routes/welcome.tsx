@@ -18,7 +18,7 @@ export function Welcome() {
         </h1>
         <p className="mt-3 text-muted-foreground text-pretty">
           Pick a game, give it a name, and Raptr downloads it, sets it up and keeps it running.
-          Minecraft, Valheim, Terraria, Palworld and more, or any Pterodactyl egg.
+          Minecraft, Valheim, Terraria, Palworld and dozens more games and apps.
         </p>
         <div className="mt-8 flex flex-wrap justify-center gap-2">
           <Link to="/new" className={buttonVariants({ size: "lg" })}>

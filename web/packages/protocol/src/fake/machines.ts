@@ -1,5 +1,6 @@
 // Made-up machines for the fake engine: "box", a Linux box with Raptr and two servers of
-// its own, and "pi", reachable over SSH but without Raptr until it's installed. They're
+// its own, "pi", reachable over SSH but without Raptr until it's installed, and "vps", a
+// rented box without Raptr that people reach as root (root@vps). They're
 // added with the same methods as the real ones (machines_list, machine_add, …), on this
 // computer's fake engine, and each has its own FakeEngine behind its transport.
 import type { Event, SubscribeParams } from "../gen/protocol";
@@ -73,6 +74,13 @@ export class FakeMachines implements Machines {
       running: false,
       engine: null,
       hostname: "raspberrypi",
+      seed: "empty",
+    });
+    this.hosts.set("vps", {
+      installed: false,
+      running: false,
+      engine: null,
+      hostname: "vps",
       seed: "empty",
     });
     local.machines = this;
@@ -252,6 +260,25 @@ export class FakeMachines implements Machines {
       case "machine_install": {
         const machine = this.find(String(params.id));
         const host = this.reach(machine.ssh.host);
+        const user = typeof params.user === "string" ? params.user.trim() : "";
+        // install.sh asks for a normal user when it's run as root (exit 20).
+        if (machine.ssh.user === "root" && !user) {
+          const refused =
+            "raptr install: you're signed in as root, and Raptr runs game servers as a normal user.";
+          this.local.emitEvent({ type: "machine_output", machine: machine.id, line: refused });
+          return {
+            ok: false,
+            code: 20,
+            error: refused,
+            output: [refused],
+            root: true,
+            warning: null,
+          };
+        }
+        if (user) {
+          machine.ssh = { ...machine.ssh, user };
+          this.changed();
+        }
         const lines = [
           "Downloading Raptr for Linux (aarch64)…",
           "Checking the download's signature… ok",
@@ -270,7 +297,7 @@ export class FakeMachines implements Machines {
         host.installed = true;
         host.running = true;
         this.connect(machine.id);
-        return { ok: true, code: 0, error: null, output: lines };
+        return { ok: true, code: 0, error: null, output: lines, root: false, warning: null };
       }
       case "machine_start": {
         const machine = this.find(String(params.id));
@@ -278,7 +305,14 @@ export class FakeMachines implements Machines {
         if (!host.installed) throw new RpcError(ErrorCode.Failed, "Raptr isn't installed there.");
         host.running = true;
         this.connect(machine.id);
-        return { ok: true, code: 0, error: null, output: ["Raptr is running."] };
+        return {
+          ok: true,
+          code: 0,
+          error: null,
+          output: ["Raptr is running."],
+          root: false,
+          warning: null,
+        };
       }
       case "machine_update": {
         const machine = this.find(String(params.id));
@@ -294,7 +328,7 @@ export class FakeMachines implements Machines {
         }
         if (engine) engine.version = this.local.version;
         this.connect(machine.id);
-        return { ok: true, code: 0, error: null, output: lines };
+        return { ok: true, code: 0, error: null, output: lines, root: false, warning: null };
       }
       default:
         throw new RpcError(ErrorCode.NoMethod, `no method "${method}"`);

@@ -6,15 +6,19 @@ use serde_json::{Value, json};
 
 // Tools --------------------------------------------------------------------------
 
-/// The control methods offered as tools: for another machine, not those that need this
-/// computer; for a `caller` through Raptr Cloud, only what it may call (`admin` ones with
-/// `admin` machine-wide, the rest when it holds the permission on some server).
+/// The control methods offered as tools: those in the groups turned on (`--tools`); for
+/// another machine, not those that need this computer; for a `caller` through Raptr
+/// Cloud, only what it may call (`admin` ones with `admin` machine-wide, the rest when it
+/// holds the permission on some server).
 fn offered(
     caller: Option<&protocol::CallerInfo>,
 ) -> impl Iterator<Item = &'static protocol::Method> + '_ {
     let remote = super::REMOTE.load(std::sync::atomic::Ordering::Relaxed);
     protocol::METHODS.iter().filter(move |m| {
-        m.tool && !(remote && m.local_only) && caller.is_none_or(|c| c.may_call(m))
+        m.tool
+            && super::offers(m.tool_group())
+            && !(remote && m.local_only)
+            && caller.is_none_or(|c| c.may_call(m))
     })
 }
 

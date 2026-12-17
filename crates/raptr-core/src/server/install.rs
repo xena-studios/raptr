@@ -25,6 +25,9 @@ pub(crate) struct Extras {
     /// Java for a server with nothing to download (a custom jar's Minecraft version).
     pub java_major: Option<u32>,
     pub addons: Vec<crate::catalog::presets::PresetAddon>,
+    /// Minecraft players to put on the new server's whitelist (see
+    /// [`crate::server::FirstPlayers`]).
+    pub players: super::FirstPlayers,
 }
 
 /// Removes a folder when dropped: when the install finishes, fails or is aborted.
@@ -194,6 +197,9 @@ pub(super) async fn install(inner: &Arc<Inner>, id: &str, extras: &Extras) -> Re
     }
     if !extras.addons.is_empty() {
         add_preset_addons(inner, id, &recipe, &config.version, &extras.addons).await;
+    }
+    if !extras.players.is_empty() {
+        super::players::add_first_players(inner, id, &extras.players).await;
     }
     // Steam games: the build SteamCMD put in, so updates can tell when there's a newer one.
     if let Some(app) = recipe.steam_app(&config.values)

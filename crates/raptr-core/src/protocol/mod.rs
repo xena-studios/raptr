@@ -18,6 +18,7 @@ mod machines;
 mod manage;
 mod mods;
 mod network;
+mod tool_groups;
 mod types;
 
 use schemars::JsonSchema;
@@ -35,6 +36,7 @@ pub use machines::*;
 pub use manage::*;
 pub use mods::*;
 pub use network::*;
+pub use tool_groups::*;
 pub use types::*;
 
 /// The protocol's version, in `hello`. Clients that know an older one are told to update.
@@ -1422,9 +1424,9 @@ pub static METHODS: &[Method] = &[
     .not_a_tool()
     .needs(Permission::Admin)
     .local_only(),
-    method::<MachineId, MachineRun>(
+    method::<MachineInstall, MachineRun>(
         "machine_install",
-        "Install Raptr on a machine over SSH (raptr.dev/install.sh with --service, so it starts with the machine), its output arriving as machine_output events.",
+        "Install Raptr on a machine over SSH (raptr.dev/install.sh with --service, so it starts with the machine), its output arriving as machine_output events. Signed in as root, it stops with `root` set: run it again with `user` to make a normal user for Raptr there and sign in as it from then on.",
     )
     .not_a_tool()
     .needs(Permission::Admin)

@@ -10,13 +10,19 @@
 #   3. checks the archive's SHA-256 and stops if it doesn't match,
 #   4. installs `raptr` to ~/.local/bin (or /usr/local/bin when run as root).
 # Then it sets up `raptr serve` to start with the machine: a systemd user service
-# on Linux, a launchd agent on macOS (--no-service skips this). As root, or without
-# systemd, it installs the command and says how to finish instead. It changes
-# nothing else. Source: https://github.com/xena-studios/raptr
+# on Linux, a launchd agent on macOS (--no-service skips this). As root, without
+# systemd, or next to the desktop app (which runs the engine itself), it installs
+# the command and says how to finish instead. As root on Linux, --user raptr makes
+# a normal user for Raptr and sets it up there. It changes nothing else.
+# Source: https://github.com/xena-studios/raptr
 #
 # Options:
 #   --no-service       just install the command; don't set up the service
 #   --service          require the service (fail rather than skip it)
+#   --user <name>      as root on Linux: make user <name> (if needed), let root's
+#                      SSH keys sign in as it, and install Raptr and its service
+#                      for that user
+#   --restart          restart a running service even when servers are running
 #   --dir <path>       install raptr into <path> instead
 #   --version <v>      install release v<v> (e.g. 1.0.0) instead of the latest
 #   -h, --help         show this help
@@ -41,6 +47,10 @@ die() {
 	exit 1
 }
 
+# The exit code for "ran as root with --service but no --user": the app reads it and
+# offers to make a user for Raptr (crates/raptr-core/src/integrations/machines.rs).
+ROOT_EXIT=20
+
 usage() {
 	cat <<'EOF'
 Raptr installer: installs the `raptr` command from the latest GitHub release.
@@ -54,6 +64,12 @@ Options:
                    launchd on macOS, so it starts with the machine)
   --service        require the service: fail instead of skipping it when it
                    can't be set up (as root, or without systemd)
+  --user <name>    as root on Linux: make user <name> if it doesn't exist, let
+                   root's SSH keys sign in as it, keep its services running
+                   after logout, and install Raptr and its service for it:
+                     curl -fsSL https://raptr.dev/install.sh | sh -s -- --user raptr
+  --restart        restart the service on a re-run even when servers are
+                   running (they're stopped and saved first)
   --dir <path>     install raptr into <path> (default: ~/.local/bin, or
                    /usr/local/bin as root)
   --version <v>    install release v<v> (e.g. 1.0.0) instead of the latest
@@ -101,7 +117,14 @@ detect_os() {
 
 detect_arch() {
 	case "$(uname -m)" in
-	x86_64 | amd64) echo x64 ;;
+	x86_64 | amd64)
+		# A shell under Rosetta on Apple silicon says x86_64; the Mac is arm64.
+		if [ "$(uname -s)" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+			echo arm64
+		else
+			echo x64
+		fi
+		;;
 	aarch64 | arm64) echo arm64 ;;
 	*) die "no Raptr build for this processor ($(uname -m)); see https://raptr.dev/download" ;;
 	esac
@@ -120,11 +143,79 @@ xml_escape() {
 
 LAUNCHD_LABEL=dev.raptr.serve
 
+# With --user, the user Raptr is set up for (as root): its name, uid and home.
+as=""
+as_uid=""
+as_home=""
+
+# run_as <command...>: runs it as the --user user (with that user's systemd), or as
+# whoever runs the installer.
+run_as() {
+	if [ -n "$as" ]; then
+		runuser -u "$as" -- env HOME="$as_home" USER="$as" LOGNAME="$as" \
+			XDG_RUNTIME_DIR="/run/user/$as_uid" \
+			DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$as_uid/bus" "$@"
+	else
+		"$@"
+	fi
+}
+
+# desktop_app: prints where the Raptr desktop app is installed, if it is.
+desktop_app() {
+	case "$(uname -s)" in
+	Darwin)
+		for app in /Applications/Raptr.app "$HOME/Applications/Raptr.app"; do
+			if [ -d "$app" ]; then
+				printf '%s' "$app"
+				return 0
+			fi
+		done
+		;;
+	Linux)
+		if has raptr-desktop; then
+			command -v raptr-desktop
+			return 0
+		fi
+		for app in /usr/bin/raptr-desktop "$HOME"/Applications/[Rr]aptr*.AppImage "$HOME"/.local/bin/[Rr]aptr*.AppImage; do
+			if [ -e "$app" ]; then
+				printf '%s' "$app"
+				return 0
+			fi
+		done
+		;;
+	esac
+	return 1
+}
+
+# may_restart <bin>: whether to restart the running service now. Restarting stops the
+# servers it runs, so with servers up it asks first (or, with no terminal to ask in,
+# leaves the old version running and says how to switch).
+may_restart() {
+	[ "$restart" = yes ] && return 0
+	running="$(run_as "$1" list 2>/dev/null | grep -cE '\[ (RUNNING|STARTING) \]' || true)"
+	[ "${running:-0}" -gt 0 ] || return 0
+	say "    $running server(s) are running. Restarting the service stops them (they save first)."
+	if [ -t 1 ] && answer="$(sh -c 'printf "    Restart it now? [y/N] " >/dev/tty && read -r a </dev/tty && printf %s "$a"' 2>/dev/null)"; then
+		case "$answer" in
+		[yY]*) return 0 ;;
+		esac
+	fi
+	return 1
+}
+
 write_launchd() {
 	bin="$1"
-	[ "$(id -u)" -ne 0 ] || die "the service runs as you: run the installer as the user who should own the servers, without sudo"
+	[ "$(id -u)" -ne 0 ] || die "on macOS the service runs as you: run the installer as the user who should own the servers, without sudo"
 	plist="$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"
 	logs="$HOME/Library/Logs"
+	uid="$(id -u)"
+	loaded=""
+	for domain in "gui/$uid" "user/$uid"; do
+		if launchctl print "$domain/$LAUNCHD_LABEL" >/dev/null 2>&1; then
+			loaded="$domain"
+			break
+		fi
+	done
 	step "Writing $plist"
 	mkdir -p "$HOME/Library/LaunchAgents" "$logs"
 	cat >"$plist" <<EOF
@@ -151,6 +242,8 @@ write_launchd() {
 		<key>SuccessfulExit</key>
 		<false/>
 	</dict>
+	<key>ExitTimeOut</key>
+	<integer>150</integer>
 	<key>StandardOutPath</key>
 	<string>$(xml_escape "$logs/raptr.log")</string>
 	<key>StandardErrorPath</key>
@@ -158,8 +251,12 @@ write_launchd() {
 </dict>
 </plist>
 EOF
+	if [ -n "$loaded" ] && ! may_restart "$bin"; then
+		say "    The service keeps running the old version for now. When the servers can stop, run:"
+		say "      launchctl kickstart -k $loaded/$LAUNCHD_LABEL"
+		return
+	fi
 	step "Starting the service"
-	uid="$(id -u)"
 	# The login session's domain, or over SSH with nobody logged in at the screen,
 	# the user's background domain.
 	for domain in "gui/$uid" "user/$uid"; do
@@ -176,48 +273,140 @@ EOF
 	say "      launchctl bootstrap gui/$uid $plist"
 }
 
-write_service() {
-	bin="$1"
-	if [ "$(uname -s)" = Darwin ]; then
-		write_launchd "$bin"
-		return
+# lingering <user>: whether systemd keeps <user>'s services running after they log out.
+lingering() {
+	[ -e "/var/lib/systemd/linger/$1" ] ||
+		loginctl show-user "$1" -p Linger 2>/dev/null | grep -qx 'Linger=yes'
+}
+
+# ensure_linger <user>: turns lingering on when it can, or says the one command that does.
+ensure_linger() {
+	if lingering "$1"; then
+		say "    Lingering is on, so raptr keeps running after $1 logs out."
+	elif has loginctl && loginctl enable-linger "$1" 2>/dev/null && lingering "$1"; then
+		say "    Turned lingering on, so raptr keeps running after $1 logs out."
+	else
+		say ""
+		say "Warning: raptr stops when $1 logs out. To keep it running, run this once:"
+		say "  sudo loginctl enable-linger $1"
 	fi
+}
+
+write_systemd() {
+	bin="$1"
 	[ "$(uname -s)" = Linux ] || die "the service needs Linux (systemd) or macOS (launchd)"
-	[ "$(id -u)" -ne 0 ] || die "the service runs as you: run the installer as the user who should own the servers, without sudo"
 	has systemctl || die "the service needs systemd (systemctl not found); use --no-service"
 
-	unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+	if [ -n "$as" ]; then
+		owner="$as"
+		unit_dir="$as_home/.config/systemd/user"
+	else
+		owner="$(id -un)"
+		unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+	fi
 	unit="$unit_dir/raptr.service"
 	step "Writing $unit"
-	mkdir -p "$unit_dir"
-	cat >"$unit" <<EOF
+	run_as mkdir -p "$unit_dir"
+	# KillMode=mixed: stopping sends SIGTERM to raptr alone, which stops the game servers
+	# so they save; whatever is left after TimeoutStopSec is killed.
+	run_as tee "$unit" >/dev/null <<EOF
 [Unit]
 Description=Raptr (raptr serve)
-After=network-online.target
 
 [Service]
 ExecStart=$(systemd_quote "$bin") serve
 Restart=on-failure
+KillMode=mixed
+TimeoutStopSec=150
 
 [Install]
 WantedBy=default.target
 EOF
 	step "Starting the service"
-	systemctl --user daemon-reload
-	systemctl --user enable raptr.service
+	run_as systemctl --user daemon-reload
+	run_as systemctl --user enable raptr.service
 	# Restart, not just start: on a re-run the new binary takes over.
-	systemctl --user restart raptr.service
-	if has loginctl && loginctl enable-linger "$(id -un)" 2>/dev/null; then
-		say "    Lingering is on, so raptr keeps running after you log out."
+	if run_as systemctl --user is-active --quiet raptr.service && ! may_restart "$bin"; then
+		say "    The service keeps running the old version for now. When the servers can stop, run:"
+		say "      systemctl --user restart raptr"
 	else
-		say "    To keep raptr running after you log out, run:"
-		say "      sudo loginctl enable-linger $(id -un)"
+		run_as systemctl --user restart raptr.service
+	fi
+	ensure_linger "$owner"
+}
+
+write_service() {
+	if [ "$(uname -s)" = Darwin ]; then
+		write_launchd "$1"
+	else
+		write_systemd "$1"
 	fi
 }
 
+# setup_user <name>: as root, makes the user Raptr runs as, lets root's SSH keys sign
+# in as it and starts its systemd (lingering), so the service can be set up there.
+setup_user() {
+	name="$1"
+	if ! has systemctl || ! has loginctl; then
+		die "--user needs systemd (systemctl and loginctl)"
+	fi
+	has runuser || die "--user needs the runuser command (util-linux)"
+
+	if ! id -u "$name" >/dev/null 2>&1; then
+		step "Making a user called $name"
+		shell=/bin/sh
+		[ ! -x /bin/bash ] || shell=/bin/bash
+		if has useradd; then
+			useradd --create-home --shell "$shell" "$name"
+		elif has adduser; then
+			adduser --disabled-password --gecos "" "$name"
+		else
+			die "couldn't make the user $name (no useradd or adduser here). Make it, then run this again"
+		fi
+	fi
+	as="$name"
+	as_uid="$(id -u "$name")"
+	as_home="$(awk -F: -v u="$name" '$1 == u { print $6; exit }' /etc/passwd)"
+	[ -n "$as_home" ] || as_home="$(getent passwd "$name" 2>/dev/null | cut -d: -f6)"
+	[ "$as_uid" -ne 0 ] || die "$name is another name for root; pick a different user"
+	[ -n "$as_home" ] && [ -d "$as_home" ] || die "$name has no home folder; give it one, then run this again"
+
+	keys="$HOME/.ssh/authorized_keys"
+	if [ -s "$keys" ]; then
+		step "Letting the SSH keys that sign in as root sign in as $name"
+		run_as mkdir -p "$as_home/.ssh"
+		run_as chmod 700 "$as_home/.ssh"
+		# Theirs first, then root's, each line once.
+		{
+			[ ! -f "$as_home/.ssh/authorized_keys" ] || cat "$as_home/.ssh/authorized_keys"
+			cat "$keys"
+		} | awk 'NF && !seen[$0]++' >"$tmp/authorized_keys"
+		run_as tee "$as_home/.ssh/authorized_keys" >/dev/null <"$tmp/authorized_keys"
+		run_as chmod 600 "$as_home/.ssh/authorized_keys"
+	else
+		say "    root has no SSH keys in $keys. To sign in as $name, add your public key"
+		say "    to $as_home/.ssh/authorized_keys."
+	fi
+
+	step "Keeping $name's services running when nobody is logged in"
+	loginctl enable-linger "$name" || die "couldn't turn on lingering for $name (loginctl enable-linger $name)"
+	# Lingering starts the user's systemd; wait for it.
+	tries=0
+	while [ ! -S "/run/user/$as_uid/bus" ] && [ "$tries" -lt 15 ]; do
+		sleep 1
+		tries=$((tries + 1))
+	done
+	[ -S "/run/user/$as_uid/bus" ] ||
+		die "$name's systemd didn't start (no /run/user/$as_uid/bus). Check: systemctl status user@$as_uid"
+}
+
 main() {
+	# Files and folders it makes are readable by others but writable only by their owner.
+	umask 022
 	# auto: set up the service when this machine can (default); yes: required; no: skip.
 	service=auto
+	restart=no
+	user=""
 	dir="${RAPTR_INSTALL_DIR:-}"
 	version="${RAPTR_VERSION:-}"
 
@@ -225,6 +414,13 @@ main() {
 		case "$1" in
 		--service) service=yes ;;
 		--no-service) service=no ;;
+		--restart) restart=yes ;;
+		--user)
+			[ $# -ge 2 ] || die "--user needs a user name, like raptr"
+			user="$2"
+			shift
+			;;
+		--user=*) user="${1#--user=}" ;;
 		--dir)
 			[ $# -ge 2 ] || die "--dir needs a folder"
 			dir="$2"
@@ -246,12 +442,28 @@ main() {
 		shift
 	done
 
-	if [ -z "$dir" ]; then
-		if [ "$(id -u)" -eq 0 ]; then
-			dir=/usr/local/bin
+	if [ -n "$user" ]; then
+		[ "$(id -u)" -eq 0 ] || die "--user is for root: it makes a user. Without it, Raptr is set up for you ($(id -un))"
+		[ "$(uname -s)" = Linux ] || die "--user works on Linux. On macOS, run the installer as the user who should own the servers, without sudo"
+		case "$user" in
+		"" | -* | *[!a-z0-9_-]*) die "--user needs a plain user name, like raptr" ;;
+		root) die "--user needs a user other than root, like raptr" ;;
+		esac
+	fi
+
+	# The service runs game servers as a normal user. Asked for it as root, say exactly
+	# how to get one (the app reads ROOT_EXIT and offers to do it).
+	if [ "$(id -u)" -eq 0 ] && [ -z "$user" ] && [ "$service" = yes ]; then
+		if [ "$(uname -s)" = Linux ]; then
+			printf '%s\n' \
+				"raptr install: you're signed in as root, and Raptr runs game servers as a normal user." \
+				"To make a user called raptr for it and install there, run:" \
+				"  curl -fsSL https://raptr.dev/install.sh | sh -s -- --user raptr" \
+				"It lets the SSH keys that sign in as root sign in as raptr too; then use raptr@this-machine." >&2
 		else
-			dir="$HOME/.local/bin"
+			printf '%s\n' "raptr install: you're signed in as root. Sign in as the user who should own the servers and run the installer again, without sudo." >&2
 		fi
+		exit "$ROOT_EXIT"
 	fi
 
 	os="$(detect_os)"
@@ -281,12 +493,37 @@ main() {
 
 	tar -xzf "$tmp/$asset" -C "$tmp"
 	[ -f "$tmp/raptr" ] || die "the archive has no raptr binary"
+	chmod 755 "$tmp/raptr"
+	# Run it once before installing: a build this system can't run stops here.
+	if ! new_version="$("$tmp/raptr" --version 2>&1)"; then
+		die "the downloaded raptr doesn't run on this system, so nothing was installed. It said: $new_version"
+	fi
+
+	if [ -n "$user" ]; then
+		setup_user "$user"
+		[ "$service" != auto ] || service=yes
+		[ -n "$dir" ] || dir="$as_home/.local/bin"
+	fi
+
+	if [ -z "$dir" ]; then
+		if [ "$(id -u)" -eq 0 ]; then
+			dir=/usr/local/bin
+		else
+			dir="$HOME/.local/bin"
+		fi
+	fi
 
 	step "Installing raptr to $dir"
-	mkdir -p "$dir"
+	if [ -n "$as" ]; then
+		run_as mkdir -p "$dir" 2>/dev/null || mkdir -p "$dir"
+	else
+		mkdir -p "$dir"
+	fi
 	# Copy then rename, so a running raptr is never left half-written.
 	cp "$tmp/raptr" "$dir/.raptr.new"
 	chmod 755 "$dir/.raptr.new"
+	# The user owns its copy, so `raptr update` can replace it.
+	[ -z "$as" ] || chown "$as" "$dir/.raptr.new"
 	mv -f "$dir/.raptr.new" "$dir/raptr"
 	bin="$dir/raptr"
 
@@ -294,13 +531,16 @@ main() {
 	if [ "$service" = auto ]; then
 		if [ "$(id -u)" -eq 0 ]; then
 			service=no
-			skipped="you ran this as root. Raptr runs your game servers as a normal user, not root"
+			skipped="you ran this as root, and Raptr runs your game servers as a normal user"
+		elif app="$(desktop_app)"; then
+			service=no
+			skipped="the Raptr app is installed here ($app). The app runs the engine itself while it's open, and a service would keep it from opening. To run servers with no window instead, quit the app and run this again with --service"
 		elif [ "$os" = linux ] && ! has systemctl; then
 			service=no
 			skipped="this machine has no systemd"
 		elif [ "$os" = linux ] && ! systemctl --user show-environment >/dev/null 2>&1; then
 			service=no
-			skipped="there's no systemd user session here (log in over SSH as this user, not with su)"
+			skipped="there's no systemd user session here. Sign in as this user over SSH (ssh $(id -un)@this-machine) or with machinectl shell $(id -un)@ (not su), then run this again"
 		else
 			service=yes
 		fi
@@ -317,7 +557,18 @@ main() {
 	fi
 
 	say ""
-	say "Raptr is installed: $("$bin" --version 2>/dev/null || echo "$bin")"
+	say "Raptr is installed: $new_version"
+	if [ -n "$as" ]; then
+		say ""
+		say "raptr serve is running as a service for $as. Use Raptr as $as from now on:"
+		say "  ssh $as@this-machine         (or: machinectl shell $as@)"
+		say "  systemctl --user status raptr    # is it up?"
+		say "  journalctl --user -u raptr -f    # its log"
+		say "In the Raptr app, add the machine as $as@<its address>."
+		say ""
+		say "Docs: https://raptr.dev/docs/headless/"
+		return
+	fi
 	case ":${PATH:-}:" in
 	*":$dir:"*) ;;
 	*)
@@ -338,17 +589,27 @@ main() {
 	else
 		if [ -n "${skipped:-}" ]; then
 			say "Not set up as a service: $skipped."
-			if [ "$(id -u)" -eq 0 ]; then
-				say "To have it start with the machine, make a user for it and install as that user:"
-				say "  adduser raptr && su - raptr    # or log in as your own user over SSH"
-				say "  curl -fsSL https://raptr.dev/install.sh | sh"
+			if [ "$(id -u)" -eq 0 ] && [ "$os" = linux ]; then
 				say ""
+				say "To have it start with the machine, run the installer again with a user for Raptr:"
+				say "  curl -fsSL https://raptr.dev/install.sh | sh -s -- --user raptr"
+				say "It makes the user raptr, lets the SSH keys that sign in as root sign in as"
+				say "raptr, and runs Raptr there. Then use it as raptr: ssh raptr@this-machine"
+			elif [ "$(id -u)" -eq 0 ]; then
+				say "To have it start with the machine, sign in as your own user and run the"
+				say "installer again, without sudo."
 			fi
+			say ""
 		fi
-		say "Next, start the engine (in tmux or screen):"
-		say "  raptr serve"
+		if [ -n "${app:-}" ]; then
+			say "Open the Raptr app to run your servers. While it's open, these work too:"
+		else
+			say "Next, start the engine (in tmux or screen):"
+			say "  raptr serve"
+			say "Then, in another terminal:"
+		fi
 	fi
-	say "Then, in another terminal:"
+	[ "$service" != yes ] || say "Then:"
 	say "  raptr create smp --egg minecraft/paper --accept-eula"
 	say "  raptr start smp"
 	say "  raptr console smp --follow"

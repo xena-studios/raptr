@@ -243,7 +243,7 @@ impl Core {
             copy_from: Some(plan.detected.root.clone()),
             remove_after: plan.staging.clone(),
             java_major,
-            addons: Vec::new(),
+            ..Default::default()
         };
         // Another game: on this computer when its egg can, else in a container.
         let new = match &plan.detected.egg {

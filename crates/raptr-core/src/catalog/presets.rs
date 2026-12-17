@@ -63,6 +63,14 @@ pub struct PresetAddon {
 }
 
 impl Preset {
+    /// It turns a Minecraft whitelist (Bedrock's allowlist) on, so nobody can join until
+    /// they're on it: the New server form asks who should.
+    pub fn turns_whitelist_on(&self) -> bool {
+        ["white-list", "allow-list"]
+            .iter()
+            .any(|key| self.properties.get(*key).is_some_and(|v| v == "true"))
+    }
+
     pub fn parse(text: &str) -> std::result::Result<Self, String> {
         let preset: Preset = serde_norway::from_str(text).map_err(|e| e.to_string())?;
         if preset.id.is_empty() || preset.egg.is_empty() {
@@ -152,6 +160,7 @@ mod tests {
         let survival = get("survival-with-friends").unwrap();
         assert_eq!(survival.recipe(), "minecraft-paper");
         assert_eq!(survival.properties["white-list"], "true");
+        assert!(survival.turns_whitelist_on());
         assert_eq!(survival.properties["difficulty"], "normal");
         assert_eq!(survival.backup_every_hours, Some(24));
 
@@ -172,6 +181,7 @@ mod tests {
 
         let creative = get("creative-build").unwrap();
         assert_eq!(creative.properties["gamemode"], "creative");
+        assert!(!creative.turns_whitelist_on());
         assert_eq!(creative.properties["difficulty"], "peaceful");
         assert_eq!(creative.addons[0].kind, AddonKind::Plugin);
     }

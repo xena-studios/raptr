@@ -25,7 +25,10 @@ Usage:
   raptr serve                     Run the engine without a window: owns your servers (control
                                   socket, schedules, sharing) until Ctrl-C. Refuses if the app
                                   or another `raptr serve` already runs.
-  raptr mcp [--machine <id>]      The MCP server for AI tools: Claude Code, Codex, … (stdio)
+  raptr mcp [--machine <id>] [--tools core,<group>,… | all]
+                                  The MCP server for AI tools: Claude Code, Codex, … (stdio).
+                                  It offers the core tools; --tools adds groups: games,
+                                  databases, blueprints, network, advanced (or all)
   raptr mcp --cloud <machine> --token-file <path> [--cloud-url <url>]
                                   The same for a machine in a Raptr Cloud organisation,
                                   with an API token (or RAPTR_CLOUD_TOKEN): its tools are
@@ -88,7 +91,9 @@ Usage:
                                   Make a server from the library (e.g. minecraft/quilt)
   raptr create <name> [--egg <id> | --preset <id>] [--version <v>] [--set KEY=VALUE]...
                 [--backend native|container] [--accept-eula] [--trust-native]
-                                  Make a server from an egg (default: minecraft/paper)
+                [--player <name>]... [--op <name>]...
+                                  Make a server from an egg (default: minecraft/paper);
+                                  --player/--op let people in with a whitelist preset
   raptr presets                   List ready-made setups for `create --preset`
   raptr import <folder|.zip|.tar.gz> [--name <name>] [--version <v>] [--accept-eula]
                                   Bring in an existing server (copied, never moved): detects
@@ -154,6 +159,14 @@ fn main() -> Result<()> {
     if matches!(command.as_str(), "version" | "--version" | "-V") {
         println!("raptr {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
+    }
+    if command == "mcp" {
+        let tools = take_value(&mut args, "--tools")?;
+        let groups = raptr_core::protocol::parse_tool_groups(
+            tools.as_deref().unwrap_or_default().split(','),
+        )
+        .map_err(|e| anyhow::anyhow!("--tools: {e}"))?;
+        mcp::offer(groups);
     }
     if command == "mcp"
         && let Some(cloud_machine) = take_value(&mut args, "--cloud")?

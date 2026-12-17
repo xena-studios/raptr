@@ -216,6 +216,19 @@ pub struct MachineId {
     pub id: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MachineInstall {
+    /// The machine's id, from machines_list.
+    pub id: String,
+    /// Signed in as root: make this user there (if it doesn't exist), let the SSH keys
+    /// that sign in as root sign in as it, keep its services running after logout, and
+    /// install Raptr for it. The machine signs in as this user from then on. The run
+    /// without it says `root` when it's needed.
+    #[serde(default)]
+    pub user: Option<String>,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct MachineRemoved {
     pub removed: bool,
@@ -232,6 +245,14 @@ pub struct MachineRun {
     pub error: Option<String>,
     /// Its last lines of output.
     pub output: Vec<String>,
+    /// machine_install only: it stopped because SSH signs in as root there, and Raptr
+    /// runs game servers as a normal user. Run it again with `user` (like "raptr") to
+    /// make one and install for it.
+    #[serde(default)]
+    pub root: bool,
+    /// Something to do by hand that it couldn't (like turning on lingering, so Raptr
+    /// keeps running after logout), in plain words.
+    pub warning: Option<String>,
 }
 
 // Versions ---------------------------------------------------------------------------

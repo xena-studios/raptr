@@ -91,11 +91,25 @@ pub(crate) fn create(core: &Core, args: &[String]) -> Result<()> {
         loader_version: None,
         trust_native,
     };
+    let players = raptr_core::server::FirstPlayers {
+        allow: every(args, "--player"),
+        operators: every(args, "--op"),
+    };
+    let hint = preset
+        .as_ref()
+        .is_some_and(|p| p.turns_whitelist_on() && players.is_empty());
     let id = match preset {
-        Some(preset) => core.create_from_preset(&preset.id, new)?,
+        Some(preset) => core.create_from_preset_with(&preset.id, new, players)?,
+        None if !players.is_empty() => {
+            bail!("--player and --op come with a preset; add players with `raptr players` later")
+        }
         None => core.create_from_egg(egg, new)?,
     };
-    wait_installed(core, &id)
+    wait_installed(core, &id)?;
+    if hint {
+        empty_whitelist_hint(&id);
+    }
+    Ok(())
 }
 
 /// The folder or archive `raptr import` was given, as a full path.
@@ -228,6 +242,21 @@ fn wait_installed(core: &Core, id: &str) -> Result<()> {
         }
         Ok(())
     })
+}
+
+/// Every value given with `name` (`--player Alex --player Steve`).
+pub(crate) fn every(args: &[String], name: &str) -> Vec<String> {
+    args.windows(2)
+        .filter(|w| w[0] == name && !w[1].starts_with("--"))
+        .map(|w| w[1].clone())
+        .collect()
+}
+
+/// After making a server from a preset that turns the whitelist on with nobody on it.
+pub(crate) fn empty_whitelist_hint(id: &str) {
+    println!(
+        "The whitelist is on and nobody is on it yet. Let players in with:\n  raptr players {id} whitelist add <name>"
+    );
 }
 
 pub(crate) fn set_values(args: &[String]) -> Result<BTreeMap<String, String>> {

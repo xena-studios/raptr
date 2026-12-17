@@ -151,6 +151,52 @@ test("make a server from the library", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("survival with friends asks who can join, and says when nobody can", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/new");
+  await page.getByRole("button", { name: /^Survival with friends/ }).click();
+  const who = page.getByRole("group", { name: "Who can join" });
+  await who.getByLabel("Your Minecraft name").fill("Steve");
+  await who.getByLabel("Friends").fill("Alex, not-a-name");
+  await page.getByRole("checkbox").last().click();
+  const make = page.getByRole("button", { name: "Make the server" });
+  await expect(who.getByText("not-a-name isn't a Minecraft name")).toBeVisible();
+  await expect(make).toBeDisabled();
+  await who.getByLabel("Friends").fill("Alex");
+  await make.click();
+  await page.waitForURL(/servers\/survival-with-friends\/console/);
+  // Both are on the whitelist, Steve as an operator: nobody is locked out.
+  await page.goto("/#/servers/survival-with-friends/players");
+  const people = page.getByRole("list").filter({ hasText: "Alex" });
+  await expect(people.getByText("Steve")).toBeVisible();
+  await expect(page.getByText("Nobody can join yet.")).toHaveCount(0);
+
+  // Made without names: the whitelist stays on, and both tabs say so with a way out.
+  await page.goto("/#/new");
+  await page.getByRole("button", { name: /^Survival with friends/ }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Locked");
+  // The owner's name was remembered from last time.
+  await expect(who.getByLabel("Your Minecraft name")).toHaveValue("Steve");
+  await who.getByLabel("Your Minecraft name").fill("");
+  await page.getByRole("checkbox").last().click();
+  await make.click();
+  await page.waitForURL(/servers\/locked\/console/);
+  await page.goto("/#/servers/locked/network");
+  const alert = page.getByRole("alert").filter({ hasText: "Nobody can join yet." });
+  await expect(alert).toBeVisible();
+  await alert.getByRole("link", { name: "Add players" }).click();
+  await page.waitForURL(/servers\/locked\/players/);
+  await page
+    .getByRole("alert")
+    .filter({ hasText: "Nobody can join yet." })
+    .getByRole("button", { name: "Add players" })
+    .click();
+  await page.getByLabel("Name", { exact: true }).fill("Alex");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByText("Nobody can join yet.")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("a game's yes/no settings are switches when making a server", async ({ page }) => {
   await page.goto("/#/new");
   await page.getByRole("button").filter({ hasText: "The Viking survival game" }).click();
@@ -1736,5 +1782,22 @@ test("an update waits with the header's actions, and says what it does first", a
   ).toBeVisible();
   await popup.getByRole("button", { name: "Update now" }).click();
   await expect(page.getByText("Updating to build 132")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("AI tools get the core tools, and more groups once turned on", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/valheim/console");
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "AI tools" }).click();
+  const claude = dialog.getByRole("listitem").filter({ hasText: "Claude Code" });
+  await expect(claude.getByText("connected")).toBeVisible();
+  await dialog.getByRole("switch", { name: "Databases" }).click();
+  await expect(claude.getByText("needs an update")).toBeVisible();
+  await claude.getByRole("button", { name: "Show setup steps" }).click();
+  await expect(claude.getByText("raptr mcp --tools core,databases")).toBeVisible();
+  await claude.getByRole("button", { name: "Update" }).click();
+  await expect(claude.getByText("connected")).toBeVisible();
   expect(errors).toEqual([]);
 });

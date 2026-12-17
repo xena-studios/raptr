@@ -339,3 +339,67 @@ async fn lines_over_the_cap_end_the_connection() {
     let mut reader = tokio::io::BufReader::new(&long[..]);
     assert!(read_capped(&mut reader, &mut buf, 64).await.is_err());
 }
+
+#[test]
+fn the_install_command_passes_the_user_on() {
+    let plain = install_command(None);
+    assert!(plain.contains("sh \"$f\" --service;"), "{plain}");
+    let as_raptr = install_command(Some(SERVICE_USER));
+    assert!(
+        as_raptr.contains("sh \"$f\" --service --user raptr;"),
+        "{as_raptr}"
+    );
+}
+
+#[test]
+fn only_plain_users_other_than_root_are_made() {
+    assert!(check_service_user("raptr").is_ok());
+    assert!(check_service_user("game_srv-2").is_ok());
+    for bad in [
+        "",
+        "root",
+        "-x",
+        "Raptr",
+        "a b",
+        "a;b",
+        "$(id)",
+        &"x".repeat(33),
+    ] {
+        assert!(check_service_user(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn lingering_off_says_the_one_command_that_fixes_it() {
+    let lines = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(linger_warning("box", &lines(&["linger=yes"])), None);
+    assert_eq!(
+        linger_warning("box", &lines(&[])),
+        None,
+        "macOS, or no service"
+    );
+    let warning = linger_warning("box", &lines(&["linger=no raptr"])).unwrap();
+    assert!(
+        warning.contains("sudo loginctl enable-linger raptr"),
+        "{warning}"
+    );
+    assert!(warning.contains("box"), "{warning}");
+}
+
+#[test]
+fn a_machine_can_sign_in_as_another_user() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let mut root = target("box");
+    root.user = Some("root".into());
+    root.port = Some(2222);
+    let added = add(&paths, root, None).unwrap();
+    let changed = set_user(&paths, &added.id, "raptr").unwrap();
+    assert_eq!(changed.ssh.user.as_deref(), Some("raptr"));
+    let stored = get(&paths, &added.id).unwrap().unwrap();
+    assert_eq!(
+        (stored.ssh.user.as_deref(), stored.ssh.port),
+        (Some("raptr"), Some(2222))
+    );
+    assert!(set_user(&paths, "nope", "raptr").is_err());
+}

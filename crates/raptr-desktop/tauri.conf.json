@@ -49,7 +49,8 @@
     },
     "linux": {
       "deb": {
-        "section": "games"
+        "section": "games",
+        "depends": ["libayatana-appindicator3-1 | libappindicator3-1"]
       }
     }
   },

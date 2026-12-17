@@ -56,6 +56,7 @@ import { useAction } from "@/lib/use-action";
 import { settingFor } from "./config/catalog";
 import { PropertyRow, SaveBar, useDraft } from "./config/properties-form";
 import { useServerProperties } from "./config/use-config";
+import { EmptyWhitelist, lockedOut } from "./empty-whitelist";
 
 type Action = PlayerActionParams["action"];
 type Filter = "all" | "online" | "listed" | "ops" | "banned";
@@ -160,6 +161,18 @@ export default function PlayersTab({ server }: { server: ServerDetails }) {
 
   return (
     <div className="page-body">
+      {lockedOut(p) && (
+        <EmptyWhitelist
+          bedrock={bedrock}
+          action={
+            may && (
+              <Button size="sm" onClick={() => setAdding(true)}>
+                <UserPlus data-icon="inline-start" /> Add players
+              </Button>
+            )
+          }
+        />
+      )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat
           icon={Users}

@@ -428,9 +428,10 @@ const PROTECTED_ONLY: &[&str] = &[
 
 /// What a Raptr Cloud caller without machine-wide `admin` can't do on a server that runs
 /// on the computer itself (see [`changes_what_runs`]).
-pub(crate) const NATIVE_REFUSED: &str = "This server runs on the computer itself. Team members \
-     who can change its files could run programs as you. Run it in a container to share it \
-     safely.";
+pub(crate) const NATIVE_REFUSED: &str = "This server runs directly on its owner's computer, so \
+     changing its files, add-ons or settings could run programs there. Only the owner or an \
+     admin of the whole machine can. Ask them to make the change, or to set the server up \
+     again in a container, which teammates can manage safely.";
 
 /// Methods that change what a server runs beyond its files and add-ons (which are every
 /// `files.write` and `addons` method): a new version or build, a reinstall, a blueprint's

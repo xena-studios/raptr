@@ -17,9 +17,31 @@ release, checks its SHA-256 checksum against the release's checksums file, insta
 `~/.local/bin`, and starts `raptr serve` as a service that comes back with the machine:
 systemd on Linux, launchd on macOS (below). It changes nothing else.
 
-Run it as the user who should own your servers, not root. Logged in as root, it installs
-the command to `/usr/local/bin` and tells you how to finish as a normal user; on a machine
-without systemd it installs the command and you run `raptr serve` yourself.
+Run it as the user who should own your servers, not root. On a rented server where you
+sign in as root, let it make a user for Raptr:
+
+```sh
+curl -fsSL https://raptr.dev/install.sh | sh -s -- --user raptr
+```
+
+That makes the user `raptr` (if it doesn't exist), lets the SSH keys that sign in as root
+sign in as `raptr` too, keeps its services running when nobody is logged in, and installs
+Raptr and its service for it. From then on, sign in as `raptr` (`ssh raptr@your-server`).
+The Raptr app offers the same when you add a machine reached as root. Without `--user`,
+as root it only installs the command to `/usr/local/bin` and says this.
+
+Use `ssh` (or `machinectl shell raptr@`) to work as that user, not `su`: a `su` session
+has no systemd user session, so `systemctl --user` doesn't work there.
+
+If the Raptr desktop app is installed on the same computer, the installer leaves the
+service out: the app runs the engine itself while it's open, and the two can't run at
+once. Add `--service` to set it up anyway (quit the app first). On a machine without
+systemd it installs the command and you run `raptr serve` yourself.
+
+The installer runs the downloaded `raptr --version` before installing it, so a build this
+system can't run stops there. Run again over an existing install, it updates it; if
+servers are running, it asks before restarting the service (or, with no terminal to ask
+in, leaves the old version running and says how to switch).
 
 Options go after `sh -s --`:
 
@@ -27,7 +49,10 @@ Options go after `sh -s --`:
 |---|---|
 | `--no-service` | Just install the command; run `raptr serve` yourself |
 | `--service` | Require the service: fail instead of skipping it |
+| `--user <name>` | As root on Linux: make this user and set Raptr up for it |
+| `--restart` | Restart a running service on a re-run, even with servers running |
 | `--dir <path>` | Install `raptr` into this folder instead |
+| `--version <v>` | Install this release instead of the latest |
 
 ```sh
 curl -fsSL https://raptr.dev/install.sh | sh -s -- --no-service
@@ -64,11 +89,14 @@ server files stay yours. To do it by hand, save this as
 ```ini
 [Unit]
 Description=Raptr (raptr serve)
-After=network-online.target
 
 [Service]
 ExecStart=%h/.local/bin/raptr serve
 Restart=on-failure
+# Stop raptr first so it stops the game servers and they save; anything left after
+# 150 seconds is killed.
+KillMode=mixed
+TimeoutStopSec=150
 
 [Install]
 WantedBy=default.target
@@ -85,7 +113,8 @@ journalctl --user -u raptr -f      # its log
 
 Without `enable-linger`, systemd stops user services when you log out. The installer
 tries to turn it on for you; if that needs an administrator, it prints the `sudo`
-command to run.
+command to run. The app checks this too after installing on a machine, and shows the
+command when it's still off.
 
 ## Keep it running on a Mac (launchd)
 

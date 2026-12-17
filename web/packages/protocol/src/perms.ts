@@ -118,7 +118,7 @@ export function grantsNothing(perms: CallerPerms): boolean {
 /** What the engine answers (FORBIDDEN), and the app shows, when someone through Raptr
  *  Cloud without machine-wide `admin` would change what runs on a native server. */
 export const NATIVE_REFUSAL =
-  "This server runs on the computer itself. Team members who can change its files could run programs as you. Run it in a container to share it safely.";
+  "This server runs directly on its owner's computer, so changing its files, add-ons or settings could run programs there. Only the owner or an admin of the whole machine can. Ask them to make the change, or to set the server up again in a container, which teammates can manage safely.";
 
 /** Permissions not held on a native server by Link callers without machine-wide `admin`. */
 export const NATIVE_LOCKED: ReadonlySet<Permission> = new Set<Permission>([

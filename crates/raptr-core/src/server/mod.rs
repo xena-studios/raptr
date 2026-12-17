@@ -681,6 +681,21 @@ fn process_exists(pid: u32) -> bool {
     system.process(pid).is_some()
 }
 
+/// The players a new Minecraft server starts with on its whitelist, added while it
+/// installs: `allow` may join, and `operators` may join and are operators too (usually
+/// the owner).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FirstPlayers {
+    pub allow: Vec<String>,
+    pub operators: Vec<String>,
+}
+
+impl FirstPlayers {
+    pub fn is_empty(&self) -> bool {
+        self.allow.is_empty() && self.operators.is_empty()
+    }
+}
+
 /// Locks `mutex`, even if a thread panicked while holding it: the engine's maps stay
 /// usable rather than every later call panicking too.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

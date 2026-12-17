@@ -137,6 +137,26 @@ test("a machine without Raptr offers to install it", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("a rented box reached as root gets a user for Raptr", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/?machines#/");
+  const nav = page.getByRole("navigation", { name: "Servers" });
+  await nav.getByRole("button", { name: "New server or machine" }).click();
+  await page.getByRole("menuitem", { name: "Add a machine…" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("SSH host").fill("root@vps");
+  await dialog.getByLabel("Name (optional)").fill("VPS");
+  await dialog.getByRole("button", { name: "Add machine" }).click();
+  await dialog.getByRole("button", { name: "Install Raptr there" }).click();
+  // install.sh won't set the service up as root: the dialog offers to make a user.
+  await expect(dialog.getByText("Make a user for Raptr on VPS?")).toBeVisible();
+  await expect(dialog.getByText(/Let the SSH keys that sign in as root/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Make the user and install" }).click();
+  await expect(page.getByText("Raptr is running on VPS")).toBeVisible();
+  await expect(nav.getByRole("region", { name: "VPS" }).getByText("No servers yet.")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test("an offline machine keeps its servers, greyed, and reconnects", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/?machines#/m/box/servers/lobby/console");
