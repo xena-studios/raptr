@@ -550,6 +550,7 @@ fn reach_and_read_only_users_last_through_updates() {
         );
         let users: Vec<&str> = view.connections.iter().map(|c| c.user.as_str()).collect();
         assert_eq!(users, [owner.user.as_str(), reader.user.as_str()], "{when}");
+        common::name_this_computer(&name);
         let pem = core.db_host_ca("mariadb").unwrap();
         let mut child = Command::new("docker")
             .args(["exec", "-i", &name, "sh", "-c", &format!("cat > {CA}")])

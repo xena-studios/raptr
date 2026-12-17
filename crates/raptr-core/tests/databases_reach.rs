@@ -105,8 +105,10 @@ fn open(core: &Core, host: &str, list: &[&str]) -> String {
         .1
 }
 
-/// Puts the host's CA certificate in its container, for the client there.
+/// Puts the host's CA certificate in its container, for the client there, and lets
+/// that client find this computer by name.
 fn put_ca(core: &Core, host: &str, container: &str) {
+    common::name_this_computer(container);
     let pem = core.db_host_ca(host).unwrap();
     let mut child = Command::new("docker")
         .args(["exec", "-i", container, "sh", "-c", &format!("cat > {CA}")])
