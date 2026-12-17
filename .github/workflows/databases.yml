@@ -44,6 +44,6 @@ jobs:
           RAPTR_DOCKER_TESTS: "1"
           RAPTR_PLUGIN_TESTS: "1"
         run: >-
-          cargo test -p raptr-core --locked
+          cargo test -p raptr-core --locked --no-fail-fast
           --test 'database*'
           -- --include-ignored
