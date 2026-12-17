@@ -9,7 +9,7 @@ use chrono::Local;
 use crate::storage::paths::Paths;
 use crate::{Error, Result};
 
-use super::{check_name, free_name, join_rel, resolve};
+use super::{check_name, free_name, join_inside, join_rel, resolve};
 
 /// The biggest file "Download from URL" fetches.
 pub const MAX_DOWNLOAD_BYTES: u64 = 10 * 1024 * 1024 * 1024;
@@ -345,7 +345,13 @@ pub(crate) async fn download_url(
     }
     // Never replace: if the name was taken meanwhile, pick the next free one.
     let final_name = free_download_name(&folder, &wanted);
-    let target = folder.join(&final_name);
+    let target = match join_inside(&folder, &final_name) {
+        Ok(target) => target,
+        Err(e) => {
+            let _ = std::fs::remove_file(&partial);
+            return Err(e);
+        }
+    };
     if let Err(e) = std::fs::rename(&partial, &target) {
         let _ = std::fs::remove_file(&partial);
         return Err(Error::io("move", &target)(e));

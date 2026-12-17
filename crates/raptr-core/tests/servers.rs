@@ -97,6 +97,43 @@ fn export_and_import_round_trip() {
     assert!(!core.server(&new_id).unwrap().config.ask_before_start);
 }
 
+/// A `RAPTR.TOML` in an export (one the server wrote into its folder) never stands in
+/// for the settings, on a disk that tells case apart or one that doesn't, and no copy
+/// of it stays in the imported folder.
+#[test]
+fn an_import_takes_only_the_exported_settings() {
+    use std::io::Write;
+    let (dir, core, id) = setup();
+    let archive = dir.path().join("fake-export.zip");
+    core.block_on(core.export_server(&id, &archive)).unwrap();
+    let mut zip = zip::ZipWriter::new_append(
+        std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(&archive)
+            .unwrap(),
+    )
+    .unwrap();
+    for name in ["RAPTR.TOML", "Raptr.toml"] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"name = \"Planted\"\n").unwrap();
+    }
+    zip.finish().unwrap();
+    let new_id = core.block_on(core.import_server(&archive)).unwrap();
+    let imported = core.server(&new_id).unwrap();
+    assert_eq!(imported.config.name, core.server(&id).unwrap().config.name);
+    let names: Vec<String> = std::fs::read_dir(dir.path().join("servers").join(&new_id))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.eq_ignore_ascii_case("raptr.toml"))
+        .collect();
+    assert_eq!(names, ["raptr.toml"]);
+    let text = std::fs::read_to_string(core.paths().config(&new_id)).unwrap();
+    assert!(!text.contains("Planted"), "{text}");
+}
+
 #[test]
 fn groups_rename_and_ungroup() {
     let (_dir, core, id) = setup();

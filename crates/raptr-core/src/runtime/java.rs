@@ -192,19 +192,57 @@ fn archive_name(major: u32, published: &str) -> String {
 }
 
 pub(crate) fn extract(archive: &Path, dest: &Path) -> Result<()> {
+    extract_with(archive, dest, true)
+}
+
+/// [`extract`], leaving out links (symbolic and hard): for archives from a person or
+/// an egg's download, whose links could point anywhere once the files are moved.
+pub(crate) fn extract_without_links(archive: &Path, dest: &Path) -> Result<()> {
+    extract_with(archive, dest, false)
+}
+
+/// Unpacks with a limit on how much ([`files::unpack_budget`]) and how many entries
+/// ([`files::MAX_ENTRIES`]), so a small archive can't fill the disk.
+fn extract_with(archive: &Path, dest: &Path, links: bool) -> Result<()> {
+    use crate::storage::files;
     let _ = std::fs::remove_dir_all(dest);
     std::fs::create_dir_all(dest).map_err(Error::io("create folder", dest))?;
+    let budget = files::unpack_budget(dest);
     let file = std::fs::File::open(archive).map_err(Error::io("open", archive))?;
     let name = archive.to_string_lossy();
     if name.to_lowercase().ends_with(".zip") {
         let mut zip = zip::ZipArchive::new(file)
             .map_err(|e| Error::Other(format!("couldn't open {name}: {e}")))?;
-        zip.extract(dest)
+        if zip.len() as u64 > files::MAX_ENTRIES {
+            return Err(Error::Other(format!(
+                "{name} holds more than {} files",
+                files::MAX_ENTRIES
+            )));
+        }
+        let options = zip::read::ExtractOptions::default()
+            .with_size_limit(budget)
+            .symlink_action(if links {
+                zip::read::SymlinkExtractAction::default()
+            } else {
+                zip::read::SymlinkExtractAction::NoExtract
+            });
+        zip.extract_with_options(dest, options)
             .map_err(|e| Error::Other(format!("couldn't extract {name}: {e}")))?;
     } else {
-        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+        let reader = files::Budget::new(flate2::read::GzDecoder::new(file), budget);
+        let mut tar = tar::Archive::new(reader);
         tar.set_preserve_permissions(true);
-        tar.unpack(dest).map_err(Error::io("extract", dest))?;
+        let mut seen = 0;
+        for entry in tar.entries().map_err(Error::io("extract", dest))? {
+            let mut entry = entry.map_err(Error::io("extract", dest))?;
+            files::count_entry(&mut seen)?;
+            let kind = entry.header().entry_type();
+            if !links && (kind.is_symlink() || kind.is_hard_link()) {
+                continue;
+            }
+            // Skips entries that would land outside `dest`.
+            entry.unpack_in(dest).map_err(Error::io("extract", dest))?;
+        }
     }
     Ok(())
 }
@@ -243,5 +281,45 @@ mod tests {
             std::fs::read_to_string(dest.join("server.properties")).unwrap(),
             "motd=hi"
         );
+    }
+
+    /// Archives from a person or an egg come out without their links; the Java
+    /// runtime's keep theirs (macOS builds need them).
+    #[cfg(unix)]
+    #[test]
+    fn links_come_out_only_when_wanted() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("a.tar.gz");
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+            std::fs::File::create(&archive).unwrap(),
+            flate2::Compression::default(),
+        ));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(2);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, "real.txt", &b"hi"[..])
+            .unwrap();
+        for (name, kind) in [
+            ("sym", tar::EntryType::Symlink),
+            ("hard", tar::EntryType::Link),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(kind);
+            header.set_size(0);
+            tar.append_link(&mut header, name, "real.txt").unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+
+        let plain = dir.path().join("plain");
+        super::extract_without_links(&archive, &plain).unwrap();
+        assert!(plain.join("real.txt").is_file());
+        assert!(std::fs::symlink_metadata(plain.join("sym")).is_err());
+        assert!(std::fs::symlink_metadata(plain.join("hard")).is_err());
+
+        let java = dir.path().join("java");
+        super::extract(&archive, &java).unwrap();
+        assert!(java.join("sym").is_symlink());
+        assert!(java.join("hard").is_file());
     }
 }

@@ -185,7 +185,7 @@ impl Uploads {
     ) -> Result<(String, PathBuf)> {
         let name = super::check_name(name)?;
         let folder = paths.temp().join(format!("staged-{}", new_id()));
-        let path = folder.join(name);
+        let path = super::join_inside(&folder, name)?;
         let id = self.start(
             paths,
             owner,
@@ -364,16 +364,33 @@ fn file_sha256(path: &Path) -> Result<String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
-/// Renames `from` to `to`, copying when they're on different disks.
+/// Renames `from` to `to`, copying when they're on different disks. The copy goes to
+/// a new file beside `to` (never one that's there, nor through a link), then is
+/// renamed over it.
 fn move_file(from: &Path, to: &Path) -> Result<()> {
-    if std::fs::rename(from, to).is_ok() {
-        return Ok(());
+    match std::fs::rename(from, to) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
+        Err(e) => return Err(Error::io("move", to)(e)),
     }
     let tmp = to.with_file_name(format!(
-        ".{}.raptr-upload",
-        to.file_name().unwrap_or_default().to_string_lossy()
+        ".{}.{}.raptr-upload",
+        to.file_name().unwrap_or_default().to_string_lossy(),
+        super::unique_suffix()
     ));
-    std::fs::copy(from, &tmp).map_err(Error::io("copy", &tmp))?;
+    let copied = (|| {
+        let mut source = std::fs::File::open(from)?;
+        let mut dest = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        std::io::copy(&mut source, &mut dest)?;
+        dest.sync_all()
+    })();
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(Error::io("copy", &tmp)(e));
+    }
     std::fs::rename(&tmp, to).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         Error::io("move", to)(e)

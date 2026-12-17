@@ -327,8 +327,10 @@ fn storage(plugin: &Plugin, text: Option<&str>) -> String {
 
 /// Whether the plugin keeps data in its own files: its storage setting is local (or
 /// unset) and one of its data files is there.
-fn has_local_data(plugin: &Plugin, settings: &Path) -> bool {
-    let text = std::fs::read_to_string(settings).ok();
+fn has_local_data(plugin: &Plugin, root: &Path, settings: &Path) -> bool {
+    let text = crate::storage::files::read_inside(root, settings)
+        .ok()
+        .flatten();
     let method = storage(plugin, text.as_deref());
     let local = plugin
         .local
@@ -368,7 +370,7 @@ pub fn on_server(core: &Core, server: &str) -> Result<Vec<p::DatabasePlugin>> {
                 name: plugin.name.clone(),
                 installed: install.is_some(),
                 has_local_data: install
-                    .is_some_and(|i| has_local_data(plugin, &i.settings(&folder))),
+                    .is_some_and(|i| has_local_data(plugin, &folder, &i.settings(&folder))),
                 can_move_data: plugin.r#move.is_some(),
                 notes: plugin.notes.clone(),
                 engines: plugin.engines().into_iter().map(Into::into).collect(),
@@ -590,24 +592,35 @@ fn value_end(value: &str) -> usize {
 }
 
 /// The files a plugin's settings are in, as they are now: its settings file and, when
-/// it's there, its `also` file.
+/// it's there, its `also` file. Both are in the server's folder (`root`), which the
+/// server can change: they're read and written only there, never through a link
+/// leading out of it.
 #[derive(Debug, Clone, PartialEq)]
-struct Files(Vec<(PathBuf, String)>);
+struct Files {
+    root: PathBuf,
+    files: Vec<(PathBuf, String)>,
+}
 
 impl Files {
     /// Reads them; the settings file must be there (the plugin makes it on its first
     /// start, with its defaults and comments).
-    fn read(plugin: &Plugin, settings: &Path) -> Result<Files> {
-        let text = std::fs::read_to_string(settings).map_err(Error::io("read", settings))?;
+    fn read(plugin: &Plugin, root: &Path, settings: &Path) -> Result<Files> {
+        use crate::storage::files::read_inside;
+        let text = read_inside(root, settings)?
+            .ok_or_else(|| Error::io("read", settings)(std::io::ErrorKind::NotFound.into()))?;
         let mut files = vec![(settings.to_path_buf(), text)];
         if let Some(also) = &plugin.also {
             let file = find_path(settings.parent().unwrap_or(settings), &also.file);
-            if file.is_file() {
-                let text = std::fs::read_to_string(&file).map_err(Error::io("read", &file))?;
+            if file.is_file()
+                && let Some(text) = read_inside(root, &file)?
+            {
                 files.push((file, text));
             }
         }
-        Ok(Files(files))
+        Ok(Files {
+            root: root.to_path_buf(),
+            files,
+        })
     }
 
     /// With the plugin's settings for `connection` written in: the keys `wanted`.
@@ -624,17 +637,21 @@ impl Files {
                 .also
                 .as_ref()
                 .is_some_and(|a| key == a.section || key.starts_with(&format!("{}.", a.section)));
-            let i = if elsewhere && files.0.len() > 1 { 1 } else { 0 };
-            files.0[i].1 = set_yaml_as(&files.0[i].1, key, &written(value, connection));
+            let i = if elsewhere && files.files.len() > 1 {
+                1
+            } else {
+                0
+            };
+            files.files[i].1 = set_yaml_as(&files.files[i].1, key, &written(value, connection));
         }
         files
     }
 
     /// Writes the ones that differ from `before`.
     fn write_over(&self, before: &Files) -> Result<()> {
-        for ((file, text), (_, old)) in self.0.iter().zip(&before.0) {
+        for ((file, text), (_, old)) in self.files.iter().zip(&before.files) {
             if text != old {
-                crate::storage::store::write_atomic(file, text.as_bytes())?;
+                crate::storage::files::write_inside(&self.root, file, text.as_bytes())?;
             }
         }
         Ok(())
@@ -646,11 +663,12 @@ impl Files {
 fn write_settings(
     plugin: &Plugin,
     engine: DbEngine,
+    root: &Path,
     settings: &Path,
     connection: &Connection,
     wanted: impl Fn(&str) -> bool,
 ) -> Result<Files> {
-    let before = Files::read(plugin, settings)?;
+    let before = Files::read(plugin, root, settings)?;
     before
         .with(plugin, engine, connection, wanted)
         .write_over(&before)?;
@@ -659,8 +677,8 @@ fn write_settings(
 
 /// Puts the files back as they were.
 fn restore_settings(before: &Files) -> Result<()> {
-    for (file, text) in &before.0 {
-        crate::storage::store::write_atomic(file, text.as_bytes())?;
+    for (file, text) in &before.files {
+        crate::storage::files::write_inside(&before.root, file, text.as_bytes())?;
     }
     Ok(())
 }
@@ -697,7 +715,9 @@ pub(crate) fn rewrite(
             };
             let settings = install.settings(&folder);
             let written = connection(&link.server).and_then(|c| {
-                write_settings(plugin, engine, &settings, &c, |k| !plugin.picks_storage(k))
+                write_settings(plugin, engine, &folder, &settings, &c, |k| {
+                    !plugin.picks_storage(k)
+                })
             });
             match written {
                 Ok(_) => inner.say(
@@ -1089,6 +1109,8 @@ impl Server for Live {
 struct Switch<'a> {
     plugin: &'a Plugin,
     install: &'a Install,
+    /// The server's folder, which holds the settings file.
+    root: PathBuf,
     /// The plugin's settings file.
     file: PathBuf,
     /// The link's label, for what's said: "the luckperms database".
@@ -1125,7 +1147,7 @@ async fn switch(
 ) -> Result<String> {
     let name = &s.plugin.name;
     let its = possessive(name);
-    let local = has_local_data(s.plugin, &s.file);
+    let local = has_local_data(s.plugin, &s.root, &s.file);
     let moving = s.plugin.r#move.as_ref().filter(|_| local);
     if local && moving.is_none() && !s.start_empty {
         return Err(Error::InvalidState(format!(
@@ -1136,7 +1158,9 @@ async fn switch(
         )));
     }
     let Some(moving) = moving else {
-        let before = write_settings(s.plugin, s.engine, &s.file, &s.connection, |_| true)?;
+        let before = write_settings(s.plugin, s.engine, &s.root, &s.file, &s.connection, |_| {
+            true
+        })?;
         if let Err(e) = record(true) {
             let _ = restore_settings(&before);
             return Err(e);
@@ -1159,7 +1183,7 @@ async fn switch(
     };
 
     let was_running = server.state()?.can_stop();
-    let before = Files::read(s.plugin, &s.file)?;
+    let before = Files::read(s.plugin, &s.root, &s.file)?;
     let export_file = moving.file.as_ref().map(|f| s.file.with_file_name(f));
     let exported = async {
         if moving.connect_first {
@@ -1216,7 +1240,7 @@ async fn switch(
 
     // Switch, then import into the database. From here a failure puts it all back.
     let moved = async {
-        Files::read(s.plugin, &s.file)?
+        Files::read(s.plugin, &s.root, &s.file)?
             .with(s.plugin, s.engine, &s.connection, |_| true)
             .write_over(&before)?;
         record(true)?;
@@ -1536,12 +1560,14 @@ impl Core {
             let (plugin, install, file, label, engine, connection) = ready?;
             // Its data is moved in with the plugin's own command, which replaces what's in
             // the database: only into one of this server's own, empty, and backed up first.
-            if has_local_data(plugin, &file) && plugin.r#move.is_some() {
+            let root = inner.paths.server(&server);
+            if has_local_data(plugin, &root, &file) && plugin.r#move.is_some() {
                 before_moving(&inner, &server, &database, plugin).await?;
             }
             let s = Switch {
                 plugin,
                 install,
+                root,
                 file,
                 label,
                 engine,
@@ -1716,7 +1742,7 @@ pub(crate) fn ready(folder: &Path, id: &str) -> Ready {
         None => Ready::NotInstalled,
         Some(i) if i.format != Format::Yaml => Ready::CantWrite,
         Some(i) if !i.settings(folder).is_file() => Ready::NoSettings,
-        Some(i) if has_local_data(plugin, &i.settings(folder)) => Ready::HasData,
+        Some(i) if has_local_data(plugin, folder, &i.settings(folder)) => Ready::HasData,
         Some(_) => Ready::Write,
     }
 }
@@ -1746,7 +1772,7 @@ pub(crate) fn connect(inner: &Arc<Inner>, server: &str, database: &str, id: &str
     }
     let engine = refuse_other_engines(inner, database, plugin)?;
     let connection = super::api::connection(inner, database, Some(server))?;
-    let before = write_settings(plugin, engine, &settings, &connection, |_| true)?;
+    let before = write_settings(plugin, engine, &folder, &settings, &connection, |_| true)?;
     if let Err(e) = links_recorder(inner, server, database, id)(true) {
         let _ = restore_settings(&before);
         return Err(e);

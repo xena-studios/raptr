@@ -117,12 +117,16 @@ fn rand_suffix(seed: &str) -> u32 {
     h.finish() as u32
 }
 
-/// Renames, or copies and deletes when the trash is on another disk.
+/// Renames, or copies and deletes when the trash is on another disk. Any other
+/// failure (in use, no permission) is an error: copying then deleting wouldn't do
+/// better, and could leave half of it in each place.
 fn move_path(from: &Path, to: &Path) -> Result<()> {
-    if std::fs::rename(from, to).is_ok() {
-        return Ok(());
+    match std::fs::rename(from, to) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
+        Err(e) => return Err(Error::io("move", from)(e)),
     }
-    files::copy_recursive(from, to)?;
+    files::copy_new(from, to)?;
     let removed = if from.is_dir() {
         std::fs::remove_dir_all(from)
     } else {
@@ -154,26 +158,27 @@ pub fn restore(paths: &Paths, id: &str, entry: &str) -> Result<String> {
         .and_then(|t| serde_json::from_str(&t).ok())
         .ok_or_else(|| Error::InvalidState("That isn't in the trash any more.".into()))?;
     let parent_rel = parent_of(&meta.path).to_string();
-    let parent = paths.server(id).join(&parent_rel);
     // Check where the folder would land before making it, and again once it exists.
-    files::resolve(paths, id, &parent_rel)?;
+    let parent = files::resolve(paths, id, &parent_rel)?;
     std::fs::create_dir_all(&parent).map_err(Error::io("create folder", &parent))?;
     files::resolve(paths, id, &parent_rel)?;
     let name = meta.name().to_string();
     let mut target_name = name.clone();
-    if parent.join(&target_name).exists() {
+    let taken = |name: &str| std::fs::symlink_metadata(parent.join(name)).is_ok();
+    if taken(&target_name) {
         let (stem, ext) = match name.rfind('.') {
             Some(0) | None => (name.as_str(), ""),
             Some(i) => name.split_at(i),
         };
         target_name = format!("{stem} (restored){ext}");
         let mut n = 2;
-        while parent.join(&target_name).exists() {
+        while taken(&target_name) {
             target_name = format!("{stem} (restored {n}){ext}");
             n += 1;
         }
     }
-    move_path(&holder.join("item").join(&name), &parent.join(&target_name))?;
+    let to = files::join_inside(&parent, &target_name)?;
+    move_path(&files::join_inside(&holder.join("item"), &name)?, &to)?;
     let _ = std::fs::remove_dir_all(&holder);
     Ok(if parent_rel.is_empty() {
         target_name

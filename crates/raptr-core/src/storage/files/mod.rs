@@ -15,8 +15,8 @@ use chrono::{DateTime, Local};
 use crate::storage::paths::Paths;
 use crate::{Error, Result};
 
-pub(crate) use archive::zip_items;
 pub use archive::{ArchiveFormat, compress, extract, is_archive};
+pub(crate) use archive::{Budget, MAX_ENTRIES, count_entry, unpack_budget, zip_items};
 pub use download::{
     MAX_DOWNLOAD_BYTES, UrlDownloadProgress, check_download_url, download_name, is_public_ip,
 };
@@ -42,22 +42,107 @@ pub struct FileEntry {
 /// Resolves `rel` inside the server's folder, refusing anything that escapes it.
 pub fn resolve(paths: &Paths, id: &str, rel: &str) -> Result<PathBuf> {
     let root = paths.server(id);
-    let rel = Path::new(rel);
-    if rel
-        .components()
-        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
-    {
-        return Err(Error::InvalidState(
-            "That file isn't in this server's folder.".into(),
-        ));
-    }
-    let path = root.join(rel);
+    let path = join_inside(&root, rel)?;
     // Symlinks can point anywhere; check where the path really lands, or where the
     // nearest part that exists does (a new file under a symlinked folder).
     if let Ok(real_root) = root.canonicalize() {
         ensure_inside(&real_root, &path)?;
     }
     Ok(path)
+}
+
+/// `dir` joined with `rel`, a relative path that came from a person, an archive or
+/// another computer. Refused unless every part of it is a plain name: no root, no
+/// drive (`C:` or `C:name`), no share, no `..`, and on Windows no name Windows reads
+/// as something else (a stream `a:b`, a device `NUL`, a trailing dot or space). So the
+/// result never leaves `dir` by its spelling; [`ensure_inside`] checks the links.
+pub(crate) fn join_inside(dir: &Path, rel: impl AsRef<Path>) -> Result<PathBuf> {
+    let mut path = dir.to_path_buf();
+    for part in rel.as_ref().components() {
+        if !plain_component(part) {
+            return Err(Error::InvalidState(
+                "That file isn't in this server's folder.".into(),
+            ));
+        }
+        if let Component::Normal(name) = part {
+            path.push(name);
+        }
+    }
+    Ok(path)
+}
+
+/// A part of a relative path that stays where it is: a name (one Windows reads as
+/// a plain file name, there) or `.`.
+fn plain_component(c: Component) -> bool {
+    match c {
+        Component::CurDir => true,
+        Component::Normal(name) => {
+            !cfg!(windows) || name.to_str().is_some_and(|n| windows_problem(n).is_none())
+        }
+        _ => false,
+    }
+}
+
+/// Names Windows keeps for devices, with any extension (`nul.txt` is NUL too), in any
+/// case.
+fn reserved_on_windows(name: &str) -> bool {
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    let numbered = |prefix: &str| {
+        base.strip_prefix(prefix).is_some_and(|n| {
+            matches!(
+                n,
+                "1" | "2"
+                    | "3"
+                    | "4"
+                    | "5"
+                    | "6"
+                    | "7"
+                    | "8"
+                    | "9"
+                    | "\u{b9}"
+                    | "\u{b2}"
+                    | "\u{b3}"
+            )
+        })
+    };
+    matches!(
+        base.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || numbered("COM")
+        || numbered("LPT")
+}
+
+/// Why `name` (one part of a path) isn't a plain file name on Windows: a `:` (a drive
+/// or a stream), a control character, a trailing dot or space (Windows drops them, so
+/// it names something else), or a device name.
+fn windows_problem(name: &str) -> Option<&'static str> {
+    if name.contains(':') || name.chars().any(char::is_control) {
+        Some("Names can't contain : or control characters.")
+    } else if name.ends_with(['.', ' ']) && name != "." && name != ".." {
+        Some("Names can't end with a dot or a space.")
+    } else if reserved_on_windows(name) {
+        Some("Windows keeps that name for itself. Pick another.")
+    } else {
+        None
+    }
+}
+
+/// 16 random hex digits, for a temporary folder's name that nothing else shares.
+pub(crate) fn unique_suffix() -> String {
+    let mut bytes = [0u8; 8];
+    getrandom::fill(&mut bytes).expect("the system has a random number source");
+    hex::encode(bytes)
+}
+
+/// Whether something is at `path`, a link (even a broken one) included: a name that's
+/// taken, never written through.
+fn taken(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
 }
 
 /// Whether `rel`, from an egg, is a plain path inside the server's folder: relative,
@@ -390,7 +475,9 @@ fn join_rel(dir: &str, name: &str) -> String {
     }
 }
 
-/// A single file or folder name a person typed: no slashes, not `.` or `..`.
+/// A single file or folder name a person typed (or a download or upload gave): no
+/// slashes, not `.` or `..`, and, on every computer so a server folder can move
+/// between them, nothing Windows reads as something else ([`windows_problem`]).
 pub fn check_name(name: &str) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() {
@@ -399,10 +486,25 @@ pub fn check_name(name: &str) -> Result<&str> {
     if name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
         return Err(Error::InvalidState("Names can't contain / or \\.".into()));
     }
+    if let Some(problem) = windows_problem(name) {
+        return Err(Error::InvalidState(problem.into()));
+    }
     if name.chars().count() > 255 {
         return Err(Error::InvalidState("That name is too long.".into()));
     }
     Ok(name)
+}
+
+/// The name of something already in a folder (picked from a list, not typed): one
+/// plain part, which [`join_inside`] takes.
+fn check_existing_name(name: &str) -> Result<&str> {
+    let mut parts = Path::new(name).components();
+    match (parts.next(), parts.next()) {
+        (Some(Component::Normal(_)), None) if !name.contains(['/', '\\']) => Ok(name),
+        _ => Err(Error::InvalidState(
+            "That file isn't in this server's folder.".into(),
+        )),
+    }
 }
 
 /// `stem` + `ext` split the way file managers do: "server.properties" → ("server",
@@ -415,21 +517,22 @@ fn split_ext(name: &str) -> (&str, &str) {
 }
 
 /// A name in `dir` that isn't taken, made from `name` with `make(stem, n, ext)`.
+/// A link counts as taken, even a broken one: a copy never lands on (or through) it.
 fn free_name(dir: &Path, name: &str, make: impl Fn(&str, u32, &str) -> String) -> String {
-    if !dir.join(name).exists() {
+    if !taken(&dir.join(name)) {
         return name.to_string();
     }
     let (stem, ext) = split_ext(name);
     (1..)
         .map(|n| make(stem, n, ext))
-        .find(|candidate| !dir.join(candidate).exists())
+        .find(|candidate| !taken(&dir.join(candidate)))
         .expect("some name is free")
 }
 
 pub fn create_folder(paths: &Paths, id: &str, dir: &str, name: &str) -> Result<String> {
     let name = check_name(name)?;
-    let path = resolve(paths, id, dir)?.join(name);
-    if path.exists() {
+    let path = join_inside(&resolve(paths, id, dir)?, name)?;
+    if taken(&path) {
         return Err(Error::InvalidState(format!(
             "Something called {name} is already here."
         )));
@@ -440,7 +543,7 @@ pub fn create_folder(paths: &Paths, id: &str, dir: &str, name: &str) -> Result<S
 
 pub fn create_file(paths: &Paths, id: &str, dir: &str, name: &str) -> Result<String> {
     let name = check_name(name)?;
-    let path = resolve(paths, id, dir)?.join(name);
+    let path = join_inside(&resolve(paths, id, dir)?, name)?;
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -460,8 +563,8 @@ pub fn rename(paths: &Paths, id: &str, rel: &str, new_name: &str) -> Result<Stri
     let from = resolve(paths, id, rel)?;
     not_settings(paths, id, &from)?;
     let dir = parent_of(rel);
-    let to = resolve(paths, id, dir)?.join(new_name);
-    if to.exists() && !same_file(&from, &to) {
+    let to = join_inside(&resolve(paths, id, dir)?, new_name)?;
+    if taken(&to) && !same_file(&from, &to) {
         return Err(Error::InvalidState(format!(
             "Something called {new_name} is already here."
         )));
@@ -492,7 +595,7 @@ pub fn move_into(paths: &Paths, id: &str, rels: &[String], dest_dir: &str) -> Re
         let name = from
             .file_name()
             .ok_or_else(|| Error::InvalidState("Can't move the top folder.".into()))?;
-        let to = dest.join(name);
+        let to = join_inside(&dest, name)?;
         // "plugins" can't move into "plugins" or "plugins/inner".
         if format!("{}/", dest_dir.trim_matches('/'))
             .starts_with(&format!("{}/", rel.trim_matches('/')))
@@ -506,7 +609,7 @@ pub fn move_into(paths: &Paths, id: &str, rels: &[String], dest_dir: &str) -> Re
         if to == from {
             continue;
         }
-        if to.exists() {
+        if taken(&to) {
             return Err(Error::InvalidState(format!(
                 "Something called {} is already in that folder.",
                 name.to_string_lossy()
@@ -520,6 +623,15 @@ pub fn move_into(paths: &Paths, id: &str, rels: &[String], dest_dir: &str) -> Re
 
 /// Copies an item beside itself as "name copy.ext", then "name copy 2.ext".
 pub fn duplicate(paths: &Paths, id: &str, rel: &str) -> Result<String> {
+    // The top folder would be copied into itself.
+    if !Path::new(rel)
+        .components()
+        .any(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(Error::InvalidState(
+            "Pick a file or folder to duplicate.".into(),
+        ));
+    }
     let from = resolve(paths, id, rel)?;
     let dir = parent_of(rel);
     let dir_path = resolve(paths, id, dir)?;
@@ -533,12 +645,22 @@ pub fn duplicate(paths: &Paths, id: &str, rel: &str) -> Result<String> {
         let stem = stem.trim_end_matches(" copy");
         format!("{stem} copy {}{ext}", n + 1)
     });
-    copy_recursive(&from, &dir_path.join(&copy))?;
+    copy_new(&from, &join_inside(&dir_path, &copy)?)?;
     Ok(join_rel(dir, &copy))
 }
 
 /// Copies a file or folder. Links are copied as links, never followed.
 pub fn copy_recursive(from: &Path, to: &Path) -> Result<()> {
+    copy_tree(from, to, false)
+}
+
+/// [`copy_recursive`] to a new name: every folder and file it makes is new, so nothing
+/// that's there already (a link someone planted) is written into or through.
+pub(crate) fn copy_new(from: &Path, to: &Path) -> Result<()> {
+    copy_tree(from, to, true)
+}
+
+fn copy_tree(from: &Path, to: &Path, fresh: bool) -> Result<()> {
     let meta = std::fs::symlink_metadata(from).map_err(Error::io("read", from))?;
     if meta.file_type().is_symlink() {
         #[cfg(unix)]
@@ -549,14 +671,20 @@ pub fn copy_recursive(from: &Path, to: &Path) -> Result<()> {
         return Ok(());
     }
     if meta.is_dir() {
-        std::fs::create_dir_all(to).map_err(Error::io("create", to))?;
+        if fresh {
+            std::fs::create_dir(to).map_err(Error::io("create", to))?;
+        } else {
+            std::fs::create_dir_all(to).map_err(Error::io("create", to))?;
+        }
         for entry in std::fs::read_dir(from)
             .map_err(Error::io("read", from))?
             .flatten()
         {
-            copy_recursive(&entry.path(), &to.join(entry.file_name()))?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()), fresh)?;
         }
         Ok(())
+    } else if meta.is_file() && fresh {
+        copy_file_new(from, to, meta.permissions())
     } else if meta.is_file() {
         std::fs::copy(from, to)
             .map(|_| ())
@@ -565,6 +693,25 @@ pub fn copy_recursive(from: &Path, to: &Path) -> Result<()> {
         // Sockets, pipes and devices: nothing a server's files should hold.
         Ok(())
     }
+}
+
+/// Copies a file's bytes into a new file `to` (never one that's there, nor through a
+/// link), with `permissions`.
+fn copy_file_new(from: &Path, to: &Path, permissions: std::fs::Permissions) -> Result<()> {
+    let mut source = std::fs::File::open(from).map_err(Error::io("read", from))?;
+    let mut dest = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)
+        .map_err(Error::io("copy", to))?;
+    let copied = std::io::copy(&mut source, &mut dest)
+        .and_then(|_| dest.set_permissions(permissions))
+        .map_err(Error::io("copy", to));
+    if copied.is_err() {
+        drop(dest);
+        let _ = std::fs::remove_file(to);
+    }
+    copied
 }
 
 /// Copies files and folders from this computer into a folder, renaming instead of
@@ -588,7 +735,7 @@ pub fn import(paths: &Paths, id: &str, dest_dir: &str, sources: &[PathBuf]) -> R
         let free = free_name(&dest, &name, |stem, n, ext| {
             format!("{stem} ({}){ext}", n + 1)
         });
-        copy_recursive(source, &dest.join(&free))?;
+        copy_new(source, &join_inside(&dest, &free)?)?;
         names.push(free);
     }
     Ok(names)
@@ -624,8 +771,8 @@ pub fn export(paths: &Paths, id: &str, rels: &[String], dest: &Path) -> Result<V
         let free = free_name(dest, &name, |stem, n, ext| {
             format!("{stem} ({}){ext}", n + 1)
         });
-        let to = dest.join(&free);
-        copy_recursive(&source, &to)?;
+        let to = join_inside(dest, &free)?;
+        copy_new(&source, &to)?;
         written.push(to);
     }
     Ok(written)
