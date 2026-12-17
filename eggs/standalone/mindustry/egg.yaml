@@ -32,7 +32,7 @@ variables:
 - name: Description
   description: The description players see in the server list, or off for none.
   env_variable: SERVER_DESC
-  default_value: off
+  default_value: 'off'
   rules: required|string|max:100|regex:/^[^,]+$/
 - name: Map
   description: 'The map to host, with _ for spaces: Ancient_Caldera, Fortress, Glacier, Islands, Labyrinth, Maze, Tendrils, Veins, or one of your own in config/maps.'

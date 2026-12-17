@@ -2,13 +2,16 @@
 # Medal of Honor: Allied Assault. Runs on OpenMoHAA, the open-source engine
 # (from its GitHub releases, checked against GitHub's SHA-256, for the
 # node's CPU), with the game's data from LinuxGSM's server archive,
-# downloaded once. main/server.cfg and added maps are never touched.
+# downloaded once and checked against a pinned SHA-256. main/server.cfg and
+# added maps are never touched.
 set -euo pipefail
 cd /mnt/server
 
 repo=openmoh/openmohaa
 want="${OPENMOHAA_VERSION:-latest}"
-data_url=http://linuxgsm.download/MedalofHonorAlliedAssault/moh_revival_v1.12_RC3.5.1.tar.xz
+data_url=https://linuxgsm.download/MedalofHonorAlliedAssault/moh_revival_v1.12_RC3.5.1.tar.xz
+# LinuxGSM publishes no checksum; this is the archive's as of 2026-12-17.
+data_sha256=6ed627cbbdcd240ea3e940da84dcd205e8c3c6fec1b7cc8d18a20f4c8d9352f3
 fail() { echo "$1"; exit 1; }
 case "$(uname -m)" in
 x86_64) arch=amd64 ;;
@@ -48,6 +51,8 @@ if [ -f main/Pak0.pk3 ] && [ -f main/Pak5.pk3 ]; then
 else
     echo "Downloading the game data (2.9 GB; only Allied Assault's part is kept)"
     curl -fsSL --retry 3 -o "$build/data.tar.xz" "$data_url" || fail "The game data's download failed. Reinstall to try again."
+    [ "$(sha256sum "$build/data.tar.xz" | cut -d' ' -f1)" = "$data_sha256" ] ||
+        fail "The game data didn't match its checksum. Reinstall to try again."
     mkdir "$build/data"
     tar -xJf "$build/data.tar.xz" -C "$build/data" --wildcards 'main/*' || fail "The game data didn't unpack. Reinstall to try again."
     rm -f "$build/data.tar.xz"

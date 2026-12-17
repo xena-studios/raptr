@@ -6,7 +6,7 @@
 # universe (server-database), server.cfg and blueprints are never touched.
 set -euo pipefail
 cd /mnt/server
-site=http://files.star-made.org
+site=https://files.star-made.org
 ua="raptr-installer (+https://raptr.dev)"
 fail() { echo "$1"; exit 1; }
 build=/mnt/server/.raptr-build

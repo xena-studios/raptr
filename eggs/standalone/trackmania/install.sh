@@ -5,8 +5,9 @@
 # it exists; the server's own files are replaced.
 set -euo pipefail
 cd /mnt/server
-# Nadeo's file host only answers plain HTTP.
-url=http://files.v04.maniaplanet.com/server/TrackmaniaServer_Latest.zip
+# Nadeo's file host (files.v04.maniaplanet.com) only answers plain HTTP, so this
+# reads the same S3 bucket over HTTPS instead.
+url=https://s3.eu-west-1.amazonaws.com/files.v04.maniaplanet.com/server/TrackmaniaServer_Latest.zip
 fail() { echo "$1"; exit 1; }
 [ "$(uname -m)" = x86_64 ] || fail "The Trackmania server only runs on x86 (amd64) nodes."
 
