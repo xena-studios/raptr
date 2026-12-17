@@ -18,3 +18,18 @@ Tests: `pnpm --filter @raptr/protocol test`. With `RAPTR_BIN` pointing at a buil
 the contract test also drives a real `raptr serve` with the generated client.
 
 See [decision 0007](../../../docs/decisions/0007-stack.md).
+
+## From another app
+
+Other apps that drive Raptr's engine (Amber, decision 0012) use the package straight from
+Git, pinned to a commit: pnpm takes the folder, and the TypeScript is compiled by the
+app's own Vite and `tsc` (it exports `.ts`, so the app's tsconfig needs
+`allowImportingTsExtensions` and `moduleResolution: "Bundler"`, like `tsconfig.base.json`).
+
+```json
+"@raptr/protocol": "github:xena-studios/raptr#<commit>&path:/web/packages/protocol"
+```
+
+`@tauri-apps/api` is an optional peer: add it when the app uses `@raptr/protocol/tauri`,
+whose `rpc`, `subscribe` and `unsubscribe` commands the app's own Tauri shell provides
+(raptr-desktop's `engine.rs` shows them over the control socket's `Client`).
