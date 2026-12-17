@@ -100,10 +100,9 @@ fn wanted() -> bool {
     if on("RAPTR_DOCKER_TESTS") && on("RAPTR_PLUGIN_TESTS") {
         return true;
     }
-    eprintln!(
-        "Set RAPTR_DOCKER_TESTS=1 and RAPTR_PLUGIN_TESTS=1 to run the real plugin tests; skipping"
+    panic!(
+        "Set RAPTR_DOCKER_TESTS=1 and RAPTR_PLUGIN_TESTS=1 to run the real plugin tests (they need Docker)"
     );
-    false
 }
 
 fn docker(args: &[&str]) -> Output {
@@ -541,6 +540,7 @@ fn plugins_on(engine: DbEngine) {
 }
 
 #[test]
+#[ignore = "needs Docker and plugin downloads: RAPTR_DOCKER_TESTS=1 RAPTR_PLUGIN_TESTS=1 cargo test -- --ignored"]
 fn real_plugins_on_mariadb() {
     if wanted() {
         plugins_on(DbEngine::Mariadb);
@@ -548,6 +548,7 @@ fn real_plugins_on_mariadb() {
 }
 
 #[test]
+#[ignore = "needs Docker and plugin downloads: RAPTR_DOCKER_TESTS=1 RAPTR_PLUGIN_TESTS=1 cargo test -- --ignored"]
 fn real_plugins_on_mysql() {
     if wanted() {
         plugins_on(DbEngine::Mysql);
@@ -555,6 +556,7 @@ fn real_plugins_on_mysql() {
 }
 
 #[test]
+#[ignore = "needs Docker and plugin downloads: RAPTR_DOCKER_TESTS=1 RAPTR_PLUGIN_TESTS=1 cargo test -- --ignored"]
 fn real_plugins_on_mongodb() {
     if wanted() {
         plugins_on(DbEngine::Mongodb);
@@ -562,6 +564,7 @@ fn real_plugins_on_mongodb() {
 }
 
 #[test]
+#[ignore = "needs Docker and plugin downloads: RAPTR_DOCKER_TESTS=1 RAPTR_PLUGIN_TESTS=1 cargo test -- --ignored"]
 fn real_plugins_on_postgres() {
     if wanted() {
         plugins_on(DbEngine::Postgres);

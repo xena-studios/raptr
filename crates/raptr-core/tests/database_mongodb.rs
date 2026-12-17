@@ -57,8 +57,7 @@ fn enabled() -> bool {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() == Ok("1") {
         return true;
     }
-    eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the MongoDB tests; skipping");
-    false
+    panic!("Set RAPTR_DOCKER_TESTS=1 to run the MongoDB tests (they need Docker)");
 }
 
 /// Runs `script` with `docker <args…>` (`mongosh … /dev/stdin` last), fed on stdin; what
@@ -148,6 +147,7 @@ fn next_second() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 #[allow(clippy::too_many_lines)]
 fn a_mongodb_database_from_start_to_end() {
     if !enabled() {
@@ -588,6 +588,7 @@ fn update(core: &Core, id: &str, to: Option<&str>) -> (UpdateState, String) {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn mongodb_updates_in_place_and_moves_to_a_new_version() {
     if !enabled() {
         return;

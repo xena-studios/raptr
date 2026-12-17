@@ -59,8 +59,7 @@ fn enabled() -> bool {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() == Ok("1") {
         return true;
     }
-    eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database update tests; skipping");
-    false
+    panic!("Set RAPTR_DOCKER_TESTS=1 to run the database update tests (they need Docker)");
 }
 
 /// Runs SQL as a database user over TCP from inside the host's container.
@@ -169,6 +168,7 @@ fn labels(core: &Core, host: &str) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn mariadb_patch_update_rollback_major_move_and_go_back() {
     if !enabled() {
         return;
@@ -286,6 +286,7 @@ fn mariadb_patch_update_rollback_major_move_and_go_back() {
 
 /// MySQL has one line (8.4 LTS): patch updates, with a rollback, and no major moves.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn mysql_patch_update_and_rollback() {
     if !enabled() {
         return;
@@ -355,6 +356,7 @@ fn mysql_patch_update_and_rollback() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn postgres_major_move_keeps_data_and_users_and_goes_back() {
     if !enabled() {
         return;
@@ -424,6 +426,7 @@ fn postgres_major_move_keeps_data_and_users_and_goes_back() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn valkey_major_move_keeps_its_keys() {
     if !enabled() {
         return;
@@ -476,6 +479,7 @@ fn valkey_major_move_keeps_its_keys() {
 /// forwarder with TLS, as the database's user and as its read-only user, and the doctor
 /// finds it healthy on whichever volume it has.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn reach_and_read_only_users_last_through_updates() {
     use raptr_core::databases::reach::{AllowEntry, ReachChange, ReachMode};
     use raptr_core::server::doctor::Status;

@@ -94,19 +94,19 @@ fn greets(port: u16, what: &str) -> bool {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn mariadb_hosts_databases_passwords_and_dumps() {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() != Ok("1") {
-        eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
-        return;
+        panic!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests (they need Docker)");
     }
     mysql_like_hosts(DbEngine::Mariadb);
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn mysql_hosts_databases_passwords_and_dumps() {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() != Ok("1") {
-        eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
-        return;
+        panic!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests (they need Docker)");
     }
     mysql_like_hosts(DbEngine::Mysql);
 }
@@ -386,10 +386,10 @@ fn mysql_like_hosts(engine: DbEngine) {
 /// Everything together: a database for a server, the server starting with its details
 /// filled in, LuckPerms switched to it, and a new password reaching LuckPerms' settings.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn a_server_uses_its_database_end_to_end() {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() != Ok("1") {
-        eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
-        return;
+        panic!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests (they need Docker)");
     }
     let (dir, core, server) = common::setup_with_egg(|egg| {
         egg.replace(
@@ -477,10 +477,10 @@ fn a_server_uses_its_database_end_to_end() {
 /// host alone, with the details in its environment; another server linked to the same
 /// host can't reach it through that.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn a_container_server_reaches_its_database_by_name() {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() != Ok("1") {
-        eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
-        return;
+        panic!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests (they need Docker)");
     }
     use raptr_core::model::BackendKind;
     use raptr_core::storage::store;
@@ -658,10 +658,10 @@ fn psql_as(container: &str, user: &str, password: &str, database: &str, sql: &st
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn postgres_hosts_databases_passwords_and_dumps() {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() != Ok("1") {
-        eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
-        return;
+        panic!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests (they need Docker)");
     }
     let (dir, core, server) = common::setup();
     let paths = Paths::at(dir.path().to_path_buf());
@@ -888,10 +888,10 @@ fn valkey_as(container: &str, user: &str, password: &str, args: &[&str]) -> Outp
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn valkey_hosts_databases_passwords_and_dumps() {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() != Ok("1") {
-        eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
-        return;
+        panic!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests (they need Docker)");
     }
     let (dir, core, server) = common::setup();
     let paths = Paths::at(dir.path().to_path_buf());
@@ -1054,10 +1054,10 @@ fn valkey_hosts_databases_passwords_and_dumps() {
 /// A plugin's move replaces what's in the database: refused into one with tables
 /// already, and its host is backed up first ("Before moving LuckPerms' data").
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn a_plugins_data_moves_only_into_an_empty_database_backed_up_first() {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() != Ok("1") {
-        eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
-        return;
+        panic!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests (they need Docker)");
     }
     // A server that can't start: the move stops right after the backup.
     let (dir, core, server) = common::setup_with_egg(|egg| {

@@ -75,10 +75,10 @@ exec /usr/sbin/sshd -D -e
 "#;
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn a_machine_over_ssh() {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() != Ok("1") {
-        eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the SSH machine test; skipping");
-        return;
+        panic!("Set RAPTR_DOCKER_TESTS=1 to run the SSH machine test (it needs Docker)");
     }
     let Some(bin) = linux_raptr() else {
         eprintln!(

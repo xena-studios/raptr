@@ -51,8 +51,7 @@ fn enabled() -> bool {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() == Ok("1") {
         return true;
     }
-    eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
-    false
+    panic!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests (they need Docker)");
 }
 
 /// Runs SQL as the database's user over TCP inside the host's container; its output.
@@ -128,6 +127,7 @@ fn next_second() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn a_server_backup_holds_its_database_and_puts_it_back() {
     if enabled() {
         server_backups(raptr_core::databases::DbEngine::Mariadb);
@@ -135,6 +135,7 @@ fn a_server_backup_holds_its_database_and_puts_it_back() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn a_server_backup_holds_its_mysql_database_and_puts_it_back() {
     if enabled() {
         server_backups(raptr_core::databases::DbEngine::Mysql);
@@ -332,6 +333,7 @@ fn gz(text: &str) -> Vec<u8> {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn import_and_export_as_jobs() {
     if enabled() {
         import_and_export(raptr_core::databases::DbEngine::Mariadb);
@@ -339,6 +341,7 @@ fn import_and_export_as_jobs() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn mysql_import_and_export_as_jobs() {
     if enabled() {
         import_and_export(raptr_core::databases::DbEngine::Mysql);
@@ -561,6 +564,7 @@ fn pg_rows(container: &str, c: &Connection) -> String {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn postgres_in_server_backups_import_and_export() {
     if !enabled() {
         return;
@@ -685,6 +689,7 @@ fn postgres_in_server_backups_import_and_export() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn valkey_in_server_backups_and_no_sql_files() {
     if !enabled() {
         return;
@@ -783,6 +788,7 @@ fn as_nobody(container: &str, cmd: &[&str]) -> (bool, String) {
 /// MariaDB's client in its sandbox, MySQL's with its own commands off, without local
 /// files.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn an_import_cant_reach_the_admins_secrets() {
     if !enabled() {
         return;
@@ -944,6 +950,7 @@ fn an_import_cant_reach_the_admins_secrets() {
 /// A database restore that fails half way (here: its dump gives a table to a role that's
 /// gone) says where its data from just before is, and that puts it back.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn a_failed_database_restore_names_the_backup_from_before() {
     if !enabled() {
         return;
@@ -1021,6 +1028,7 @@ fn a_failed_database_restore_names_the_backup_from_before() {
 /// never runs what follows it as the admin: each database has its own file, nothing is
 /// cut apart.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn a_marker_planted_in_a_procedure_never_runs_as_the_admin() {
     if !enabled() {
         return;
