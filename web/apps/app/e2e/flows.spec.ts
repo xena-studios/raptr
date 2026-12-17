@@ -1441,6 +1441,13 @@ for (const scheme of ["dark", "light"] as const) {
     test(`no accessibility violations: ${url} (${scheme})`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(url);
+      // Survival SMP is still starting when its pages open. Measure it running (its update
+      // check answers then, and "Update ready" joins the header), not while its buttons
+      // change under the check.
+      if (url.startsWith("/#/servers/smp/"))
+        await expect(
+          page.getByRole("main").getByRole("button", { name: "Update ready", exact: true }),
+        ).toBeVisible({ timeout: 10_000 });
       // The theme is applied (lib/theme.ts sets <html data-theme>) and painted: axe must
       // never measure the page before its colours are the scheme's.
       await expect(page.locator("html")).toHaveAttribute("data-theme", scheme);
