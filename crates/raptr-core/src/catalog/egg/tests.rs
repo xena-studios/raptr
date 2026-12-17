@@ -186,3 +186,15 @@ fn every_library_egg_round_trips() {
     }
     assert!(count >= 350, "only {count} eggs");
 }
+
+/// YAML 1.1's booleans are written quoted, so every YAML reader sees text; block
+/// scalars and words inside longer values are left alone.
+#[test]
+fn yaml_1_1_booleans_are_quoted() {
+    let yaml =
+        "a: off\nb: 'no'\nc:\n- yes\n- maybe\nd: say no\nscript: |-\n  x: on\n  - off\ne: On\n";
+    assert_eq!(
+        super::quote_yaml11_booleans(yaml),
+        "a: 'off'\nb: 'no'\nc:\n- 'yes'\n- maybe\nd: say no\nscript: |-\n  x: on\n  - off\ne: 'On'\n"
+    );
+}

@@ -375,7 +375,7 @@ impl Egg {
     /// Writes `egg.yaml`, starting with a line that points editors at the schema
     /// (`schema` is a path or URL).
     pub fn to_yaml(&self, schema: &str) -> String {
-        let body = serde_norway::to_string(self).expect("eggs serialize");
+        let body = quote_yaml11_booleans(&serde_norway::to_string(self).expect("eggs serialize"));
         format!("# yaml-language-server: $schema={schema}\n{body}")
     }
 
@@ -491,6 +491,52 @@ pub fn schema() -> String {
     let mut text = serde_json::to_string_pretty(&schema).expect("schemas serialize");
     text.push('\n');
     text
+}
+
+/// Quotes plain values that YAML 1.1 reads as booleans (`yes`, `no`, `on`, `off`, …).
+/// Raptr reads YAML 1.2, where they're text, but other tools that read eggs (PyYAML,
+/// older editors) would turn `default_value: off` into `false`. Lines inside block
+/// scalars (`|`, `>`) are left alone.
+fn quote_yaml11_booleans(yaml: &str) -> String {
+    const WORDS: [&str; 16] = [
+        "y", "Y", "yes", "Yes", "YES", "n", "N", "no", "No", "NO", "on", "On", "ON", "off", "Off",
+        "OFF",
+    ];
+    let mut out = String::with_capacity(yaml.len() + 16);
+    // The indent of the line that opened the block scalar being skipped.
+    let mut block: Option<usize> = None;
+    for line in yaml.split_inclusive('\n') {
+        let text = line.trim_end_matches('\n');
+        let indent = text.len() - text.trim_start().len();
+        if let Some(open) = block {
+            if text.trim().is_empty() || indent > open {
+                out.push_str(line);
+                continue;
+            }
+            block = None;
+        }
+        let end = text.trim_end();
+        if [": |", ": >", "- |", "- >"]
+            .iter()
+            .any(|h| end.trim_end_matches(['-', '+']).ends_with(h))
+        {
+            block = Some(indent);
+            out.push_str(line);
+            continue;
+        }
+        let word = WORDS
+            .iter()
+            .find(|w| end.ends_with(&format!(": {w}")) || end.trim_start() == format!("- {w}"));
+        match word {
+            Some(w) => {
+                out.push_str(&end[..end.len() - w.len()]);
+                out.push_str(&format!("'{w}'"));
+                out.push_str(&line[end.len()..]);
+            }
+            None => out.push_str(line),
+        }
+    }
+    out
 }
 
 #[cfg(test)]

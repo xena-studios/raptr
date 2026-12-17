@@ -62,8 +62,7 @@ fn wanted() -> bool {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() == Ok("1") {
         return true;
     }
-    eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
-    false
+    panic!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests (they need Docker)");
 }
 
 /// What a client on "another computer" connects to.
@@ -106,8 +105,10 @@ fn open(core: &Core, host: &str, list: &[&str]) -> String {
         .1
 }
 
-/// Puts the host's CA certificate in its container, for the client there.
+/// Puts the host's CA certificate in its container, for the client there, and lets
+/// that client find this computer by name.
 fn put_ca(core: &Core, host: &str, container: &str) {
+    common::name_this_computer(container);
     let pem = core.db_host_ca(host).unwrap();
     let mut child = Command::new("docker")
         .args(["exec", "-i", container, "sh", "-c", &format!("cat > {CA}")])
@@ -139,6 +140,7 @@ fn reach_port(core: &Core, host: &str) -> u16 {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn mariadb_from_other_computers() {
     if wanted() {
         mysql_like_from_other_computers(DbEngine::Mariadb);
@@ -146,6 +148,7 @@ fn mariadb_from_other_computers() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn mysql_from_other_computers() {
     if wanted() {
         mysql_like_from_other_computers(DbEngine::Mysql);
@@ -292,6 +295,7 @@ fn mysql_like_from_other_computers(engine: DbEngine) {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn postgres_from_other_computers() {
     if !wanted() {
         return;
@@ -404,6 +408,7 @@ fn postgres_from_other_computers() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn valkey_from_other_computers() {
     if !wanted() {
         return;
@@ -476,6 +481,7 @@ fn valkey_from_other_computers() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn mongodb_from_other_computers() {
     if !wanted() {
         return;

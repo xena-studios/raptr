@@ -17,7 +17,7 @@ config:
         server.max_simultaneous_players: '{{server.build.env.MAX_PLAYERS}}'
         server.game_mode: '{{server.build.env.GAME_MODE}}'
         server.server_online: '{{server.build.env.ONLINE_MODE}}'
-        server.accept_remote_connections: yes
+        server.accept_remote_connections: 'yes'
         networking.listen_port: '{{server.build.default.port}}'
         game.world: '{{server.build.env.WORLD_NAME}}'
         game.spawn: '{{server.build.env.SPAWN_PLANET}}'
@@ -55,7 +55,7 @@ variables:
 - name: Listed
   description: yes lists the server in the in-game server list; no, players join by address.
   env_variable: ONLINE_MODE
-  default_value: no
+  default_value: 'no'
   rules: required|string|in:yes,no
 - name: World
   description: The world to load, or create when there's none by that name.

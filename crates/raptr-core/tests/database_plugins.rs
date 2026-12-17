@@ -100,10 +100,9 @@ fn wanted() -> bool {
     if on("RAPTR_DOCKER_TESTS") && on("RAPTR_PLUGIN_TESTS") {
         return true;
     }
-    eprintln!(
-        "Set RAPTR_DOCKER_TESTS=1 and RAPTR_PLUGIN_TESTS=1 to run the real plugin tests; skipping"
+    panic!(
+        "Set RAPTR_DOCKER_TESTS=1 and RAPTR_PLUGIN_TESTS=1 to run the real plugin tests (they need Docker)"
     );
-    false
 }
 
 fn docker(args: &[&str]) -> Output {
@@ -145,8 +144,12 @@ impl Drop for Cleanup {
     }
 }
 
-/// The jar, downloaded once into Cargo's test folder and checked by its SHA-256.
+/// The jar, downloaded once into Cargo's test folder and checked by its SHA-256. One
+/// download at a time: the tests run side by side in one process and want the same
+/// jars, and two of them writing and renaming one `.part` file lose it.
 fn fetch(jar: &Jar) -> PathBuf {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("raptr-plugin-jars");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(jar.file);
@@ -541,6 +544,7 @@ fn plugins_on(engine: DbEngine) {
 }
 
 #[test]
+#[ignore = "needs Docker and plugin downloads: RAPTR_DOCKER_TESTS=1 RAPTR_PLUGIN_TESTS=1 cargo test -- --ignored"]
 fn real_plugins_on_mariadb() {
     if wanted() {
         plugins_on(DbEngine::Mariadb);
@@ -548,6 +552,7 @@ fn real_plugins_on_mariadb() {
 }
 
 #[test]
+#[ignore = "needs Docker and plugin downloads: RAPTR_DOCKER_TESTS=1 RAPTR_PLUGIN_TESTS=1 cargo test -- --ignored"]
 fn real_plugins_on_mysql() {
     if wanted() {
         plugins_on(DbEngine::Mysql);
@@ -555,6 +560,7 @@ fn real_plugins_on_mysql() {
 }
 
 #[test]
+#[ignore = "needs Docker and plugin downloads: RAPTR_DOCKER_TESTS=1 RAPTR_PLUGIN_TESTS=1 cargo test -- --ignored"]
 fn real_plugins_on_mongodb() {
     if wanted() {
         plugins_on(DbEngine::Mongodb);
@@ -562,6 +568,7 @@ fn real_plugins_on_mongodb() {
 }
 
 #[test]
+#[ignore = "needs Docker and plugin downloads: RAPTR_DOCKER_TESTS=1 RAPTR_PLUGIN_TESTS=1 cargo test -- --ignored"]
 fn real_plugins_on_postgres() {
     if wanted() {
         plugins_on(DbEngine::Postgres);

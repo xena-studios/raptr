@@ -73,7 +73,7 @@ variables:
 - name: VAC
   description: on turns on Valve's anti-cheat.
   env_variable: VAC
-  default_value: off
+  default_value: 'off'
   rules: required|string|in:on,off
 - name: Query port
   description: The port Steam's server queries use; give it an allocation.

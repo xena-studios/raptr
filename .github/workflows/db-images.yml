@@ -1,14 +1,27 @@
-# The database images Raptr pins (crates/raptr-core/src/databases/versions.json), checked
-# with the yolks' weekly rebuild: every pinned digest is still there as a multi-arch
-# index (amd64 and arm64), and a newer patch release of a version is flagged to test.
-name: Database images
+# The images Raptr pins by digest, checked weekly with the yolks' rebuild:
+# - the database images (crates/raptr-core/src/databases/versions.json): every pinned
+#   digest is still there as a multi-arch index (amd64 and arm64), and a newer patch
+#   release of a version is flagged to test;
+# - the third-party images eggs pin (Pelican's yolks and steamcmd, eggs/**/egg.yaml):
+#   every pinned digest still resolves, and a tag that moved on is flagged.
+name: Pinned images
 
 on:
   pull_request:
-    paths: ["crates/raptr-core/src/databases/versions.json", "scripts/check-db-images.sh", ".github/workflows/db-images.yml"]
+    paths:
+      - "crates/raptr-core/src/databases/versions.json"
+      - "eggs/**/egg.yaml"
+      - "scripts/check-db-images.sh"
+      - "scripts/check-egg-images.sh"
+      - ".github/workflows/db-images.yml"
   push:
     branches: [main]
-    paths: ["crates/raptr-core/src/databases/versions.json", "scripts/check-db-images.sh", ".github/workflows/db-images.yml"]
+    paths:
+      - "crates/raptr-core/src/databases/versions.json"
+      - "eggs/**/egg.yaml"
+      - "scripts/check-db-images.sh"
+      - "scripts/check-egg-images.sh"
+      - ".github/workflows/db-images.yml"
   schedule:
     - cron: "23 3 * * 1"
   workflow_dispatch:
@@ -19,8 +32,14 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Pinned digests, and newer patch releases
         run: scripts/check-db-images.sh
+      - name: The eggs' pinned images still resolve
+        if: ${{ !cancelled() }}
+        run: scripts/check-egg-images.sh

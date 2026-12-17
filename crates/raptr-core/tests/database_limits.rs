@@ -53,8 +53,7 @@ fn enabled() -> bool {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() == Ok("1") {
         return true;
     }
-    eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database limits tests; skipping");
-    false
+    panic!("Set RAPTR_DOCKER_TESTS=1 to run the database limits tests (they need Docker)");
 }
 
 fn run(
@@ -107,6 +106,7 @@ fn wait_job(job: u64) -> DatabaseJob {
 /// Procedures, functions and triggers with `;` in their bodies, from the editor (with
 /// DELIMITER lines) and from an imported file; the client's own commands still refused.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn mariadb_delimiter_in_the_editor_and_imports() {
     if enabled() {
         delimiter_in_the_editor_and_imports(DbEngine::Mariadb);
@@ -114,6 +114,7 @@ fn mariadb_delimiter_in_the_editor_and_imports() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn mysql_delimiter_in_the_editor_and_imports() {
     if enabled() {
         delimiter_in_the_editor_and_imports(DbEngine::Mysql);
@@ -218,6 +219,7 @@ fn big_results_come_a_page_at_a_time(core: &Core, id: &str, sql: &str) {
 
 /// Dollar-quoted bodies, with `;` and other quotes inside, from the editor and an import.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn postgres_dollar_quotes_in_the_editor_and_imports() {
     if !enabled() {
         return;
@@ -276,6 +278,7 @@ fn postgres_dollar_quotes_in_the_editor_and_imports() {
 /// exports and imports (a broken file changes nothing), and read-only users added and
 /// removed while it keeps running.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn valkey_append_only_files_and_import_export() {
     use raptr_core::databases::api::HostAction;
     if !enabled() {
@@ -447,6 +450,7 @@ fn edit_state(paths: &Paths, f: impl FnOnce(&mut serde_json::Value)) {
 /// with its check when it was on the new image, and its going back done again (with the
 /// backup from before put back) when it was going back. Never the new image unchecked.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn a_patch_update_cut_short_is_finished_or_rolled_back() {
     if enabled() {
         patch_cut_short(DbEngine::Mariadb, "11.4.13", "11.4.14");
@@ -455,6 +459,7 @@ fn a_patch_update_cut_short_is_finished_or_rolled_back() {
 
 /// The same for MySQL, whose check after the update is `CHECK TABLE`.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn a_mysql_patch_update_cut_short_is_finished_or_rolled_back() {
     if enabled() {
         patch_cut_short(DbEngine::Mysql, "8.4.10", "8.4.11");
@@ -609,6 +614,7 @@ fn patch_cut_short(engine: DbEngine, from: &str, to: &str) {
 /// read-only user, which needs its servers stopped: refused while one runs, the user
 /// stays (for Valkey and for Raptr, password and all), and goes once it's stopped.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn a_valkey_reader_stays_until_its_host_can_let_it_go() {
     if !enabled() {
         return;

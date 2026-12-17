@@ -135,3 +135,37 @@ pub fn wait_for(core: &Core, state: ServerState, console: &mut Vec<String>) {
         .unwrap_or_else(|_| panic!("timed out waiting for {state:?}; console: {console:#?}"))
     });
 }
+
+/// Lets a client in `container` reach this computer as `host.docker.internal`, the
+/// "other computer" of the reach tests. Docker Desktop and OrbStack already answer that
+/// name; Docker Engine on Linux doesn't, so there it goes in the container's hosts file
+/// as the gateway of the container's network, which is this computer. Run again after
+/// the container is made anew.
+pub fn name_this_computer(container: &str) {
+    use std::process::Command;
+    let out = Command::new("docker")
+        .args([
+            "inspect",
+            "-f",
+            "{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}",
+            container,
+        ])
+        .output()
+        .expect("docker runs");
+    assert!(out.status.success(), "{out:?}");
+    let gateways = String::from_utf8_lossy(&out.stdout).into_owned();
+    let gateway = gateways
+        .split_whitespace()
+        .next()
+        .unwrap_or_else(|| panic!("{container} has no network gateway"));
+    let out = Command::new("docker")
+        .args(["exec", "-u", "0", container, "sh", "-c"])
+        .arg(
+            "getent hosts host.docker.internal >/dev/null \
+             || echo \"$1 host.docker.internal\" >> /etc/hosts",
+        )
+        .args(["sh", gateway])
+        .output()
+        .expect("docker runs");
+    assert!(out.status.success(), "{out:?}");
+}

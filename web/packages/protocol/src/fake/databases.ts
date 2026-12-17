@@ -100,7 +100,7 @@ const ENGINES: Record<
     ],
     ready: "Waiting for connections",
     lines: [
-      { line: "8.0", releases: ["8.0.34", "8.0.38"] },
+      { line: "8.0", releases: ["8.0.38"] },
       { line: "9.0", releases: ["9.0.4", "9.0.8"] },
     ],
   },

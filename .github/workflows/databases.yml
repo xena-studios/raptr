@@ -1,0 +1,52 @@
+# The database tests that need Docker (crates/raptr-core/tests/database*.rs and
+# databases*.rs): real MariaDB, MySQL, PostgreSQL, Valkey and MongoDB hosts, their
+# backups, updates, browser, reach and the real plugins. They're `#[ignore]`d in plain
+# `cargo test` (so they show as ignored, not passed) and run here on Linux: every night,
+# on pull requests that touch databases, and by hand.
+name: Database tests
+
+on:
+  pull_request:
+    paths:
+      - "crates/raptr-core/src/databases/**"
+      - "crates/raptr-core/tests/database*"
+      - "crates/raptr-core/tests/common/**"
+      - ".github/workflows/databases.yml"
+      - "scripts/rust-toolchain.sh"
+      - "rust-toolchain.toml"
+  schedule:
+    - cron: "7 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: databases-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: short
+
+jobs:
+  docker:
+    name: Databases on Docker (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The compiler rust-toolchain.toml pins, without its release targets.
+      - name: Rust
+        run: scripts/rust-toolchain.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Database tests, including the ignored ones
+        env:
+          RAPTR_DOCKER_TESTS: "1"
+          RAPTR_PLUGIN_TESTS: "1"
+        run: >-
+          cargo test -p raptr-core --locked --no-fail-fast
+          --test 'database*'
+          -- --include-ignored

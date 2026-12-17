@@ -9,9 +9,10 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its run; runs on main always finish.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -31,13 +32,16 @@ jobs:
           - name: Linux
             os: ubuntu-latest
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          toolchain: stable
-          components: clippy, rustfmt
+          persist-credentials: false
+
+      # The compiler rust-toolchain.toml pins, without its release targets.
+      - name: Rust
+        shell: bash
+        run: scripts/rust-toolchain.sh --component clippy --component rustfmt
 
       # What Tauri links against on Linux (WebKitGTK, GTK, the tray).
       - name: Linux system packages
@@ -52,7 +56,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: web/.nvmrc
           cache: pnpm
@@ -87,7 +91,7 @@ jobs:
         env:
           RAPTR_DOCKER_TESTS: "1"
           RAPTR_LINUX_BIN: ${{ github.workspace }}/target/debug/raptr
-        run: cargo test -p raptr-core --locked --test machines_ssh -- --nocapture
+        run: cargo test -p raptr-core --locked --test machines_ssh -- --ignored --nocapture
 
       # The generated TypeScript client against the real engine.
       - name: Protocol contract
@@ -103,11 +107,13 @@ jobs:
   podman:
     name: Podman (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          toolchain: stable
+          persist-credentials: false
+      - name: Rust
+        run: scripts/rust-toolchain.sh
       - name: Podman
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends podman
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -126,18 +132,23 @@ jobs:
     name: DCO sign-off
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - run: scripts/check-dco.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
 
   # Known vulnerabilities, licences and sources (deny.toml).
   deny:
     name: cargo deny
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check

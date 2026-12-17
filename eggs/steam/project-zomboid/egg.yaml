@@ -125,9 +125,9 @@ native:
     label: Admin password
     help: For the admin account; set before the first start. No spaces or quotes.
     type: string
-    default: changeme
     max_len: 32
     pattern: ^[^\s"]+$
+    required: true
   - key: PORT
     label: Port
     help: Players join on this port (UDP).

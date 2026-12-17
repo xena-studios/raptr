@@ -53,8 +53,7 @@ fn enabled() -> bool {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() == Ok("1") {
         return true;
     }
-    eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database browser tests; skipping");
-    false
+    panic!("Set RAPTR_DOCKER_TESTS=1 to run the database browser tests (they need Docker)");
 }
 
 fn run(
@@ -746,6 +745,7 @@ fn left_clients_end(core: &Core, paths: &Paths, id: &str, host_id: &str, engine:
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn mariadb_browser_and_read_only_users() {
     if enabled() {
         sql_engine(DbEngine::Mariadb);
@@ -753,6 +753,7 @@ fn mariadb_browser_and_read_only_users() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn mysql_browser_and_read_only_users() {
     if enabled() {
         sql_engine(DbEngine::Mysql);
@@ -760,6 +761,7 @@ fn mysql_browser_and_read_only_users() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn postgres_browser_and_read_only_users() {
     if enabled() {
         sql_engine(DbEngine::Postgres);
@@ -767,6 +769,7 @@ fn postgres_browser_and_read_only_users() {
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn valkey_keys_and_read_only_users() {
     if !enabled() {
         return;

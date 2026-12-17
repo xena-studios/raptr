@@ -92,6 +92,10 @@ Tests:
   a real game, so they're fast and offline. Every test gets its own temp folder and a
   free port; never use a fixed port or rely on test order.
 - The Docker test skips itself when Docker isn't running.
+- The tests that need Docker for real (database hosts, the SSH machine, image pulls)
+  are `#[ignore]`d, so `cargo test` lists them as ignored rather than passing them.
+  Run them with `RAPTR_DOCKER_TESTS=1 cargo test -p raptr-core -- --ignored`; the
+  Database tests workflow runs them on Linux.
 
 ## Fuzzing
 
@@ -107,7 +111,7 @@ It isn't a workspace member and needs nightly:
 
 ```sh
 rustup toolchain install nightly
-cargo install cargo-fuzz
+cargo install cargo-fuzz --version 0.13.2 --locked
 python3 fuzz/seed.py                 # seeds fuzz/corpus/ from eggs/ and fixtures
 cd fuzz
 cargo +nightly fuzz list
@@ -117,8 +121,9 @@ cargo +nightly fuzz run config_json artifacts/config_json/crash-…   # reproduc
 
 The targets reach crate-private parsers through `raptr_core::fuzzing` (the `fuzzing`
 feature). A crash is a bug in `raptr-core`: fix it there and add a unit test with the
-input. `.github/workflows/fuzz.yml` runs every target for two minutes each week and
-uploads any crash as an artifact.
+input. `.github/workflows/fuzz.yml` type-checks the targets on every pull request that
+touches `crates/` or `fuzz/`, runs every target for two minutes each week and uploads
+any crash as an artifact. `fuzz/Cargo.lock` is committed, like the root one.
 
 ## Code style
 
@@ -135,6 +140,15 @@ uploads any crash as an artifact.
   "egg" or "backend".
 - Not over-engineered: the simplest thing that is robust.
 
+## Dependencies
+
+Add one only when it's truly needed, pinned to an exact version that was published
+**at least 14 days ago** (check crates.io or npm). The rule is enforced three ways:
+pnpm refuses younger versions (`minimumReleaseAge` in `web/pnpm-workspace.yaml`),
+Dependabot waits 14 days (`cooldown`), and `scripts/check-lock-age.mjs` fails a pull
+request whose `Cargo.lock` or `pnpm-lock.yaml` adds a younger version. A security fix
+that can't wait gets the `security-fix` label, which turns that failure into a warning.
+
 ## Developer Certificate of Origin (DCO)
 
 Raptr uses the [Developer Certificate of Origin 1.1](https://developercertificate.org/)
@@ -147,7 +161,8 @@ git commit -s -m "feat(console): copy the selection"
 
 This adds `Signed-off-by: Your Name <you@example.com>`, certifying you wrote the change
 (or have the right to submit it) under the project's licence. The name and email must
-match the commit author; CI checks it on pull requests (`scripts/check-dco.sh`).
+match the commit author; CI checks it on pull requests (`scripts/check-dco.sh`). Commits
+by bots such as Dependabot are exempt.
 Forgot? `git commit --amend -s`, or `git rebase --signoff main` for a branch.
 
 ## Commits

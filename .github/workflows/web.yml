@@ -1,29 +1,56 @@
 name: Web
 
-# web/: Biome, design tokens, TypeScript, astro check, unit tests, the app's flows and
-# accessibility checks, the builds (app and site), and the install script. Deploys are in cloud.yml and site.yml (web/README.md).
+# web/: Biome, design tokens, TypeScript, astro check and unit tests; the app's flows and
+# accessibility checks in WebKit and Chromium; the builds (app and site); the generated
+# client against the last released engine. On main, once all of them pass, it deploys
+# what changed: Raptr Cloud (cloud.yml) and the site (site.yml). Nothing deploys from a
+# commit whose checks failed.
+#
+# The web app at cloud.raptr.dev deploys from main, ahead of the engine releases. The
+# rule that keeps that safe: the web app must work with the oldest engine it supports
+# (the last release, and engines up to COMPAT_MINOR_SKEW minor versions behind; see
+# web/packages/protocol/src/compat.ts). The "Released engine" job checks the protocol
+# half of that rule before every Cloud deploy.
 on:
   push:
     branches: [main]
-    paths: ["web/**", ".github/workflows/web.yml"]
+    paths:
+      - "web/**"
+      - ".github/workflows/web.yml"
+      - ".github/workflows/cloud.yml"
+      - ".github/workflows/site.yml"
   pull_request:
-    paths: ["web/**", ".github/workflows/web.yml"]
+    paths:
+      - "web/**"
+      - ".github/workflows/web.yml"
+      - ".github/workflows/cloud.yml"
+      - ".github/workflows/site.yml"
 
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its run; runs on main always finish (a
+# cancelled run would skip a deploy).
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  web:
+  checks:
+    name: Checks and unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: web/.nvmrc
           cache: pnpm
@@ -33,15 +60,161 @@ jobs:
         run: pnpm check
       - name: Unit tests (the fake engine, the client and the app's data layer)
         run: pnpm test
-      - name: Browsers for the app's flows
-        run: pnpm --filter @raptr/app exec playwright install --with-deps webkit chromium
-      - name: App flows and accessibility (Playwright and axe, on the fake engine)
-        run: pnpm e2e
+
+  # The app's flows and accessibility checks (Playwright and axe, on the fake engine), split
+  # across jobs: Chromium in one, WebKit (the slower) in two shards. Each installs only its
+  # own browser. The frame budget check runs once per browser, on its own, in shard 1.
+  e2e:
+    name: App flows (${{ matrix.browser }} ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { browser: webkit, shard: 1/2 }
+          - { browser: webkit, shard: 2/2 }
+          - { browser: chromium, shard: 1/1 }
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: ${{ matrix.browser }} and its system libraries
+        run: pnpm --filter @raptr/app exec playwright install --with-deps ${{ matrix.browser }}
+      - name: App flows and accessibility
+        run: pnpm --filter @raptr/app exec playwright test --project=${{ matrix.browser }} --shard=${{ matrix.shard }}
       - name: Frame budget under a console flood (on its own, one test at a time)
-        run: pnpm e2e:perf
-      - name: Build
+        if: startsWith(matrix.shard, '1/')
+        run: pnpm --filter @raptr/app exec playwright test --project=perf-${{ matrix.browser }} --no-deps --workers=1
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Build (app, web app, Cloud and site)
         run: pnpm build
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: shellcheck install.sh
-        run: shellcheck -s sh apps/site/public/install.sh
+
+  # The generated client (this commit's) against the newest released `raptr`: the web app
+  # on cloud.raptr.dev talks to engines that were released before it.
+  released-engine:
+    name: Released engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The newest release's raptr for Linux
+        id: engine
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if ! tag=$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null); then
+            echo "::notice::No release yet, so there's no released engine to check the web app against."
+            echo "bin=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh release download "$tag" --repo "$REPO" --pattern raptr-cli-linux-x64.tar.gz --dir engine
+          tar -xzf engine/raptr-cli-linux-x64.tar.gz -C engine
+          bin=$(find "$PWD/engine" -type f -name raptr -perm -u+x | head -n 1)
+          [ -n "$bin" ] || { echo "::error::$tag's raptr-cli-linux-x64.tar.gz has no raptr in it."; exit 1; }
+          echo "Released engine: $tag ($("$bin" --version || true))"
+          echo "bin=$bin" >> "$GITHUB_OUTPUT"
+      - if: steps.engine.outputs.bin != ''
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - if: steps.engine.outputs.bin != ''
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - if: steps.engine.outputs.bin != ''
+        run: pnpm install --frozen-lockfile --filter @raptr/protocol...
+      - name: Protocol contract against the released engine
+        if: steps.engine.outputs.bin != ''
+        env:
+          RAPTR_BIN: ${{ steps.engine.outputs.bin }}
+        run: pnpm --filter @raptr/protocol exec vitest run test/contract.test.ts
+
+  # What a push to main changed, so each deploy runs only when its app did.
+  changes:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      cloud: ${{ steps.diff.outputs.cloud }}
+      site: ${{ steps.diff.outputs.site }}
+    steps:
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          shared='^web/(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.nvmrc)$|^\.github/workflows/web\.yml$'
+          cloud="$shared"'|^web/apps/(cloud|app)/|^web/packages/|^\.github/workflows/cloud\.yml$'
+          site="$shared"'|^web/apps/site/|^web/packages/tokens/|^\.github/workflows/site\.yml$'
+          # The compare API lists up to 300 files; past that (or with no previous commit),
+          # deploy both.
+          if files=$(gh api "repos/$REPO/compare/$BEFORE...$AFTER" --jq '.files[].filename' 2>/dev/null) &&
+            [ "$(printf '%s\n' "$files" | wc -l)" -lt 300 ]; then
+            printf '%s\n' "$files"
+            grep -qE "$cloud" <<<"$files" && echo cloud=true >> "$GITHUB_OUTPUT" || echo cloud=false >> "$GITHUB_OUTPUT"
+            grep -qE "$site" <<<"$files" && echo site=true >> "$GITHUB_OUTPUT" || echo site=false >> "$GITHUB_OUTPUT"
+          else
+            echo "Couldn't list the changes; deploying both."
+            echo cloud=true >> "$GITHUB_OUTPUT"
+            echo site=true >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy-cloud:
+    name: Deploy Cloud
+    needs: [checks, e2e, build, released-engine, changes]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.cloud == 'true'
+    uses: ./.github/workflows/cloud.yml
+    secrets: inherit
+
+  deploy-site:
+    name: Deploy the site
+    needs: [checks, e2e, build, changes]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.site == 'true'
+    uses: ./.github/workflows/site.yml
+    secrets: inherit

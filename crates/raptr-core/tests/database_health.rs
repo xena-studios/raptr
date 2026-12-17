@@ -76,10 +76,10 @@ fn wait_event(core: &Core, limit: Duration, want: impl Fn(&Event) -> bool) -> bo
 }
 
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn metrics_events_and_doctor_on_real_hosts() {
     if std::env::var("RAPTR_DOCKER_TESTS").as_deref() != Ok("1") {
-        eprintln!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests; skipping");
-        return;
+        panic!("Set RAPTR_DOCKER_TESTS=1 to run the database host tests (they need Docker)");
     }
     let (dir, core, server) = common::setup();
     let paths = Paths::at(dir.path().to_path_buf());

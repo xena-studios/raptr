@@ -11,11 +11,14 @@
 #       shows no checksum for it.
 #   gh-release download <owner/repo> <tag> <asset> <file>
 #       Downloads the asset to <file> (only once it has arrived whole) and
-#       checks it against GitHub's SHA-256 when there is one.
+#       checks it against GitHub's SHA-256. When the page shows none, it asks
+#       GitHub's API for the asset's digest instead, and fails if the API can't
+#       be reached. Only an asset GitHub itself has no digest for (uploaded
+#       before GitHub kept them) is installed unchecked, with a notice.
 set -euo pipefail
 
 die() { echo "$1" >&2; exit 1; }
-ua="raptr-installer (+https://raptrpanel.net)"
+ua="raptr-installer (+https://raptr.dev)"
 cmd=${1:-}
 repo=${2:-}
 [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "usage: gh-release tag|assets|download <owner/repo> ..."
@@ -55,6 +58,20 @@ download)
     tag=${3:?tag} asset=${4:?asset} out=${5:?file}
     sum=$("$0" assets "$repo" "$tag" | awk -v a="$asset" '$1 == a { print $2; f = 1 } END { exit !f }') ||
         die "$repo's release $tag has no file $asset."
+    if [ "$sum" = - ]; then
+        # The page showed no checksum: either GitHub has none for this asset, or the
+        # page changed. The API says which (one request, inside its anonymous limit).
+        api=$(curl -fsS --retry 3 -A "$ua" -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$repo/releases/tags/$(enc "$tag")") ||
+            die "GitHub shows no checksum for $asset, and its API can't be reached to check one. Try again later."
+        digest=$(jq -r --arg a "$asset" 'first(.assets[] | select(.name == $a) | .digest) // ""' <<<"$api") ||
+            die "GitHub's API sent something this script can't read. Try again later."
+        case $digest in
+        sha256:*) sum=${digest#sha256:} ;;
+        "") echo "Note: GitHub has no checksum for $asset (an older upload); it's downloaded over HTTPS unchecked." >&2 ;;
+        *) die "GitHub's digest for $asset isn't a SHA-256 ($digest)." ;;
+        esac
+    fi
     curl -fsSL --retry 3 -A "$ua" -o "$out.part" "https://github.com/$repo/releases/download/$(enc "$tag")/$(enc "$asset")" ||
         { rm -f "$out.part"; die "The download of $asset failed."; }
     if [ "$sum" != - ] && [ "$(sha256sum "$out.part" | cut -d' ' -f1)" != "$sum" ]; then

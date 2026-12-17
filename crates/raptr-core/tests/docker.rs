@@ -126,10 +126,10 @@ config:
 /// Installs pull an image's tag again (rebuilt yolks reach servers), but a failed pull
 /// (offline) falls back to the copy here, and a start never waits on one.
 #[test]
+#[ignore = "needs Docker: RAPTR_DOCKER_TESTS=1 cargo test -- --ignored"]
 fn images_are_pulled_again_but_the_copy_here_is_used_offline() {
     if std::env::var_os("RAPTR_DOCKER_TESTS").is_none() {
-        eprintln!("RAPTR_DOCKER_TESTS isn't set; skipping");
-        return;
+        panic!("Set RAPTR_DOCKER_TESTS=1 to run the image pull test (it needs Docker)");
     }
     use bollard::query_parameters::{RemoveImageOptions, TagImageOptionsBuilder};
     use raptr_core::runtime::docker::{Pull, ensure_image};
