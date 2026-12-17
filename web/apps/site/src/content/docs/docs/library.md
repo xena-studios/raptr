@@ -16,7 +16,8 @@ nothing else to install.
 
 ### On your computer
 
-Raptr downloads the server and, for Minecraft, the right Java (Eclipse Temurin) itself.
+Raptr downloads the server and, for Minecraft, the right Java (Eclipse Temurin, or Azul Zulu where
+Temurin has no build for your computer) itself.
 
 - **Minecraft Java:** Paper, Purpur, Folia, Fabric, Forge, NeoForge, Vanilla and the
   Velocity proxy, plus servers from [Modrinth modpacks](/docs/running/addons/#modpacks).
