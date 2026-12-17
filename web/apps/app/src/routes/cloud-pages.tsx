@@ -584,15 +584,19 @@ export function WebHome() {
       <ScreenHeader
         title="Machines"
         actions={
-          <Button onClick={() => openAddMachine("code")}>
-            <Plus data-icon="inline-start" /> Add a machine
-          </Button>
+          list.length > 0 && (
+            <Button onClick={() => openAddMachine("code")}>
+              <Plus data-icon="inline-start" /> Add a machine
+            </Button>
+          )
         }
       >
-        {list.length === 1 ? "1 machine" : `${list.length} machines`} on Raptr Cloud
+        {list.length === 0
+          ? "Link a machine to run its servers from here."
+          : `${list.length === 1 ? "1 machine" : `${list.length} machines`} on Raptr Cloud`}
       </ScreenHeader>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="flex w-full max-w-6xl flex-col gap-4 px-4 pt-6 pb-12 sm:px-6">
+        <div className="flex w-full flex-col gap-4 px-4 pt-6 pb-12 sm:px-6">
           {list.length === 0 ? (
             <Empty
               icon={Server}

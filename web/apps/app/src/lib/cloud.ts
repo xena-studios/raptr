@@ -21,8 +21,10 @@ import { useEffect } from "react";
 import { cloudBackend, setKnownMachines, unpin } from "./cloud-api";
 import { devicePublicKey, forgetDeviceKey } from "./device-key";
 import { forgetMachine } from "./machine";
+import { webBuild } from "./mode";
 import { squarePicture } from "./picture";
 import { queryClient } from "./queries";
+import { leaveSettings } from "./settings-modal";
 
 export { cloudBackend };
 
@@ -492,6 +494,9 @@ export async function signOut(): Promise<void> {
   }
   dropCloudMachines();
   queryClient.setQueryData(cloudQ.me().queryKey, null);
+  // The web app is nothing but its sign-in screen now: close the settings over it. The
+  // desktop keeps them open, at Raptr Cloud, where you'd sign in again.
+  if (webBuild) leaveSettings("/");
   await refreshCloud();
 }
 

@@ -24,7 +24,7 @@ import {
 import { type PointerEvent, type ReactNode, useState } from "react";
 import { UpdateControl } from "@/components/app-update";
 import { Dino } from "@/components/logo";
-import { MachineSection, NewMenu } from "@/components/machines";
+import { MachineSection, NewMenu, openAddMachine } from "@/components/machines";
 import { useAskIfPlaying } from "@/components/power";
 import { GroupContextMenu, ServerContextMenu, ServerMoreButton } from "@/components/server-menu";
 import { StateDot } from "@/components/state";
@@ -190,17 +190,19 @@ function TwinGate({
   return shown(cloud ? "cloud" : "ssh", isUsable(mine), isUsable(theirs), prefer) ? children : null;
 }
 
-/** The web app with no machines yet: sign in, or link one. */
+/** The web app with no machines yet: the way to link one. */
 function NoMachines() {
   return (
-    <div className="flex flex-col items-center gap-2 px-2 py-8 text-center text-xs text-sidebar-muted">
-      No machines yet.
+    <div className="flex flex-col items-center gap-3 px-3 py-8 text-center">
+      <p className="text-xs text-pretty text-sidebar-muted">
+        No machines yet. Link one to run servers from here.
+      </p>
       <button
         type="button"
-        onClick={() => openSettings("cloud")}
-        className="rounded-md border border-sidebar-border px-2.5 py-1 font-medium text-sidebar-foreground hover:bg-sidebar-row-hover"
+        onClick={() => openAddMachine("code")}
+        className="inline-flex items-center gap-1.5 rounded-sm border border-sidebar-border px-2.5 py-1.5 font-mono text-[11px] tracking-wide text-sidebar-foreground uppercase transition-[background-color,transform] duration-150 hover:bg-sidebar-row-hover active:scale-[0.97]"
       >
-        Raptr Cloud…
+        <Plus className="size-3.5" aria-hidden="true" /> Add a machine
       </button>
     </div>
   );
@@ -517,8 +519,9 @@ function Status({ server: s }: { server: ServerSummary }) {
   }
 }
 
+/** The bottom row's small icon buttons (their names are in the tooltips). */
 const FOOT_BUTTON =
-  "flex h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-sm px-1 text-[0.6875rem] leading-none text-sidebar-muted transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+  "grid size-8 shrink-0 place-items-center rounded-md text-sidebar-muted transition-[color,background-color,transform] duration-150 hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-[0.94] coarse:size-10";
 
 /** Databases, with a dot for its hosts (the one that needs a look, else the first). */
 function DatabasesButton() {
@@ -529,6 +532,7 @@ function DatabasesButton() {
     <Tip side="top" label={hosts.length ? `Databases · ${states}` : "Databases"}>
       <Link
         to="/databases"
+        aria-label={hosts.length ? `Databases, ${states}` : "Databases"}
         className={FOOT_BUTTON}
         activeProps={{ className: "bg-sidebar-row-active! text-sidebar-foreground!" }}
       >
@@ -541,57 +545,55 @@ function DatabasesButton() {
             />
           )}
         </span>
-        <span className="max-w-full truncate">Databases</span>
-        {hosts.length > 0 && <span className="sr-only">{states}</span>}
       </Link>
     </Tip>
   );
 }
 
-/** The bottom row: Settings, Databases and the docs side by side, and Raptr's update. */
+/** The bottom row: small Settings, Databases and Docs buttons, then the build and Raptr's
+ *  update at the other end. */
 function Footer() {
   const settingsOpen = useSettingsOpen();
   return (
-    <div className="flex flex-col gap-2 border-t border-sidebar-border px-2 pt-2 pb-2">
+    <div className="flex flex-col gap-2 border-t border-sidebar-border px-2 py-2">
       {inDesktop && usingFake && (
         <p className="rounded-md border border-dashed border-warn/50 px-2.5 py-1.5 text-xs text-sidebar-muted">
           <span className="font-medium text-sidebar-foreground">Test servers.</span> Made up,
           nothing runs. Develop → Use Real Servers.
         </p>
       )}
-      <FlavorPill />
-      <div className="flex items-center gap-1">
-        <div className={cn("grid min-w-0 flex-1 gap-1", webBuild ? "grid-cols-2" : "grid-cols-3")}>
-          <Tip label={`Settings (${modKey},)`} side="top">
-            <button
-              type="button"
-              aria-label="Settings"
-              aria-pressed={settingsOpen}
-              onClick={() => openSettings()}
-              {...onIntent(() => SettingsPanel.preload())}
-              className={cn(
-                FOOT_BUTTON,
-                settingsOpen && "bg-sidebar-row-active text-sidebar-foreground",
-              )}
-            >
-              <Settings className="size-4" aria-hidden="true" />
-              <span className="max-w-full truncate">Settings</span>
-            </button>
-          </Tip>
-          {!webBuild && <DatabasesButton />}
-          <Tip label="Docs at raptr.dev (opens your browser)" side="top">
-            <a
-              href="https://raptr.dev/docs/"
-              target="_blank"
-              rel="noreferrer"
-              className={FOOT_BUTTON}
-            >
-              <BookOpen className="size-4" aria-hidden="true" />
-              <span className="max-w-full truncate">Docs</span>
-            </a>
-          </Tip>
+      <div className="flex items-center gap-0.5">
+        <Tip label={`Settings (${modKey},)`} side="top">
+          <button
+            type="button"
+            aria-label="Settings"
+            aria-pressed={settingsOpen}
+            onClick={() => openSettings()}
+            {...onIntent(() => SettingsPanel.preload())}
+            className={cn(
+              FOOT_BUTTON,
+              settingsOpen && "bg-sidebar-row-active text-sidebar-foreground",
+            )}
+          >
+            <Settings className="size-4" aria-hidden="true" />
+          </button>
+        </Tip>
+        {!webBuild && <DatabasesButton />}
+        <Tip label="Docs at raptr.dev (opens your browser)" side="top">
+          <a
+            href="https://raptr.dev/docs/"
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Docs"
+            className={FOOT_BUTTON}
+          >
+            <BookOpen className="size-4" aria-hidden="true" />
+          </a>
+        </Tip>
+        <div className="ml-auto flex min-w-0 items-center gap-2 pl-1">
+          <FlavorPill />
+          <UpdateControl />
         </div>
-        <UpdateControl />
       </div>
     </div>
   );
@@ -704,7 +706,10 @@ function FlavorPill() {
       side="top"
       label={`${flavor === "Dev" ? "Development" : "Beta"} build: the Develop menu has the Web Inspector`}
     >
-      <span className="self-start rounded-md border border-brand/40 bg-brand-wash px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold tracking-[0.08em] text-brand uppercase">
+      <span className="rounded-sm border border-sidebar-border px-1.5 py-0.5 font-mono text-[0.625rem] leading-none tracking-[0.12em] text-sidebar-muted uppercase">
+        <span className="text-brand" aria-hidden="true">
+          ●{" "}
+        </span>
         {flavor}
       </span>
     </Tip>

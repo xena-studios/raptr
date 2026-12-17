@@ -4,12 +4,13 @@
 import type { EggsSearchResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate as useRouterNavigate, useSearch } from "@tanstack/react-router";
-import { FolderInput, Layers, Search, Sparkles } from "lucide-react";
+import { FolderInput, Layers, Plus, Search, Server, Sparkles } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 import { Empty, Failed, Loading } from "@/components/empty";
+import { openAddMachine } from "@/components/machines";
 import { ScreenHeader } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePerm } from "@/lib/caller";
 import { cn } from "@/lib/cn";
@@ -47,16 +48,48 @@ export function NewServer() {
   const remotes = useAddableMachines();
   // The web app has no engine of its own: a new server goes on one of its machines.
   const machine = asked ?? (webBuild ? remotes[0]?.id : undefined) ?? LOCAL;
-  if (webBuild && machine === LOCAL)
-    return (
-      <div className="p-8 text-sm text-muted-foreground">
-        Add a machine first: servers run on the machines linked to your Raptr Cloud account.
-      </div>
-    );
+  if (webBuild && machine === LOCAL) return <NeedsMachine />;
   return (
     <MachineProvider id={machine}>
       <NewServerOn />
     </MachineProvider>
+  );
+}
+
+/** The web app with no machines yet: a server needs somewhere to run first. */
+function NeedsMachine() {
+  return (
+    <div className="flex h-full flex-col">
+      <ScreenHeader title="New server">
+        Servers run on the machines linked to your account.
+      </ScreenHeader>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex w-full flex-col px-4 pt-6 pb-12 sm:px-6">
+          <Empty
+            icon={Server}
+            title="Add a machine first"
+            action={
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button onClick={() => openAddMachine("code")}>
+                  <Plus data-icon="inline-start" /> Add a machine
+                </Button>
+                <a
+                  href="https://raptr.dev/docs/raptr-cloud/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className={buttonVariants({ variant: "ghost" })}
+                >
+                  How linking works
+                </a>
+              </div>
+            }
+          >
+            On a computer running Raptr, use "Link this computer" in Settings → Machines, or run{" "}
+            <code>raptr link</code> on a server. Then add it here with the code it shows.
+          </Empty>
+        </div>
+      </div>
+    </div>
   );
 }
 
