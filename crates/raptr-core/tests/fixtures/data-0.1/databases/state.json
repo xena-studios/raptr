@@ -1,0 +1,35 @@
+{
+  "hosts": [
+    {
+      "id": "mariadb",
+      "name": "MariaDB",
+      "engine": "mariadb",
+      "version": "11.4",
+      "image": "mariadb:11.4.4@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "port": 13306,
+      "memory_mb": 512,
+      "keep_running": false,
+      "volume_mark": "fake-mark",
+      "created": "2026-12-01T00:00:00Z"
+    }
+  ],
+  "databases": [
+    {
+      "id": "mariadb/survival_luckperms",
+      "host": "mariadb",
+      "name": "survival_luckperms",
+      "user": "survival_luckperms",
+      "created": "2026-12-01T00:00:00Z"
+    }
+  ],
+  "links": [
+    {
+      "database": "mariadb/survival_luckperms",
+      "server": "smp",
+      "label": "luckperms",
+      "plugins": [
+        "luckperms"
+      ]
+    }
+  ]
+}

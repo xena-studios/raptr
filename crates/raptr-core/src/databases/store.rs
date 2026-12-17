@@ -27,6 +27,9 @@ pub struct DbState {
     /// rolled back, before the host runs again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub patches: Vec<super::updates::PatchUnderWay>,
+    /// What a newer Raptr saved that this one doesn't know, kept as it is.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A database's read-only user (its password is in `secrets`, `reader:<database>`).
@@ -116,7 +119,13 @@ pub struct Dbs {
     /// The hosts whose running container has TLS (it started with the host's
     /// certificate).
     pub(crate) tls: Mutex<std::collections::HashSet<String>>,
+    /// Why `state.json` couldn't be read: databases stay off (nothing is saved over the
+    /// file) until it's fixed.
+    pub(crate) broken: Option<String>,
 }
+
+/// How many earlier copies of `state.json` are kept (`state.json.<time>.bak`).
+const BAKS: usize = 5;
 
 pub fn dir(paths: &Paths) -> PathBuf {
     paths.root().join("databases")
@@ -127,27 +136,30 @@ fn file(paths: &Paths) -> PathBuf {
 }
 
 impl Dbs {
-    /// Reads the saved state (empty when there's none yet). A file that can't be read is
-    /// kept as `state.json.bak` and Raptr starts with none, rather than not starting.
+    /// Reads the saved state (empty when there's none yet). A file that can't be read
+    /// leaves databases off with [`Self::check`] saying why, and is never replaced: it
+    /// holds which volumes and passwords belong to which host.
     pub fn load(paths: &Paths) -> Result<Self> {
         let path = file(paths);
-        let mut state: DbState = match std::fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(state) => state,
-                Err(e) => {
-                    let backup = path.with_extension("json.bak");
-                    tracing::warn!(
-                        "databases/state.json couldn't be read ({e}); keeping it as {} and \
-                         starting with no database hosts (their containers and volumes are \
-                         untouched)",
-                        backup.display()
-                    );
-                    let _ = std::fs::rename(&path, &backup);
-                    DbState::default()
-                }
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => DbState::default(),
-            Err(e) => return Err(Error::io("read", path)(e)),
+        let parsed = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<DbState>(&bytes).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(DbState::default()),
+            Err(e) => Err(e.to_string()),
+        };
+        let mut state = match parsed {
+            Ok(state) => state,
+            Err(e) => {
+                tracing::error!("databases/state.json can't be read ({e}); databases are off");
+                return Ok(Self {
+                    broken: Some(format!(
+                        "Databases are off: {} can't be read ({e}). Nothing has been changed. \
+                         Fix the file, or put back a copy (state.json.*.bak next to it), then \
+                         open Raptr again.",
+                        path.display()
+                    )),
+                    ..Self::default()
+                });
+            }
         };
         // Hosts saved before their image was recorded run the one pinned then.
         for h in state.hosts.iter_mut().filter(|h| h.image.is_empty()) {
@@ -157,6 +169,14 @@ impl Dbs {
             state: Mutex::new(state),
             ..Self::default()
         })
+    }
+
+    /// Fails while databases are off because `state.json` couldn't be read.
+    pub fn check(&self) -> Result<()> {
+        match &self.broken {
+            Some(why) => Err(Error::InvalidState(why.clone())),
+            None => Ok(()),
+        }
     }
 
     /// A copy of the saved state.
@@ -170,12 +190,16 @@ impl Dbs {
         paths: &Paths,
         change: impl FnOnce(&mut DbState) -> Result<T>,
     ) -> Result<T> {
+        self.check()?;
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = state.clone();
         let out = change(&mut next)?;
         let dir = dir(paths);
         std::fs::create_dir_all(&dir).map_err(Error::io("create folder", &dir))?;
         let bytes = serde_json::to_vec_pretty(&next).expect("state serializes");
+        if next != *state {
+            crate::storage::store::keep_timestamped_bak(&file(paths), BAKS)?;
+        }
         crate::storage::store::write_atomic(&file(paths), &bytes)?;
         *state = next;
         Ok(out)
@@ -246,16 +270,49 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_state_is_kept_aside_and_raptr_starts_anyway() {
+    fn an_unreadable_state_turns_databases_off_and_is_never_replaced() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path().to_path_buf());
         std::fs::create_dir_all(super::dir(&paths)).unwrap();
-        std::fs::write(file(&paths), r#"{"hosts":[{"id":"mar"#).unwrap();
+        let damaged = r#"{"hosts":[{"id":"mar"#;
+        std::fs::write(file(&paths), damaged).unwrap();
         let dbs = Dbs::load(&paths).unwrap();
-        assert_eq!(dbs.snapshot(), DbState::default());
-        let kept = std::fs::read_to_string(super::dir(&paths).join("state.json.bak")).unwrap();
-        assert_eq!(kept, r#"{"hosts":[{"id":"mar"#);
-        assert!(!file(&paths).exists());
+        let e = dbs.check().unwrap_err().to_string();
+        assert!(e.contains("Databases are off"), "{e}");
+        // A new host can't be saved over the old ones.
+        assert!(dbs.modify(&paths, |_| Ok(())).is_err());
+        assert_eq!(std::fs::read_to_string(file(&paths)).unwrap(), damaged);
+    }
+
+    #[test]
+    fn fields_from_a_newer_raptr_are_kept_and_earlier_copies_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        std::fs::create_dir_all(super::dir(&paths)).unwrap();
+        std::fs::write(file(&paths), r#"{"hosts":[],"later":{"x":1}}"#).unwrap();
+        let dbs = Dbs::load(&paths).unwrap();
+        for label in ["a", "b", "c", "d", "e", "f", "g"] {
+            dbs.modify(&paths, |s| {
+                s.links.push(Link {
+                    database: "mariadb/a".into(),
+                    server: "survival".into(),
+                    label: label.into(),
+                    plugins: vec![],
+                });
+                Ok(())
+            })
+            .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(file(&paths)).unwrap()).unwrap();
+        assert_eq!(saved["later"]["x"], 1);
+        let baks = std::fs::read_dir(super::dir(&paths))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
+            .count();
+        assert_eq!(baks, BAKS);
     }
 
     #[test]

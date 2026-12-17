@@ -39,6 +39,9 @@ pub(crate) struct Saved {
     /// A copy of the destination's `raptr-key.json`, to put back if it goes missing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_file: Option<KeyFile>,
+    /// What a newer Raptr saved that this one doesn't know, kept as it is.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,35 +87,51 @@ impl std::fmt::Debug for S3Saved {
 struct DestinationsFile {
     #[serde(default)]
     destinations: Vec<Saved>,
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
 }
 
 fn file_path(paths: &Paths) -> PathBuf {
     paths.root().join(FILE)
 }
 
+/// The saved destinations, for showing and using them. One that can't be read reads as
+/// none here (and is logged); changing them fails instead (see [`update`]).
 pub(crate) fn load(paths: &Paths) -> Vec<Saved> {
+    read(paths).map(|f| f.destinations).unwrap_or_else(|e| {
+        tracing::warn!("{e}");
+        Vec::new()
+    })
+}
+
+/// The file. Only a missing one is empty: one that can't be read is an error, so it's
+/// never saved over (it holds S3 keys and encryption keys).
+fn read(paths: &Paths) -> Result<DestinationsFile> {
     let path = file_path(paths);
     match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice::<DestinationsFile>(&bytes)
-            .map(|f| f.destinations)
-            .unwrap_or_else(|e| {
-                tracing::warn!("couldn't read {}: {e}", path.display());
-                Vec::new()
-            }),
-        Err(_) => Vec::new(),
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| Error::Config {
+            path: path.clone(),
+            message: format!(
+                "{e}\nIt holds your backup destinations and their keys, so Raptr won't change \
+                 it. Fix it, or put back {FILE}.bak from the same folder."
+            ),
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(DestinationsFile::default()),
+        Err(e) => Err(Error::io("read", &path)(e)),
     }
 }
 
-/// Changes the saved list under the write lock.
+/// Changes the saved list under the write lock. Fails, changing nothing, when the file
+/// can't be read. The file before is kept as `backup-destinations.json.bak`.
 pub(crate) fn update<T>(
     paths: &Paths,
     change: impl FnOnce(&mut Vec<Saved>) -> Result<T>,
 ) -> Result<T> {
     let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = load(paths);
-    let out = change(&mut all)?;
-    let json = serde_json::to_vec_pretty(&DestinationsFile { destinations: all })
-        .map_err(|e| Error::Other(e.to_string()))?;
+    let mut file = read(paths)?;
+    let out = change(&mut file.destinations)?;
+    let json = serde_json::to_vec_pretty(&file).map_err(|e| Error::Other(e.to_string()))?;
+    crate::storage::store::keep_bak(&file_path(paths))?;
     write_private(&file_path(paths), &json)?;
     Ok(out)
 }
@@ -146,11 +165,15 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub(crate) fn find(paths: &Paths, id: &str) -> Result<Saved> {
-    load(paths).into_iter().find(|d| d.id == id).ok_or_else(|| {
-        Error::InvalidState(format!(
-            "There's no destination \"{id}\" any more. Pick one from the list."
-        ))
-    })
+    read(paths)?
+        .destinations
+        .into_iter()
+        .find(|d| d.id == id)
+        .ok_or_else(|| {
+            Error::InvalidState(format!(
+                "There's no destination \"{id}\" any more. Pick one from the list."
+            ))
+        })
 }
 
 impl Saved {
@@ -326,6 +349,10 @@ fn resolve(paths: &Paths, input: &DestinationInput) -> Result<(Saved, Option<Sav
         s3: None,
         key: existing.as_ref().and_then(|e| e.key.clone()),
         key_file: existing.as_ref().and_then(|e| e.key_file.clone()),
+        extra: existing
+            .as_ref()
+            .map(|e| e.extra.clone())
+            .unwrap_or_default(),
     };
     match input.kind {
         DestinationKind::Folder => {
@@ -730,6 +757,7 @@ mod tests {
             s3: None,
             key: None,
             key_file: None,
+            extra: Default::default(),
         };
         assert_eq!(new_id("Backblaze B2", &[]), "backblaze-b2");
         assert_eq!(
@@ -810,5 +838,41 @@ mod tests {
         assert_eq!(renamed.key, saved.key);
         assert_eq!(load(&paths).len(), 1);
         assert_eq!(load(&paths)[0].name, "Drive");
+    }
+
+    #[test]
+    fn a_file_that_cant_be_read_is_never_saved_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        let damaged = r#"{"destinations":[{"id":"b2","name":"B2","kind":"s3","s3":{"#;
+        std::fs::write(file_path(&paths), damaged).unwrap();
+        assert!(load(&paths).is_empty());
+        assert!(find(&paths, "b2").is_err());
+        let changed = update(&paths, |all| {
+            all.clear();
+            Ok(())
+        });
+        assert!(changed.is_err());
+        assert_eq!(std::fs::read_to_string(file_path(&paths)).unwrap(), damaged);
+    }
+
+    #[test]
+    fn saving_keeps_unknown_fields_and_the_file_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().to_path_buf());
+        let before = r#"{"destinations":[{"id":"usb","name":"USB","kind":"folder","folder":"/x","later":true}],"also":1}"#;
+        std::fs::write(file_path(&paths), before).unwrap();
+        update(&paths, |all| {
+            all[0].name = "Drive".into();
+            Ok(())
+        })
+        .unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(file_path(&paths)).unwrap()).unwrap();
+        assert_eq!(saved["destinations"][0]["later"], true);
+        assert_eq!(saved["destinations"][0]["name"], "Drive");
+        assert_eq!(saved["also"], 1);
+        let bak = dir.path().join(format!("{FILE}.bak"));
+        assert_eq!(std::fs::read_to_string(bak).unwrap(), before);
     }
 }

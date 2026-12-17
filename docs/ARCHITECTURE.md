@@ -258,30 +258,95 @@ touches the owner's. The `hello` reply says `"window": true` for the app.
 
 ## The data folder
 
-`storage::paths::Paths` (`RAPTR_HOME` overrides the location; by default
-`~/Library/Application Support/dev.raptr.Raptr`, `%APPDATA%\raptr\Raptr\data`, or
-`~/.local/share/raptr`):
+`storage::paths::Paths`. By default `~/Library/Application Support/Raptr` (macOS),
+`%LOCALAPPDATA%\Raptr` (Windows) or `$XDG_DATA_HOME/raptr`, usually `~/.local/share/raptr`
+(Linux); `RAPTR_HOME` overrides it everywhere. The engine, the `raptr` command, the
+desktop app and `install.sh`'s service all use `Paths::default_location`, so they agree.
+A folder in a pre-0.1 default place (`dev.raptr.Raptr`, Roaming `raptr\Raptr\data`) is
+moved to the new one at startup when the new one isn't there yet; its database
+containers keep their names (`docker_scope` in `version.toml`).
+
+The folder is made 0700 (Unix) before anything writes in it, logs included, and one
+that's open to other users is closed again at each start.
 
 ```
-servers/<id>/          the server's own files, CLAUDE.md and AGENTS.md, and raptr.toml: its
-                       settings (read-only in its container; Raptr's file tools won't change it)
-backups/<id>/          objects/ (deduplicated, zstd) and snapshots/ (one manifest each)
-trash/<id>/            deleted files, kept 7 days
-activity/<id>.jsonl    the activity log
-eggs/                  imported eggs (a folder each) and the library entries servers use
-runtimes/java/<major>  runtimes/steamcmd
-cache/icons/           add-on icons
-playit/                the playit.gg agent and its secret
-logs/                  the app's daily logs (7 kept)
-crashes/               Raptr's own crash reports
-tmp/                   downloads and uploads in progress, staged uploads (a day)
-settings.toml          app settings
+version.toml           the folder's format (`format = 1`): see "Versions and migrations"
+storage.toml           where servers are kept when it isn't here (Settings → Storage), and
+                       the journal of a move under way
+owner.lock             held by the process that owns the folder (the app or `raptr serve`)
+control.sock | control.json   the control endpoint (and its token on Windows)
+settings.toml          app settings (0600: it can hold a webhook address)
 machines.toml          machines reached over SSH (0600)
 link.toml              this machine's link to Raptr Cloud: its key and the pinned Cloud key (0600)
 cloud.toml             the desktop app's Raptr Cloud sign-in: device token, device key, pinned
                        machine keys (0600)
-control.sock | control.json
+backup-destinations.json   where backups are copied, with S3 keys and encryption keys (0600);
+                       the previous copy is kept as .bak
+records/<id>.toml      what runs on this computer for each server (backend, egg, Java flags),
+                       outside the server's folder so the server can't change it
+configs/               old: servers' settings from one development build, moved back on load
+activity/<id>.jsonl    the activity log
+databases/             state.json (hosts, databases, links; earlier copies as
+                       state.json.<time>.bak), secrets.json + secrets.key (sealed
+                       passwords, 0600), tls/<host>-ca.pem
+blueprints/<id>/       a linked server's state.json (what Raptr put in it), secrets.json
+                       (0600), releases.json and undo/ copies
+repos/                 git repos fetched for blueprints, and their snapshots
+eggs/                  imported eggs (a folder each) and the library entries servers use
+runtimes/java/<major>  runtimes/steamcmd
+cache/                 icons/, heads/, players.json, resume.json, blueprint/ (plugins by hash)
+playit/                the playit.gg agent, its state and its secret
+bin/                   a copy of `raptr` for AI tools when the app runs from an AppImage
+logs/                  the app's daily logs (7 kept)
+crashes/               Raptr's own crash reports
+
+These live beside the servers: here, or in the folder picked in Settings → Storage:
+servers/<id>/          the server's own files, CLAUDE.md and AGENTS.md, and raptr.toml: its
+                       settings (read-only in its container; Raptr's file tools won't change it)
+backups/<id>/          chunks/, objects/ and snapshots/ (one manifest each), remote/;
+                       backups/_db-<host>/ for database hosts' dumps
+trash/<id>/            deleted files, kept 7 days
+tmp/                   downloads, unpacked imports and uploads in progress (emptied at start)
+raptr-storage.toml     (in a picked folder only) marks it as Raptr's
 ```
+
+**Storage elsewhere** (`storage::location`). Servers, their backups, the trash and
+`tmp/` can live in a folder the person picks; settings, keys, secrets and logs never
+leave the data folder. A move refuses a folder that isn't empty, is inside the data
+folder (or holds it), is synced by iCloud Drive, OneDrive, Dropbox or Google Drive, or
+is too small. It marks every server busy, stops the running ones, holds the database
+hosts' locks, copies everything (each file read back and checked against its SHA-256),
+switches `storage.toml`, removes the old copy and starts the servers again.
+`storage.toml` is the journal: a move cut short is undone at the next start (the old
+copy was never touched), and an old copy left after the switch is removed then. A
+picked folder that isn't there (a drive not connected) stops Raptr from opening with a
+clear message, rather than showing no servers.
+
+### Versions and migrations
+
+`storage::version`: `version.toml` holds one `format` number for the whole folder.
+
+- A build opens a folder of its own format or older. A newer one is refused, in the app
+  (a dialog) and the `raptr` command, with nothing changed (`raptr update` still runs).
+- Older folders are brought up to date by ordered steps (`version::STEPS`) before
+  anything is loaded, each safe to repeat, with the marker written after each step, and
+  only while no other Raptr has the folder open. The first run writes the marker.
+- **The rule:** a change an older build would get wrong bumps `FORMAT` and adds a step.
+  That's renaming, removing or changing the meaning of anything stored, or adding a field
+  to a file an older build rewrites unless that file keeps unknown fields. The files
+  rewritten wholesale keep what they don't know (`#[serde(flatten)] extra`):
+  `settings.toml`, each `raptr.toml`, `databases/state.json`, `backup-destinations.json`
+  (and each destination in it). Adding a top-level field there needs no bump; adding one
+  inside a nested record (a database host, a schedule) does.
+- **Fail closed.** Only a missing file means "empty". A file that can't be read is an
+  error and is never saved over: `backup-destinations.json` (changes fail),
+  `databases/state.json` (databases stay off, saying why), blueprint state and secrets,
+  `link.toml`, `machines.toml`, `storage.toml`, `version.toml`. `settings.toml` is the one
+  exception: a damaged one is kept as `settings.toml.bak` and defaults are used.
+- `crates/raptr-core/tests/fixtures/data-0.1/` is the 0.1 folder, with fake secrets.
+  Every later build must open it, save its files back unchanged and migrate it
+  (`storage/fixture_tests.rs`). Never edit it to make a test pass: a new format gets a
+  fixture of its own.
 
 ## Where to add things
 

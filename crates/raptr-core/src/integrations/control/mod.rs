@@ -163,6 +163,8 @@ pub enum StartError {
     /// folder and answered.
     AlreadyRunning,
     Io(String),
+    /// The data folder's lock can't be taken here (a network file system), saying why.
+    Lock(String),
 }
 
 impl std::fmt::Display for StartError {
@@ -172,6 +174,7 @@ impl std::fmt::Display for StartError {
                 "Raptr is already running for this data folder (the app, or `raptr serve`)",
             ),
             StartError::Io(message) => write!(f, "couldn't start the control socket: {message}"),
+            StartError::Lock(message) => f.write_str(message),
         }
     }
 }
@@ -811,7 +814,10 @@ impl Server {
     pub fn start(core: &Core, on_show: Option<Hook>) -> Result<Server, StartError> {
         // The lock first: a second owner is refused even if it races this one to the
         // endpoint.
-        let lock = core.lock_data_folder().ok_or(StartError::AlreadyRunning)?;
+        let lock = core.lock_data_folder().map_err(|e| match e {
+            crate::server::LockError::Held => StartError::AlreadyRunning,
+            crate::server::LockError::Failed(why) => StartError::Lock(why),
+        })?;
         let listener = bind(core.paths())?;
         // This process owns the data folder now: it alone runs the playit agent, the
         // schedules and the other background jobs.

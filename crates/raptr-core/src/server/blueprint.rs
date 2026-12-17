@@ -358,11 +358,22 @@ fn secrets_path(paths: &crate::storage::paths::Paths, id: &str) -> PathBuf {
     paths.blueprint(id).join("secrets.json")
 }
 
-pub(super) fn read_state(paths: &crate::storage::paths::Paths, id: &str) -> State {
-    std::fs::read_to_string(state_path(paths, id))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+/// A linked server's sync state. Only a missing file is a fresh start: one that can't be
+/// read is an error, so a sync never forgets which files are Raptr's.
+pub(super) fn read_state(paths: &crate::storage::paths::Paths, id: &str) -> Result<State> {
+    read_json(&state_path(paths, id))
+}
+
+/// `path` as JSON, or the default when there's no file.
+fn read_json<T: Default + serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| Error::Config {
+            path: path.to_path_buf(),
+            message: format!("{e}\nFix the file or delete it, then try again."),
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(Error::io("read", path)(e)),
+    }
 }
 
 pub(super) fn write_state(
@@ -380,11 +391,9 @@ pub(super) fn write_state(
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct Secrets(BTreeMap<String, String>);
 
-fn read_secrets(paths: &crate::storage::paths::Paths, id: &str) -> Secrets {
-    std::fs::read_to_string(secrets_path(paths, id))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+/// A linked server's secrets. Only a missing file is "none yet".
+fn read_secrets(paths: &crate::storage::paths::Paths, id: &str) -> Result<Secrets> {
+    read_json(&secrets_path(paths, id))
 }
 
 fn write_secrets(paths: &crate::storage::paths::Paths, id: &str, secrets: &Secrets) -> Result<()> {
@@ -458,7 +467,7 @@ impl Inner {
             .into_iter()
             .filter_map(|k| Some((k.to_string(), config.values.get(k)?.clone())))
             .collect();
-        let mut secrets = read_secrets(&self.paths, id);
+        let mut secrets = read_secrets(&self.paths, id)?;
         let mut made = false;
         let declared = loaded.blueprint.servers.get(server);
         if let Some(s) = declared {
@@ -477,7 +486,7 @@ impl Inner {
                         .into_iter()
                         .filter(|(peer, _)| peer != id)
                         .find_map(|(peer, _)| {
-                            read_secrets(&self.paths, &peer).0.get(name).cloned()
+                            read_secrets(&self.paths, &peer).ok()?.0.get(name).cloned()
                         });
                     secrets
                         .0
@@ -564,7 +573,11 @@ impl Inner {
     }
 
     fn needs(&self, id: &str, loaded: &Loaded, server: &str) -> Vec<SecretNeed> {
-        let secrets = read_secrets(&self.paths, id);
+        // Only shown: one that can't be read shows its secrets as not set.
+        let secrets = read_secrets(&self.paths, id).unwrap_or_else(|e| {
+            tracing::warn!("{id}: {e}");
+            Secrets::default()
+        });
         loaded
             .blueprint
             .servers
@@ -631,7 +644,7 @@ impl Inner {
         // Secrets that are the egg's own settings (Valheim's PASSWORD, Rust's RCON_PASS)
         // reach it as those settings; the preview never shows their values.
         if let Ok(recipe) = loaded.recipe(server) {
-            let secrets = read_secrets(&self.paths, id);
+            let secrets = read_secrets(&self.paths, id)?;
             for name in &s.secrets {
                 let is_variable = recipe.variables.iter().any(|v| v.key == *name);
                 let generated = loaded
@@ -741,7 +754,7 @@ impl Inner {
         let lookup = |name: &str| values.get(name).cloned();
         let (plugin_dir, fit) = fetched.loaded.fit(&server);
         let folder = self.paths.server(id);
-        let old = read_state(&self.paths, id);
+        let old = read_state(&self.paths, id)?;
         let plan = apply::plan(
             &self.http,
             &fetched.loaded.root,
@@ -1093,8 +1106,9 @@ impl Core {
             .collect();
         let (databases, db_notes) = super::blueprint_databases::words(&inner, id, &db_plan);
         notes.extend(db_notes);
+        let once_done = read_state(&inner.paths, id)?.once_done;
         let once = once_commands(&fetched.loaded, &link.server)
-            .filter(|(hash, _)| read_state(&inner.paths, id).once_done.as_deref() != Some(hash))
+            .filter(|(hash, _)| once_done.as_deref() != Some(hash))
             .map(|(_, commands)| commands)
             .unwrap_or_default();
         let config = inner.config(id)?;
@@ -1119,7 +1133,7 @@ impl Core {
         if !bp::format::is_env_name(name) {
             return Err(Error::InvalidState("That isn't a secret's name.".into()));
         }
-        let mut secrets = read_secrets(&self.inner.paths, id);
+        let mut secrets = read_secrets(&self.inner.paths, id)?;
         if value.is_empty() {
             secrets.0.remove(name);
         } else {
@@ -1340,7 +1354,7 @@ where
         .count();
     let pins = plan.resolved.clone();
     let config_before = inner.config(id)?;
-    let state_before = read_state(&inner.paths, id);
+    let state_before = read_state(&inner.paths, id)?;
     let check: Vec<String> = fetched
         .loaded
         .blueprint
@@ -1624,7 +1638,7 @@ impl Core {
         };
         let (plugin_dir, fit) = crate::blueprint::fit_of(recipe.as_ref(), config.version.clone());
         // Its linked databases: in the blueprint by label, their passwords never.
-        let databases = save_databases(&inner, id);
+        let databases = save_databases(&inner, id)?;
 
         // Configs, with secrets taken out.
         let mut taken: BTreeMap<String, String> = BTreeMap::new();
@@ -1998,7 +2012,7 @@ struct SavedLink {
     url: Option<String>,
 }
 
-fn save_databases(inner: &Inner, id: &str) -> SavedDatabases {
+fn save_databases(inner: &Inner, id: &str) -> Result<SavedDatabases> {
     let state = inner.dbs.snapshot();
     let mut files = BTreeMap::new();
     let links = state
@@ -2025,10 +2039,11 @@ fn save_databases(inner: &Inner, id: &str) -> SavedDatabases {
         })
         .collect();
     // Files a blueprint filled in with a database's password.
-    for file in read_state(&inner.paths, id).secret_files {
+    // Unknown, they could be saved into the blueprint: an error, not none.
+    for file in read_state(&inner.paths, id)?.secret_files {
         files.entry(file).or_default();
     }
-    SavedDatabases { links, files }
+    Ok(SavedDatabases { links, files })
 }
 
 impl SavedDatabases {
@@ -2767,7 +2782,16 @@ pub(crate) async fn dev_watcher(inner: Arc<Inner>) {
 /// Types a linked server's waiting `once` commands into its console (it has to be
 /// running), and remembers they ran.
 pub(crate) async fn run_once(inner: &Arc<Inner>, id: &str) {
-    let mut state = read_state(&inner.paths, id);
+    let mut state = match read_state(&inner.paths, id) {
+        Ok(state) => state,
+        Err(e) => {
+            inner.say(
+                id,
+                format!("Its blueprint's one-time commands can't run: {e}"),
+            );
+            return;
+        }
+    };
     let Some((hash, commands)) = state.once_pending.take() else {
         return;
     };
@@ -2803,8 +2827,8 @@ pub(crate) async fn run_once(inner: &Arc<Inner>, id: &str) {
 /// Whether a server has `once` commands, or a check from a sync while it was stopped,
 /// waiting for it to run.
 pub(crate) fn once_waiting(inner: &Inner, id: &str) -> bool {
-    let state = read_state(&inner.paths, id);
-    state.once_pending.is_some() || state.check_pending.is_some()
+    read_state(&inner.paths, id)
+        .is_ok_and(|state| state.once_pending.is_some() || state.check_pending.is_some())
 }
 
 /// After a start: once the server runs, the check of a sync done while it was stopped
@@ -2817,7 +2841,16 @@ pub(crate) async fn once_after_start(inner: Arc<Inner>, id: String) {
     {
         return;
     }
-    let mut state = read_state(&inner.paths, &id);
+    let mut state = match read_state(&inner.paths, &id) {
+        Ok(state) => state,
+        Err(e) => {
+            inner.say(
+                &id,
+                format!("Its blueprint's sync state can't be read: {e}"),
+            );
+            return;
+        }
+    };
     if let Some((commit, lines)) = state.check_pending.take() {
         let _ = write_state(&inner.paths, &id, &state);
         if let Err(why) = inner.wait_for_check(&id, &lines).await {

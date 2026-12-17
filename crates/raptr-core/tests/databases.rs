@@ -503,6 +503,7 @@ fn a_container_server_reaches_its_database_by_name() {
     )
     .unwrap();
     let config = |id: &str| ServerConfig {
+        extra: Default::default(),
         id: id.into(),
         name: id.into(),
         recipe: "box".into(),

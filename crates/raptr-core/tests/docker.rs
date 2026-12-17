@@ -58,6 +58,7 @@ config:
     )
     .unwrap();
     let config = ServerConfig {
+        extra: Default::default(),
         id: "box".into(),
         name: "Box".into(),
         recipe: "box".into(),

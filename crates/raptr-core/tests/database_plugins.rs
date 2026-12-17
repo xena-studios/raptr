@@ -251,6 +251,7 @@ fn paper_server(paths: &Paths, id: &str) {
     )
     .unwrap();
     let config = ServerConfig {
+        extra: Default::default(),
         id: id.into(),
         name: id.into(),
         recipe: "paper-test".into(),

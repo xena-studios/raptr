@@ -234,6 +234,54 @@ pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> Result<()> {
     write_atomic_mode(path, bytes, Some(0o600))
 }
 
+/// Before `path` is replaced: keeps what's there now as `<name>.bak` (only this user
+/// may read it). Nothing there yet is fine.
+pub(crate) fn keep_bak(path: &Path) -> Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".bak");
+    copy_private(path, &path.with_file_name(name))
+}
+
+/// Before `path` is replaced: keeps what's there now as `<name>.<UTC time>.bak`, and
+/// only the newest `keep` of those.
+pub(crate) fn keep_timestamped_bak(path: &Path, keep: usize) -> Result<()> {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%3fZ");
+    copy_private(path, &path.with_file_name(format!("{name}.{stamp}.bak")))?;
+    let Some(dir) = path.parent() else {
+        return Ok(());
+    };
+    let mut old: Vec<String> = std::fs::read_dir(dir)
+        .map_err(Error::io("read", dir))?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| {
+            n.strip_prefix(&format!("{name}."))
+                .and_then(|rest| rest.strip_suffix(".bak"))
+                .is_some_and(|stamp| stamp.ends_with('Z') && stamp.len() == 19)
+        })
+        .collect();
+    // The stamps sort by time.
+    old.sort();
+    let extra = old.len().saturating_sub(keep);
+    for gone in &old[..extra] {
+        let _ = std::fs::remove_file(dir.join(gone));
+    }
+    Ok(())
+}
+
+fn copy_private(from: &Path, to: &Path) -> Result<()> {
+    match std::fs::read(from) {
+        Ok(bytes) => write_atomic_private(to, &bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::io("read", from)(e)),
+    }
+}
+
 fn write_atomic_mode(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<()> {
     write_atomic_with(path, mode, None, &mut |file| {
         std::io::Write::write_all(file, bytes)

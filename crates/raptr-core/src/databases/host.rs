@@ -46,8 +46,12 @@ const ADMIN_LIMIT: Duration = Duration::from_secs(120);
 const ENGINE_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// A short, stable hash of the data folder: keeps each data folder's containers,
-/// volumes and networks apart.
+/// volumes and networks apart. A folder moved from an older default place keeps the
+/// one it had (noted in `version.toml`).
 pub fn scope(paths: &Paths) -> String {
+    if let Some(kept) = crate::storage::version::docker_scope(paths.root()) {
+        return kept;
+    }
     let root = std::fs::canonicalize(paths.root()).unwrap_or_else(|_| paths.root().to_path_buf());
     hex::encode(&Sha256::digest(root.to_string_lossy().as_bytes())[..4])
 }

@@ -526,6 +526,7 @@ pub(crate) fn core_with_link(plugins: &[&str]) -> (tempfile::TempDir, Core) {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path().to_path_buf());
     let config = crate::ServerConfig {
+        extra: Default::default(),
         id: "s".into(),
         name: "S".into(),
         recipe: "missing".into(),

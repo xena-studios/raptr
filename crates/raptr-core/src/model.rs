@@ -77,6 +77,9 @@ pub struct ServerConfig {
     /// for owners and admins, and power actions through Raptr Cloud need a reason.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub protected: bool,
+    /// What a newer Raptr saved that this one doesn't know, kept as it is.
+    #[serde(flatten)]
+    pub extra: toml::Table,
 }
 
 /// Java's heap and extra flags for a server.

@@ -275,7 +275,7 @@ async fn overview(inner: &Arc<Inner>, id: &str) -> Result<p::BackupsOverview> {
             let disk = if folder.exists() {
                 folder.clone()
             } else {
-                paths.root().to_path_buf()
+                paths.storage_root()
             };
             Ok((
                 super::disk_usage(&paths, &id),

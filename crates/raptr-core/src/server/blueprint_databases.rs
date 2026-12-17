@@ -46,16 +46,16 @@ fn lock(inner: &Inner) -> Arc<tokio::sync::Mutex<()>> {
 /// The steps for a linked server now.
 pub(super) fn plan(inner: &Inner, id: &str, loaded: &Loaded) -> Result<db::Plan> {
     let link = inner.link(id)?;
-    let mine = read_state(&inner.paths, id).databases;
+    let mine = read_state(&inner.paths, id)?.databases;
     let peers: Vec<(String, BTreeMap<String, String>)> = inner
         .network(id)
         .into_iter()
         .filter(|(peer, _)| peer != id)
         .map(|(peer, _)| {
-            let mapping = read_state(&inner.paths, &peer).databases;
-            (peer, mapping)
+            let mapping = read_state(&inner.paths, &peer)?.databases;
+            Ok((peer, mapping))
         })
-        .collect();
+        .collect::<Result<_>>()?;
     Ok(db::plan(
         &loaded.blueprint,
         &db::Server {
@@ -171,7 +171,7 @@ where
         .map(|s| s.databases.clone())
         .unwrap_or_default();
     let remember = |label: &str, database: Option<&str>| -> Result<()> {
-        let mut state = read_state(&inner.paths, id);
+        let mut state = read_state(&inner.paths, id)?;
         match database {
             Some(d) => state.databases.insert(label.to_string(), d.to_string()),
             None => state.databases.remove(label),
@@ -216,7 +216,7 @@ where
         }
     }
     // Labels the server no longer lists, already unlinked by hand.
-    let mut state = read_state(&inner.paths, id);
+    let mut state = read_state(&inner.paths, id)?;
     let before = state.databases.len();
     state.databases.retain(|label, _| wanted.contains(label));
     if state.databases.len() != before {
@@ -231,7 +231,16 @@ where
 /// Sets plugins up to use their databases, once the sync's files are in: only when it's
 /// a matter of writing their settings. Anything else is said in the console.
 pub(super) fn connect_plugins(inner: &Arc<Inner>, id: &str, steps: &[Step]) {
-    let mapping = read_state(&inner.paths, id).databases;
+    let mapping = match read_state(&inner.paths, id) {
+        Ok(state) => state.databases,
+        Err(e) => {
+            inner.say(
+                id,
+                format!("Its plugins weren't set up for their databases: {e}"),
+            );
+            return;
+        }
+    };
     let folder = inner.paths.server(id);
     for step in steps {
         let Step::Plugin { label, plugin } = step else {
@@ -281,6 +290,10 @@ impl crate::Core {
         let inner = &self.inner;
         let state = inner.dbs.snapshot();
         read_state(&inner.paths, id)
+            .unwrap_or_else(|e| {
+                tracing::warn!("{id}: {e}");
+                Default::default()
+            })
             .databases
             .into_iter()
             .filter_map(|(label, database)| {

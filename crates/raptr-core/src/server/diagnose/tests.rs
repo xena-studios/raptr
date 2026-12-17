@@ -327,6 +327,7 @@ fn a_crash_gets_one_diagnosis_until_the_next_start() {
     let dir = tempfile::tempdir().unwrap();
     let paths = crate::storage::paths::Paths::at(dir.path().to_path_buf());
     let config = crate::ServerConfig {
+        extra: Default::default(),
         id: "s".into(),
         name: "S".into(),
         recipe: "missing".into(),

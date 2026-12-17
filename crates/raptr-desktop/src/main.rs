@@ -44,7 +44,13 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let _log = logging(&paths);
+    // Before anything writes in it (the log included): made, or closed, to this user only.
+    let ensured = paths.ensure_root();
+    let _log = ensured.is_ok().then(|| logging(&paths)).flatten();
+    let context = tauri::generate_context!();
+    if let Err(e) = ensured {
+        fatal(context, format!("Raptr can't make its data folder: {e}"));
+    }
     raptr_core::crash::install_hook(&paths, "app");
     let background = std::env::args().any(|a| a == "--background");
 
@@ -60,11 +66,13 @@ fn main() {
 
     let cloud = std::sync::Arc::new(cloud::Cloud::new(paths.clone()));
     let remotes = remote::Remotes::new(paths.clone(), cloud.clone());
+    // A folder from a newer Raptr, a storage drive that isn't connected, a folder that
+    // can't be updated: said in a dialog, not only on a console nobody sees.
     let core = match Core::new(paths) {
         Ok(core) => core,
         Err(e) => {
-            eprintln!("Raptr couldn't start: {e}");
-            std::process::exit(1);
+            tracing::error!("Raptr couldn't start: {e}");
+            fatal(context, e.to_string());
         }
     };
 
@@ -158,7 +166,7 @@ fn main() {
             }
             _ => {}
         })
-        .build(tauri::generate_context!());
+        .build(context);
     let app = match app {
         Ok(app) => app,
         Err(e) => {
@@ -219,6 +227,27 @@ const ALREADY_RUNNING: &str = "Raptr's engine is already running without a windo
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 const ALREADY_RUNNING: &str = "Raptr's engine is already running without a window (`raptr serve`), \
      and it owns your servers. Stop it (Ctrl-C in its window), then open Raptr again.";
+
+/// Shows why Raptr can't open, then quits.
+fn fatal(context: tauri::Context, message: String) -> ! {
+    eprintln!("Raptr can't open: {message}");
+    let result = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            app.dialog()
+                .message(message)
+                .title("Raptr can't open")
+                .kind(MessageDialogKind::Error)
+                .show(move |_| handle.exit(1));
+            Ok(())
+        })
+        .run(context);
+    if let Err(e) = result {
+        eprintln!("{e}");
+    }
+    std::process::exit(1)
+}
 
 /// Wins the data folder's control endpoint, which makes this process the owner of its
 /// servers. When `raptr serve` already owns it, explain and leave.

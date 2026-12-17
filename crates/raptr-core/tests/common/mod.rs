@@ -78,6 +78,7 @@ pub fn setup_with_egg(edit: impl Fn(String) -> String) -> (tempfile::TempDir, Co
     let egg = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, edit(egg)).unwrap();
     let config = ServerConfig {
+        extra: Default::default(),
         id: "fake".into(),
         name: "Fake".into(),
         recipe: "fake-native".into(),

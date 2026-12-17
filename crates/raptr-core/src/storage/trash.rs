@@ -1,5 +1,5 @@
 //! The trash: everything deleted in the file manager goes here first, for 7 days, so
-//! it can be put back. It lives outside the server's folder (`<data>/trash/<id>/`), so
+//! it can be put back. It lives outside the server's folder (`<data>/trash/<id>/`, or beside the servers when they're kept elsewhere), so
 //! the server, its backups and exports never see it.
 
 use std::path::{Path, PathBuf};
@@ -42,7 +42,7 @@ impl TrashEntry {
 }
 
 fn dir(paths: &Paths, id: &str) -> PathBuf {
-    paths.root().join("trash").join(id)
+    paths.trash_root().join(id)
 }
 
 fn entry_dir(paths: &Paths, id: &str, entry: &str) -> Result<PathBuf> {

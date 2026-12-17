@@ -1,0 +1,28 @@
+name = "Survival"
+recipe = "minecraft/paper-native"
+version = "1.21.11"
+eula_accepted = true
+auto_restart = true
+upnp = false
+backend = "native"
+autostart = true
+group = "Friends"
+schedules = []
+
+[values]
+MEMORY = "4096"
+SERVER_PORT = "25565"
+
+[installed]
+build = "build 130"
+java_major = 21
+jvm_flags = ["-XX:+UseG1GC"]
+
+[backups]
+copy_to = ["usb-drive"]
+
+[backups.keep]
+last = 10
+daily = 7
+weekly = 4
+monthly = 0

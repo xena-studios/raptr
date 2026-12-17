@@ -913,6 +913,59 @@ export class FakeEngine implements Transport {
     if (groups.length === order.length) return ["mcp", "--tools", "all"];
     return groups.length > 1 ? ["mcp", "--tools", groups.join(",")] : ["mcp"];
   }
+
+  /** Where servers are kept (Settings → Storage), and a move under way: it runs on the
+   *  clock, about three seconds, so the progress can be seen. */
+  private storage: {
+    custom: string | null;
+    move: { to: string; started: number; error: string | null; switched: boolean } | null;
+  } = { custom: null, move: null };
+
+  private storageView() {
+    const dataDir = "/fake/Raptr";
+    const total = 5_368_709_120;
+    const m = this.storage.move;
+    let moving = null;
+    let running = false;
+    if (m) {
+      const t = Date.now() - m.started;
+      const phase = m.error
+        ? "failed"
+        : t < 600
+          ? "stopping"
+          : t < 3000
+            ? "copying"
+            : t < 3400
+              ? "cleaning"
+              : "done";
+      if ((phase === "cleaning" || phase === "done") && !m.switched) {
+        m.switched = true;
+        this.storage.custom = m.to === dataDir ? null : m.to;
+      }
+      running = phase !== "done" && phase !== "failed";
+      const done =
+        phase === "stopping"
+          ? 0
+          : phase === "copying"
+            ? Math.round((total * (t - 600)) / 2400)
+            : total;
+      moving = {
+        to: m.to,
+        phase: phase as "stopping" | "copying" | "cleaning" | "done" | "failed",
+        done_bytes: m.error ? 0 : done,
+        total_bytes: total,
+        error: m.error,
+      };
+    }
+    return {
+      data_dir: dataDir,
+      servers_dir: this.storage.custom ?? dataDir,
+      custom: this.storage.custom !== null,
+      size_bytes: running ? null : total,
+      free_bytes: 214_748_364_800,
+      moving,
+    };
+  }
   private destinations: FakeDestination[] = [
     {
       id: "b2",
@@ -2900,6 +2953,46 @@ export class FakeEngine implements Transport {
       problem: null,
     }),
     crash_report: () => null,
+    storage_get: () => this.storageView(),
+    storage_move: ({ to }) => {
+      const dataDir = "/fake/Raptr";
+      const target = to.trim() || dataDir;
+      const now = this.storageView();
+      if (now.moving && now.moving.phase !== "done" && now.moving.phase !== "failed")
+        throw new RpcError(ErrorCode.Failed, "Your servers are already moving.");
+      if (target === now.servers_dir)
+        throw new RpcError(ErrorCode.Failed, "Your servers are already there.");
+      if (target !== dataDir && !target.startsWith("/"))
+        throw new RpcError(ErrorCode.Failed, "Pick a folder by its full path.");
+      if (target !== dataDir && target.startsWith(`${dataDir}/`))
+        throw new RpcError(
+          ErrorCode.Failed,
+          "That folder is inside Raptr's data folder. Pick one outside it.",
+        );
+      const synced = /(Mobile Documents|iCloud|OneDrive|Dropbox|Google Drive|My Drive)/i.exec(
+        target,
+      );
+      if (synced)
+        throw new RpcError(
+          ErrorCode.Failed,
+          `That folder is synced by ${synced[1]}. Syncing would upload every world and backup and can damage running servers; pick a folder outside it.`,
+        );
+      if (target.endsWith("/full"))
+        throw new RpcError(
+          ErrorCode.Failed,
+          "That folder isn't empty. Pick an empty folder, or make a new one.",
+        );
+      this.storage.move = {
+        to: target,
+        started: Date.now(),
+        error: target.endsWith("/broken")
+          ? "the copy of servers/smp/world/region/r.0.0.mca doesn't match the original (the new disk may be failing); nothing was moved"
+          : null,
+        switched: false,
+      };
+      return this.storageView();
+    },
+    storage_open: () => ({ opened: "Finder" }),
     crash_dismiss: () => ({ message: "Dismissed." }),
     blueprint_servers: ({ repo }) => {
       if (repo.includes("missing"))

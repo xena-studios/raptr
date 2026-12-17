@@ -24,11 +24,12 @@ the background.
 
 | OS | Folder |
 |---|---|
-| macOS | `~/Library/Application Support/dev.raptr.Raptr` |
-| Windows | `%APPDATA%\raptr\Raptr\data` |
+| macOS | `~/Library/Application Support/Raptr` |
+| Windows | `%LOCALAPPDATA%\Raptr` |
 | Linux | `$XDG_DATA_HOME/raptr` (usually `~/.local/share/raptr`) |
 
-`RAPTR_HOME` overrides it on every OS.
+`RAPTR_HOME` overrides it on every OS. Servers, their backups and the trash can live
+somewhere else, such as an external drive: Settings → Storage.
 
 ## Requirements
 

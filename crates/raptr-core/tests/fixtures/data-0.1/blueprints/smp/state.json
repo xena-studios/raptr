@@ -1,0 +1,9 @@
+{
+  "owned": {
+    "server.properties": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "removed": [],
+  "databases": {
+    "luckperms": "mariadb/survival_luckperms"
+  }
+}

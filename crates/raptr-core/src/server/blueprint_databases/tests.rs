@@ -65,6 +65,7 @@ fn network() -> (tempfile::TempDir, Core) {
     write(&repo, "jars/LuckPerms-Bukkit-5.5.0.jar", "luckperms");
     for (id, server) in [("survival", "survival"), ("lobby", "lobby")] {
         let config = ServerConfig {
+            extra: Default::default(),
             id: id.into(),
             name: format!("Anchored {server}"),
             recipe: "fake-native".into(),
@@ -228,6 +229,7 @@ fn a_network_makes_one_database_and_shares_it() {
     assert_eq!(shown[0].shared_with, ["Anchored survival"]);
     assert!(
         read_state(&core.inner.paths, "survival")
+            .unwrap()
             .secret_files
             .contains("db.yml")
     );
@@ -264,7 +266,12 @@ fn leaving_the_blueprint_unlinks_and_never_deletes() {
     assert!(state.links_of("lobby").is_empty());
     assert_eq!(state.links_of("survival").len(), 1);
     assert!(core.blueprint_databases("lobby").is_empty());
-    assert!(read_state(&core.inner.paths, "lobby").databases.is_empty());
+    assert!(
+        read_state(&core.inner.paths, "lobby")
+            .unwrap()
+            .databases
+            .is_empty()
+    );
 }
 
 #[test]

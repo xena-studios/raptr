@@ -251,6 +251,7 @@ mod tests {
         use crate::catalog::library;
         let paths = Paths::at(std::env::temp_dir().join("raptr-guide-test"));
         let config = |recipe: &Recipe| ServerConfig {
+            extra: Default::default(),
             id: "s".into(),
             name: "S".into(),
             recipe: recipe.id.clone(),

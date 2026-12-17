@@ -790,6 +790,7 @@ fn a_restore_puts_back_only_the_same_linked_databases() {
         ],
         readers: Vec::new(),
         patches: Vec::new(),
+        extra: Default::default(),
     };
     let backup = vec![
         held("mine", Some("t1")),

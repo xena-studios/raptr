@@ -149,7 +149,9 @@ pub async fn ensure(
     )
     .await?;
 
-    let staging = temp.join(format!("java-{major}-extract"));
+    // Beside the runtimes, not in tmp/ (which may be on another disk, with the servers):
+    // it moves in with a rename.
+    let staging = paths.java_runtimes().join(format!(".java-{major}-extract"));
     let final_dir = paths.java_runtime(major);
     let archive_for_task = archive.clone();
     let staging_for_task = staging.clone();
