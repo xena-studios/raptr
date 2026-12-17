@@ -10,6 +10,11 @@ and [Conventional Commits](https://www.conventionalcommits.org).
   for itself. When the Raptr app opens, it takes the servers over (`handoff`): they stop
   to save and start again in the app, instead of the app saying "already running".
 
+### Fixed
+- **A kicked player stayed listed:** a Minecraft server's join and leave lines (a kick or
+  a ban included) change who's on at once, rather than at the next ping, up to 10 seconds
+  later.
+
 ## [0.1.0]
 
 The first release, a beta (Raptr stays at 0.x until 1.0). [Release

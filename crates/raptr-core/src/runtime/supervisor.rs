@@ -510,6 +510,9 @@ fn spawn_reader(
                 && source != LineSource::Raptr
                 && let Some(presence) = crate::minecraft::players::presence(edition, &text)
             {
+                if console_players.is_none() {
+                    inner.minecraft_presence(&id, &presence);
+                }
                 note_presence(&inner, &id, presence);
             }
             if let Some(patterns) = &console_players
