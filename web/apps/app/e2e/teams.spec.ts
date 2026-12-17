@@ -107,7 +107,7 @@ test("on your own: one Teams page that explains them, until you make an organisa
   await invite.getByLabel("Their email (optional)").fill("cal@example.com");
   await invite.getByRole("button", { name: "Send invite" }).click();
   await expect(invite.getByLabel("Invite link")).toHaveValue(
-    /^https:\/\/cloud\.raptr\.dev\/invite\/inv-/,
+    /^https:\/\/cloud\.raptr\.dev\/invite#token=inv-/,
   );
   // Raptr Cloud emailed it; the link is there to share too.
   await expect(invite.getByRole("status")).toContainText("Emailed to cal@example.com");
@@ -208,9 +208,10 @@ test("a machine moved in, and an API token shown once with what it may do", asyn
 test.describe("an invite link", () => {
   test("shows who's inviting, then signs in and joins", async ({ page }) => {
     const errors = watchErrors(page);
-    await page.goto("/invite/inv-fake-beas-smp?web");
+    // The token rides in the fragment; the page keeps it and drops it from the address.
+    await page.goto("/invite?web#token=inv-fake-beas-smp");
     // The web app's addresses are real paths: no `#/`.
-    await expect(page).toHaveURL(/\/invite\/inv-fake-beas-smp\?web$/);
+    await expect(page).toHaveURL(/\/invite\?web$/);
     await expect(page.getByText("Bea invited you to Bea's SMP")).toBeVisible();
     await expect(page.getByText(/As operator/)).toBeVisible();
     await page.getByRole("button", { name: "Sign in with a passkey" }).click();
@@ -225,8 +226,13 @@ test.describe("an invite link", () => {
   });
 
   test("says so kindly when it was used already", async ({ page }) => {
-    await page.goto("/invite/inv-fake-used?web");
+    await page.goto("/invite?web#token=inv-fake-used");
     await expect(page.getByRole("alert")).toContainText("doesn't work any more");
+  });
+
+  test("still opens a link from before, with the token in the path", async ({ page }) => {
+    await page.goto("/invite/inv-fake-beas-smp?web");
+    await expect(page.getByText("Bea invited you to Bea's SMP")).toBeVisible();
   });
 });
 

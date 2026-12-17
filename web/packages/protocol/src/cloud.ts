@@ -261,7 +261,7 @@ export interface CloudInviteCreated {
   emailed?: boolean;
 }
 
-/** `GET /invites/:token`, before signing in. */
+/** `POST /invites/lookup { token }`, before signing in. */
 export interface CloudInvitePreview {
   org: { id: string; name: string };
   role: CloudRole;
@@ -272,18 +272,26 @@ export interface CloudInvitePreview {
 export interface CloudApiToken {
   id: string;
   name: string;
+  /** Who made it (a user id) and their name: null for a token made before Cloud kept
+   *  that, or whose maker deleted their account. It stops working when its maker leaves
+   *  the org or drops below admin. */
+  created_by?: string | null;
+  created_by_name?: string | null;
   created_at: number;
   last_used_at: number | null;
   expires_at: number | null;
 }
 
-/** `POST /service-accounts/:id/tokens { name?, expires_in_days?, public_key }`. `token` is
+/** `POST /service-accounts/:id/tokens { name?, expires_in_days?, public_key }`: it expires
+ *  in 90 days unless `expires_in_days` says otherwise (`null`: never). `token` is
  *  `rat_<id>.<secret>`: the client appends `.<key>` (the private half of the key it made,
  *  see `newApiTokenKey()`) and shows the full token once. */
 export interface CloudApiTokenCreated {
   id: string;
   name: string;
   token: string;
+  created_by?: string | null;
+  created_by_name?: string | null;
   created_at: number;
   expires_at: number | null;
 }

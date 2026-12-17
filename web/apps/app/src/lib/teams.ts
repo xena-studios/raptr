@@ -250,18 +250,19 @@ export async function deleteServiceAccount(org: string, id: string): Promise<voi
 
 /** Makes an API token. Its E2E key is made here with WebCrypto and only the public half
  *  goes to Raptr Cloud; the full `rat_<id>.<secret>.<key>` exists only in what this
- *  returns, to show once. */
+ *  returns, to show once. `days`: when it expires (left out: Raptr Cloud's 90 days; null:
+ *  never). */
 export async function createApiToken(
   org: string,
   account: string,
   name: string,
-  days: number | null,
+  days?: number | null,
 ): Promise<CloudApiTokenCreated> {
   const key = await newApiTokenKey();
   const r = await (await api()).request<CloudApiTokenCreated>(
     "POST",
     `/v1/service-accounts/${at(account)}/tokens`,
-    { name, public_key: key.publicKey, ...(days ? { expires_in_days: days } : {}) },
+    { name, public_key: key.publicKey, ...(days === undefined ? {} : { expires_in_days: days }) },
   );
   await refresh(org);
   return { ...r, token: `${r.token}.${key.key}` };
@@ -278,9 +279,10 @@ export async function transferMachine(machine: string, org: string): Promise<voi
   await queryClient.invalidateQueries({ queryKey: ["cloud"] });
 }
 
-/** What an invite link is for (no sign-in needed). */
+/** What an invite link is for (no sign-in needed). The token goes in the body, never a
+ *  path, so it stays out of logs. */
 export async function previewInvite(token: string): Promise<CloudInvitePreview> {
-  return (await api()).request<CloudInvitePreview>("GET", `/v1/invites/${at(token)}`);
+  return (await api()).request<CloudInvitePreview>("POST", "/v1/invites/lookup", { token });
 }
 
 export async function acceptInvite(
@@ -288,7 +290,8 @@ export async function acceptInvite(
 ): Promise<{ org: { id: string; name: string }; role: OrgRole }> {
   const r = await (await api()).request<{ org: { id: string; name: string }; role: OrgRole }>(
     "POST",
-    `/v1/invites/${at(token)}/accept`,
+    "/v1/invites/accept",
+    { token },
   );
   await queryClient.invalidateQueries({ queryKey: ["cloud"] });
   return r;
@@ -332,4 +335,28 @@ export function toCsv<K extends string>(
     return /[",\n\r]/.test(t) ? `"${t.replaceAll('"', '""')}"` : t;
   };
   return `${[columns.join(","), ...rows.map((r) => columns.map((c) => cell(r[c])).join(","))].join("\n")}\n`;
+}
+
+// An invite link's token (`/invite#token=…`), taken out of the address at startup (main.tsx).
+// Kept for this tab only, so signing in on the way doesn't lose it.
+const INVITE_KEY = "raptr.invite";
+let invite: string | null = null;
+
+export function holdInvite(token: string): void {
+  invite = token;
+  try {
+    sessionStorage.setItem(INVITE_KEY, token);
+  } catch {
+    // Storage off: memory only.
+  }
+}
+
+/** The invite held at startup, or from earlier in this tab. */
+export function heldInvite(): string | null {
+  if (invite) return invite;
+  try {
+    return sessionStorage.getItem(INVITE_KEY);
+  } catch {
+    return null;
+  }
 }

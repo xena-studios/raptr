@@ -3,6 +3,7 @@
 // (the end-to-end handshake and sealing run in the page), adding a machine by its
 // pairing code, the devices list, linking this computer, the web app (`?web`: no engine
 // of its own) with its /pair and /device pages, and the phone layout at 390 px.
+import { crc32, deflateSync } from "node:zlib";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 
@@ -248,7 +249,10 @@ test.describe("the web app", () => {
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByText("Ada's MacBook wants to sign in to your account")).toBeVisible();
     await expect(page.getByText("Lyon, FR · 203.0.113.7")).toBeVisible();
+    // 2FA is on: approving a desktop takes a fresh check.
     await page.getByRole("button", { name: "Approve" }).click();
+    await expect(page.getByText("Confirm it's you to approve Ada's MacBook.")).toBeVisible();
+    await page.getByRole("button", { name: "Use your passkey" }).click();
     await expect(page.getByRole("status")).toContainText("is signed in");
     expect(errors).toEqual([]);
   });
@@ -392,6 +396,30 @@ test.describe("the profile and the account", () => {
     "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8DwHwQZQAwAXbAI+K0bHXgAAAAASUVORK5CYII=",
     "base64",
   );
+  /** A `side`×`side` PNG of random pixels: the hardest picture there is to make small. */
+  const noisePng = (side: number): Buffer => {
+    const chunk = (type: string, data: Buffer) => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(data.length);
+      const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+      const crc = Buffer.alloc(4);
+      crc.writeUInt32BE(crc32(body));
+      return Buffer.concat([len, body, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(side, 0);
+    ihdr.writeUInt32BE(side, 4);
+    ihdr.set([8, 2, 0, 0, 0], 8);
+    const rows = Buffer.alloc((side * 3 + 1) * side);
+    for (let i = 0; i < rows.length; i++)
+      rows[i] = i % (side * 3 + 1) === 0 ? 0 : (Math.random() * 256) | 0;
+    return Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk("IHDR", ihdr),
+      chunk("IDAT", deflateSync(rows)),
+      chunk("IEND", Buffer.alloc(0)),
+    ]);
+  };
 
   test("a display name, an uploaded picture, a provider's picture, initials", async ({ page }) => {
     const errors = watchErrors(page);
@@ -420,6 +448,19 @@ test.describe("the profile and the account", () => {
       "src",
       /^data:image\/(webp|jpeg);base64,/,
     );
+    // A busy photo still fits Raptr Cloud's 32 KB once made small here.
+    const img = settings.locator(".avatar img").first();
+    const before = await img.getAttribute("src");
+    const busy = page.waitForEvent("filechooser");
+    await settings.getByRole("button", { name: "Upload a picture" }).click();
+    await (await busy).setFiles({
+      name: "noise.png",
+      mimeType: "image/png",
+      buffer: noisePng(1200),
+    });
+    await expect(img).not.toHaveAttribute("src", before ?? "");
+    await expect(img).toHaveAttribute("src", /^data:image\/(webp|jpeg);base64,/);
+    await expect(page.getByText("Couldn't change your picture")).toHaveCount(0);
     await settings.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(settings.locator(".avatar-initials").first()).toHaveText("AL");
     // Connect GitHub (with the passkey check), then use its picture.

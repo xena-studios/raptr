@@ -530,15 +530,17 @@ export async function lookUpDevice(code: string): Promise<PendingSignIn> {
   return (await api()).request<PendingSignIn>("POST", "/v1/device/lookup", { user_code: code });
 }
 
-/** Approves (or declines) a desktop's sign-in by its code. */
+/** Approves (or declines) a desktop's sign-in by its code. With 2FA on, approving takes a
+ *  fresh check (`proof`); declining never does. */
 export async function approveDevice(
   code: string,
   deny = false,
+  proof?: Proof,
 ): Promise<{ name: string; approved: boolean }> {
   const r = await (await api()).request<{ name: string; approved: boolean }>(
     "POST",
     "/v1/device/approve",
-    { user_code: code, ...(deny ? { deny: true } : {}) },
+    { user_code: code, ...(deny ? { deny: true } : await proofBody(proof)) },
   );
   await queryClient.invalidateQueries({ queryKey: ["cloud", "devices"] });
   return r;

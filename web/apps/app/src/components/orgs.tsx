@@ -1276,7 +1276,8 @@ function AccountCard({ org, account: a }: { org: CloudOrg; account: CloudService
     )?.trim();
     if (!name) return;
     try {
-      setShown(await createApiToken(org.id, a.id, name, null));
+      // Raptr Cloud's default expiry (90 days), shown in the list.
+      setShown(await createApiToken(org.id, a.id, name));
     } catch (e) {
       toast.error("Couldn't make a token", message(e));
     }
@@ -1341,7 +1342,9 @@ function AccountCard({ org, account: a }: { org: CloudOrg; account: CloudService
                 {t.name}
                 <span className="text-xs text-muted-foreground">
                   {" "}
-                  · made {when(t.created_at)} · last used {when(t.last_used_at)}
+                  · made {when(t.created_at)}
+                  {t.created_by_name ? ` by ${t.created_by_name}` : ""} · last used{" "}
+                  {when(t.last_used_at)}
                   {t.expires_at ? ` · expires ${when(t.expires_at)}` : ""}
                 </span>
               </span>

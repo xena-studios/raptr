@@ -240,10 +240,13 @@ export class FakeTeams {
     const route = `${method} ${bare}`;
     let m: RegExpExecArray | null;
 
-    // An invite's preview needs no sign-in.
+    // An invite's preview needs no sign-in: `POST /v1/invites/lookup { token }`, or (links
+    // from before tokens left the path) `GET /v1/invites/<token>`.
     m = /^GET \/v1\/invites\/([^/]+)$/.exec(route);
-    if (m) {
-      const inv = this.liveInvite(decodeURIComponent(m[1] as string));
+    if (m || route === "POST /v1/invites/lookup") {
+      const inv = this.liveInvite(
+        m ? decodeURIComponent(m[1] as string) : String(body.token ?? ""),
+      );
       return {
         org: { id: inv.org, name: this.org(inv.org).name },
         role: inv.role,
@@ -271,8 +274,12 @@ export class FakeTeams {
       return this.orgView(org);
     }
     m = /^POST \/v1\/invites\/([^/]+)\/accept$/.exec(route);
-    if (m) {
-      const inv = this.liveInvite(decodeURIComponent(m[1] as string));
+    if (m || route === "POST /v1/invites/accept") {
+      const inv = this.liveInvite(
+        route === "POST /v1/invites/accept"
+          ? String(body.token ?? "")
+          : decodeURIComponent(m?.[1] as string),
+      );
       if (this.roleIn(inv.org))
         throw new CloudError(409, "already_member", "You're already in this organisation.");
       inv.used = true;
@@ -318,14 +325,26 @@ export class FakeTeams {
           '"public_key" must be a P-256 public key (65 bytes, base64url).',
         );
       const id = `apt_${rand()}`;
-      const days = Number(body.expires_in_days ?? 0);
+      // 90 days unless asked otherwise; null: never.
+      const days = body.expires_in_days === undefined ? 90 : body.expires_in_days;
+      if (
+        days !== null &&
+        (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > 3650)
+      )
+        throw new CloudError(
+          400,
+          "bad_request",
+          '"expires_in_days" must be a whole number from 1 to 3650, or null for never.',
+        );
       const created = now();
       const info = {
         id,
-        name: text(body.name ?? "Token", 100),
+        name: text(body.name ?? "API token", 100, "A token's name"),
+        created_by: ME,
+        created_by_name: this.people[ME]?.name ?? null,
         created_at: created,
         last_used_at: null,
-        expires_at: days > 0 ? created + days * 86_400 : null,
+        expires_at: typeof days === "number" ? created + days * 86_400 : null,
       };
       sa.tokens.push(info);
       this.log("api_token_created", { target: id, detail: `${sa.name}: ${info.name}` });
@@ -359,7 +378,7 @@ export class FakeTeams {
       if (verb === "DELETE") {
         this.need(org.id, "owner");
         if (org.personal)
-          throw new CloudError(400, "bad_request", "Your personal organisation stays.");
+          throw new CloudError(403, "forbidden", "Your personal organisation can't be deleted.");
         if (this.machines.all().some((x) => x.org_id === org.id))
           throw new CloudError(409, "org_not_empty", "Move or unlink its machines first.");
         this.orgs = this.orgs.filter((o) => o !== org);
@@ -383,6 +402,7 @@ export class FakeTeams {
           throw new CloudError(409, "last_owner", "An organisation needs at least one owner.");
         target.role = role;
         this.dropInvitesBy(org.id, target.user, role);
+        if (role !== "owner" && role !== "admin") this.dropTokensBy(org.id, target.user);
         this.reconnectAll(org.id);
         this.log("member_role_changed", { user: ME, target: target.user, detail: role });
         return this.membersOf(org.id).find((x) => x.user_id === target.user);
@@ -398,6 +418,7 @@ export class FakeTeams {
           throw new CloudError(409, "last_owner", "An organisation needs at least one owner.");
         this.members = this.members.filter((x) => x !== target);
         this.dropInvitesBy(org.id, target.user, null);
+        this.dropTokensBy(org.id, target.user);
         this.grants = this.grants.filter((g) => !(g.org === org.id && g.user_id === target.user));
         this.reconnectAll(org.id);
         this.log(self ? "member_left" : "member_removed", { target: target.user });
@@ -442,7 +463,7 @@ export class FakeTeams {
         }
         return {
           id: inv.id,
-          url: `https://cloud.raptr.dev/invite/${token}`,
+          url: `https://cloud.raptr.dev/invite#token=${token}`,
           token,
           expires_at: inv.expires_at,
           emailed,
@@ -495,7 +516,7 @@ export class FakeTeams {
         const sa: Account = {
           id: `sva_${rand()}`,
           org: org.id,
-          name: text(body.name, 100),
+          name: text(body.name, 100, "A service account's name"),
           role,
           created_by_name: this.people[ME]?.name ?? null,
           created_at: now(),
@@ -568,6 +589,17 @@ export class FakeTeams {
     return sa;
   }
 
+  /** Revokes the API tokens a member made in an org (they left it, or can't manage tokens
+   *  there any more), as the real Cloud does. */
+  private dropTokensBy(org: string, user: string): void {
+    for (const a of this.accounts.filter((x) => x.org === org)) {
+      const gone = a.tokens.filter((t) => t.created_by === user);
+      if (!gone.length) continue;
+      a.tokens = a.tokens.filter((t) => t.created_by !== user);
+      for (const t of gone) this.log("api_token_revoked", { target: t.id });
+    }
+  }
+
   /** Deletes the invites a member made that their new role (null: gone) can't give. */
   private dropInvitesBy(org: string, user: string, role: OrgRole | null): void {
     if (role === "owner") return;
@@ -585,7 +617,7 @@ export class FakeTeams {
       throw new CloudError(
         404,
         "invalid_invite",
-        "This invite link is wrong, was used already, or has expired.",
+        "That invite isn't valid any more. Ask for a new link.",
       );
     return inv;
   }
@@ -614,8 +646,8 @@ function isP256Point(v: unknown): boolean {
   }
 }
 
-function text(v: unknown, max: number): string {
-  const problem = nameProblem(String(v ?? ""), "A name", max);
+function text(v: unknown, max: number, what = "A name"): string {
+  const problem = nameProblem(String(v ?? ""), what, max);
   if (problem) throw new CloudError(400, "bad_request", problem);
   return String(v).normalize("NFC").trim();
 }

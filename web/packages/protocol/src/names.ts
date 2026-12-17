@@ -8,13 +8,20 @@ const BAD_CHARS =
 const VISIBLE = /[\p{L}\p{N}\p{S}]/u;
 const LOOKS_LIKE_URL = /[a-z][a-z0-9+.-]*:\/\/|[\p{L}\p{N}-]\.[a-z]{2,63}(?![\p{L}\p{N}])/iu;
 
-/** What's wrong with a name, in words ("Your name can't be empty."), or null. */
-export function nameProblem(input: string, what = "Your name", max = 60): string | null {
+/** What's wrong with a name, in words ("Your name can't be empty."), or null. `links`: it
+ *  may read as a domain (a machine's name can be its hostname, `mc.example.net`). */
+export function nameProblem(
+  input: string,
+  what = "Your name",
+  max = 60,
+  opts: { links?: boolean } = {},
+): string | null {
   const name = input.normalize("NFC").trim();
   if (!name) return `${what} can't be empty.`;
   if ([...name].length > max) return `${what} can be at most ${max} characters.`;
   if (BAD_CHARS.test(name)) return `${what} can't contain control or invisible characters.`;
   if (!VISIBLE.test(name)) return `${what} needs at least one letter, digit or symbol.`;
-  if (LOOKS_LIKE_URL.test(name)) return `${what} can't be a web address or a domain.`;
+  if (!opts.links && LOOKS_LIKE_URL.test(name))
+    return `${what} can't be a web address or a domain.`;
   return null;
 }

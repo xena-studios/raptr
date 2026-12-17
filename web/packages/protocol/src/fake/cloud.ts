@@ -330,8 +330,8 @@ export class FakeCloud implements CloudApi {
         "Send the picture as image/webp, image/png or image/jpeg.",
       );
     if (body.size === 0) throw new CloudError(400, "bad_image", "That picture is empty.");
-    if (body.size > 200 * 1024)
-      throw new CloudError(413, "payload_too_large", "That picture is too big (200 KB at most).");
+    if (body.size > 32 * 1024)
+      throw new CloudError(413, "payload_too_large", "That picture is too big (32 KB at most).");
     const bytes = new Uint8Array(await body.arrayBuffer());
     let bin = "";
     for (const b of bytes) bin += String.fromCharCode(b);
@@ -470,10 +470,13 @@ export class FakeCloud implements CloudApi {
         return { ok: true, two_factor: this.twoFactor() };
       case "POST /v1/auth/passkeys": {
         this.signedInOnly();
+        const name = body.name === undefined ? "Passkey" : String(body.name);
+        const problem = nameProblem(name, "A passkey's name", 100);
+        if (problem) throw new CloudError(400, "bad_request", problem);
         const first = !this.twoFactor();
         const added = {
           id: `pk${this.account.passkeys.length + 1}`,
-          name: String(body.name ?? "Passkey"),
+          name: name.normalize("NFC").trim(),
           created_at: now(),
           last_used_at: null,
         };
@@ -591,6 +594,8 @@ export class FakeCloud implements CloudApi {
             ip: "203.0.113.7",
             location: "Lyon, FR",
           };
+        // Approving a desktop with 2FA on takes a fresh check; declining never does.
+        if (!body.deny) this.proved(body);
         this.deviceAnswered = true;
         return { ok: true, name: "Ada's MacBook", approved: !body.deny };
       }
@@ -647,23 +652,36 @@ export class FakeCloud implements CloudApi {
     if (dev) {
       this.signedInOnly();
       const id = dev[1];
+      if (!this.devices.some((d) => d.id === id))
+        throw new CloudError(404, "not_found", "No such device.");
       this.devices = this.devices.filter((d) => d.id !== id);
       if (id === "dev_fakethisbrowser") this.signedIn = false;
       return { ok: true };
     }
-    const del = /^DELETE \/v1\/machines\/([^/]+)$/.exec(route);
-    if (del) {
+    // Renaming and unlinking: a machine Ada can see, as an owner or admin of its org.
+    const own = /^(DELETE|PATCH) \/v1\/machines\/([^/]+)$/.exec(route);
+    if (own) {
       this.signedInOnly();
-      this.machines.delete(del[1] as string);
-      return { ok: true };
-    }
-    const patch = /^PATCH \/v1\/machines\/([^/]+)$/.exec(route);
-    if (patch) {
-      this.signedInOnly();
-      const machine = this.machines.get(patch[1] as string);
-      if (!machine) throw new CloudError(404, "not_found", "No such machine.");
-      machine.info.name = String(body.name ?? machine.info.name);
-      return { ...machine.info };
+      const id = own[2] as string;
+      const seen = this.teams.visibleMachines().find((m) => m.id === id);
+      const machine = this.machines.get(id);
+      if (!seen || !machine) throw new CloudError(404, "not_found", "No such machine.");
+      if (seen.role !== "owner" && seen.role !== "admin")
+        throw new CloudError(
+          403,
+          "forbidden",
+          own[1] === "PATCH" ? "You can't rename this machine." : "You can't unlink this machine.",
+        );
+      if (own[1] === "DELETE") {
+        this.machines.delete(id);
+        return { ok: true };
+      }
+      // A machine's name may be its hostname (it never reaches an email).
+      const name = String(body.name ?? "");
+      const problem = nameProblem(name, "A machine's name", 100, { links: true });
+      if (problem) throw new CloudError(400, "bad_request", problem);
+      machine.info.name = name.normalize("NFC").trim();
+      return { ...seen, name: machine.info.name };
     }
     const tok = /^POST \/v1\/machines\/([^/]+)\/(ticket|token)$/.exec(route);
     if (tok) {

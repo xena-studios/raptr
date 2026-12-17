@@ -1,7 +1,7 @@
 // The web app's own pages (cloud.raptr.dev): its home (the account's machines, or signing
 // in), the sign-in page (and where GitHub, Google, Discord and emailed links come back
 // to, with the second step when 2FA is on), `/pair?code=` (a machine's pairing code, from its QR or link),
-// `/device?code=` (approving a desktop app's sign-in) and `/invite/<token>` (joining
+// `/device?code=` (approving a desktop app's sign-in) and `/invite#token=…` (joining
 // someone's organisation). They work in the desktop app too, where /pair and /device are
 // reached from Settings instead.
 import { isUsable, type OrgRole, toCloudError } from "@raptr/protocol";
@@ -37,7 +37,7 @@ import { message } from "@/lib/errors";
 import { isUp } from "@/lib/format";
 import { MachineProvider, machineFor, useConnection } from "@/lib/machine";
 import { queryClient } from "@/lib/queries";
-import { acceptInvite, previewInvite, ROLE_HELP, ROLE_LABEL } from "@/lib/teams";
+import { acceptInvite, heldInvite, previewInvite, ROLE_HELP, ROLE_LABEL } from "@/lib/teams";
 
 /** A narrow page with a title, for the account pages. */
 function Page({ title, children }: { title: string; children: ReactNode }) {
@@ -438,15 +438,17 @@ export function DevicePage() {
 const BAD_INVITE =
   "This invite link doesn't work any more: it was used, revoked, or it's over 7 days old. Ask whoever sent it for a new one.";
 
-/** `/invite/<token>`: who's inviting you, to which organisation and as what; then signing
- *  in (or making an account) and joining. */
+/** `/invite#token=<token>` (or, from before, `/invite/<token>`): who's inviting you, to
+ *  which organisation and as what; then signing in (or making an account) and joining. */
 export function InvitePage() {
-  const { token } = useParams({ from: "/invite/$token" });
+  const params = useParams({ strict: false }) as { token?: string };
+  const token = params.token ?? heldInvite() ?? "";
   const me = useCloudMe();
   const preview = useQuery(
     {
       queryKey: ["cloud", "invite", token],
       queryFn: () => previewInvite(token),
+      enabled: token !== "",
       retry: false,
       staleTime: Number.POSITIVE_INFINITY,
     },
@@ -486,6 +488,14 @@ export function InvitePage() {
         <Link to="/" className={cn(buttonVariants({ size: "lg" }), "w-full")}>
           Go to your machines
         </Link>
+      </AuthCard>
+    );
+  if (!token)
+    return (
+      <AuthCard title="Join an organisation">
+        <p role="alert" className="text-sm text-pretty">
+          {BAD_INVITE}
+        </p>
       </AuthCard>
     );
   if (preview.isPending)
