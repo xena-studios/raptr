@@ -1,14 +1,15 @@
 Confirm your new email
 
-Confirm ada.new@example.com as the new email for your Raptr Cloud account. Open the link in a browser where you're signed in.
+Confirm ada.new@example.com as the email for your Raptr Cloud account. Open the link in a browser where you're signed in.
 
-Confirm new email:
+Confirm email:
 https://cloud.raptr.dev/signin/email#confirm=AbC_dEf-123
 
 This link works once and expires in 15 minutes.
 
-Your email changes only when you confirm. If you didn't ask for this, ignore this email.
+Your email changes only when you confirm. Didn't ask for this? Ignore this email.
 
 --
-Raptr Cloud · https://raptr.dev · support@raptr.dev
 You got this email because someone asked to make this the email of a Raptr Cloud account.
+Raptr Cloud is run by Xena Studios. Questions? Reply to this email or write to support@raptr.dev.
+https://raptr.dev · Privacy: https://raptr.dev/legal/privacy/

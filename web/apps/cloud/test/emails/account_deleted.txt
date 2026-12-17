@@ -1,11 +1,12 @@
 Your account was deleted
 
-Your Raptr Cloud account was deleted, with its sign-in methods, devices, profile picture and the machines in your personal organisation. You've left your other organisations.
+Your Raptr Cloud account is gone, with its sign-in methods, devices and profile picture, and the machines in your personal organisation. You've left your other organisations.
 
-The Raptr app keeps working on your computers without an account. You can make a new account with this email any time.
+Raptr keeps working on your computers without an account. You can make a new account with this email any time.
 
 If you didn't do this, reply to this email right away.
 
 --
-Raptr Cloud · https://raptr.dev · support@raptr.dev
-You got this email because it was the address of a Raptr Cloud account.
+You got this email because this was the address of a Raptr Cloud account.
+Raptr Cloud is run by Xena Studios. Questions? Reply to this email or write to support@raptr.dev.
+https://raptr.dev · Privacy: https://raptr.dev/legal/privacy/

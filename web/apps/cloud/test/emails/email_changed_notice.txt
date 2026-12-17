@@ -1,9 +1,10 @@
 Your email was changed
 
-The email for your Raptr Cloud account was changed to ada.new@example.com. Sign-in links go there from now on.
+Your Raptr Cloud account's email is now ada.new@example.com. Sign-in links and security notices go there from now on, not here.
 
-If that wasn't you, sign in with a passkey or a connected account, change it back and check your devices, or reply to this email.
+If you didn't make this change, sign in with a passkey or a connected account, change it back and check your devices. Or reply to this email and we'll help.
 
 --
-Raptr Cloud · https://raptr.dev · support@raptr.dev
-You got this email because it was the address of a Raptr Cloud account.
+You got this email because this was the address of a Raptr Cloud account.
+Raptr Cloud is run by Xena Studios. Questions? Reply to this email or write to support@raptr.dev.
+https://raptr.dev · Privacy: https://raptr.dev/legal/privacy/

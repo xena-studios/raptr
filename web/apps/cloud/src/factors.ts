@@ -159,18 +159,23 @@ export function dropRecoveryIfNoFactors(c: Context<AppEnv>, userId: string): D1P
 }
 
 /** Tells the account's email about a change to its ways in (best effort: the change is done
- *  either way, and the address never reaches the log). */
+ *  either way, and the address never reaches the log). Changes that happen together (a
+ *  sign-in that connects a provider and uses a recovery code) go in one email. */
 export async function securityNotice(
   c: Context<AppEnv>,
   userId: string,
-  what: string,
+  what: string | string[],
+  extra: { heading?: string; more?: string } = {},
 ): Promise<void> {
   const user = await c.env.DB.prepare("SELECT email FROM users WHERE id = ?")
     .bind(userId)
     .first<{ email: string }>();
   if (!user) return;
   try {
-    await sendEmail(c.env, securityNoticeEmail({ to: user.email, key: newId("ntc"), what }));
+    await sendEmail(
+      c.env,
+      securityNoticeEmail({ to: user.email, key: newId("ntc"), what, ...extra }),
+    );
   } catch (e) {
     console.error(`security notice: ${e instanceof ApiError ? e.code : "failed"}`);
   }

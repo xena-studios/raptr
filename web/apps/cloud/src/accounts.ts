@@ -175,12 +175,19 @@ export interface PendingIdentity {
   avatar?: string | null;
 }
 
-/** Connects a provider account and tells the account's email. False if it's taken now. */
+/** What a security notice says about connecting a provider account. */
+function connectedWhat(identity: PendingIdentity): string {
+  return `A ${PROVIDER_INFO[identity.provider].label} account${identity.email ? ` (${identity.email})` : ""} was connected`;
+}
+
+/** Connects a provider account and tells the account's email (unless `notify` is false: the
+ *  caller tells it). False if it's taken now. */
 export async function connectIdentity(
   c: Context<AppEnv>,
   userId: string,
   identity: PendingIdentity,
   used: boolean,
+  notify = true,
 ): Promise<boolean> {
   try {
     await c.env.DB.prepare(
@@ -200,11 +207,7 @@ export async function connectIdentity(
     return false;
   }
   await audit(c, { action: "identity_linked", userId, target: identity.provider });
-  await securityNotice(
-    c,
-    userId,
-    `A ${PROVIDER_INFO[identity.provider].label} account${identity.email ? ` (${identity.email})` : ""} was connected`,
-  );
+  if (notify) await securityNotice(c, userId, connectedWhat(identity));
   return true;
 }
 
@@ -225,6 +228,8 @@ export async function finishSignIn(
     skipMfa?: boolean;
     /** A provider account to connect once the sign-in is complete. */
     identity?: PendingIdentity;
+    /** The second step took a recovery code: the account hears about it. */
+    recoveryUsed?: boolean;
   },
 ): Promise<SignInResult> {
   if (!s.orgId && !s.skipMfa) {
@@ -242,8 +247,23 @@ export async function finishSignIn(
       return { mfa: id };
     }
   }
+  // One notice for whatever this sign-in changed or used.
+  const notice: string[] = [];
   // Taken a moment ago (the callback checked): sign in anyway, without connecting it.
-  if (s.identity) await connectIdentity(c, s.userId, s.identity, true);
+  if (s.identity && (await connectIdentity(c, s.userId, s.identity, true, false)))
+    notice.push(connectedWhat(s.identity));
+  if (s.recoveryUsed) notice.push("A recovery code was used to sign in");
+  if (notice.length) {
+    let more: string | undefined;
+    if (s.recoveryUsed) {
+      const left = (await secondFactors(c, s.userId)).recoveryLeft;
+      more = `${left === 0 ? "No recovery codes are" : left === 1 ? "1 recovery code is" : `${left} recovery codes are`} left. You can make new ones in Settings → Sign-in & security.`;
+    }
+    await securityNotice(c, s.userId, notice, {
+      heading: notice.length === 1 && s.recoveryUsed ? "A recovery code was used" : undefined,
+      more,
+    });
+  }
   const deviceId = await webDevice(c, s.userId, s.device);
   await startSession(c, s.userId, deviceId);
   await audit(c, {

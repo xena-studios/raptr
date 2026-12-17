@@ -187,7 +187,7 @@ describe("sign-in methods and the sender", () => {
     const text = lastEmail(email).text;
     expect(text).toContain(`sign in as ${email}`);
     expect(text).toContain("expires in 15 minutes");
-    expect(text).toContain("If you didn't ask for this, ignore this email.");
+    expect(text).toContain("Didn't ask for this? Ignore this email.");
   });
 });
 

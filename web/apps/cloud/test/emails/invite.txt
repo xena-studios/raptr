@@ -9,8 +9,9 @@ https://cloud.raptr.dev/invite/AbC_dEf-123
 
 This invite works once and expires in 7 days.
 
-If you weren't expecting this or don't know who sent it, ignore this email. Nothing happens unless you accept.
+Not expecting this, or don't know who sent it? Ignore this email. Nothing happens unless you accept.
 
 --
-Raptr Cloud · https://raptr.dev · support@raptr.dev
 You got this email because someone invited this address to a team on Raptr Cloud.
+Raptr Cloud is run by Xena Studios. Questions? Reply to this email or write to support@raptr.dev.
+https://raptr.dev · Privacy: https://raptr.dev/legal/privacy/

@@ -1,6 +1,8 @@
-// Draws the social card (public/og.png, 1200×630) and the Apple touch icon
-// (public/apple-touch-icon.png) from the brand marks and the site's own fonts,
-// with no system fonts, so the result is the same on every machine.
+// Draws the social card (public/og.png, 1200×630), the Apple touch icon
+// (public/apple-touch-icon.png) and the images Raptr Cloud's emails load
+// (public/email/: the RAPTR | CLOUD lockup and the XENA mark) from the brand
+// marks and the site's own fonts, with no system fonts, so the result is the
+// same on every machine.
 //
 //   pnpm --filter @raptr/site og
 //
@@ -102,5 +104,65 @@ writeFileSync(
   new Resvg(icon, { fitTo: { mode: "width", value: 180 } }).render().asPng(),
 );
 
+// The emails' images (web/apps/cloud/src/email.ts), at 2x: SVG doesn't show in Gmail or
+// Outlook. The lockup is the app's "RAPTR | CLOUD" (Wordmark with a label), 32px tall,
+// in each theme. The Daylight one has a hairline halo in the page colour: invisible on
+// the page, it keeps the dark letters readable where a client forces its own dark mode
+// (the Gmail apps, Outlook on Windows) and shows this image on a dark page.
+const day = tokens.color.daylight;
+const markSvg = (t, halo) => {
+  const h = 32;
+  const s = h / 46;
+  const stroke = halo
+    ? `stroke="${halo}" stroke-width="2.5" stroke-linejoin="round" paint-order="stroke"`
+    : "";
+  const ruleX = 257 * s + 12;
+  const body = `<g transform="scale(${s})">
+    <path transform="translate(0 -3)" fill-rule="evenodd" fill="${t.accent}" d="${parts.mark}"/>
+    <path transform="translate(113.05 34.11) scale(0.03235)" fill="${t.text}" ${halo ? `stroke="${halo}" stroke-width="${2.5 / s / 0.03235}" stroke-linejoin="round" paint-order="stroke"` : ""} d="${parts.word}"/>
+  </g>
+  <rect x="${ruleX}" y="7" width="1" height="18" fill="${t.rule}"/>
+  <text x="${ruleX + 13}" y="20.4" ${mono} font-size="12" letter-spacing="0.96" fill="${t["text-muted"]}" ${stroke}>CLOUD</text>`;
+  // Measure, then draw it tight with room for the halo, at whole pixels.
+  // (Without the halo, so both themes' images are the same size.)
+  const bare = body.replace(/ stroke="[^"]*"| stroke-[a-z]+="[^"]*"| paint-order="stroke"/g, "");
+  const probe = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="${h}">${bare}</svg>`, { font });
+  const box = probe.getBBox();
+  const pad = 2;
+  const w = Math.ceil(box.x + box.width + pad);
+  return {
+    w,
+    h: h + 2 * pad,
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h + 2 * pad}" viewBox="0 ${-pad} ${w} ${h + 2 * pad}">${body}</svg>`,
+  };
+};
+const emailDir = join(site, "public/email");
+const sizes = {};
+for (const [name, t, halo] of [
+  ["raptr-cloud-light", day, day.bg],
+  ["raptr-cloud-dark", c, null],
+]) {
+  const m = markSvg(t, halo);
+  sizes[name] = `${m.w}x${m.h}`;
+  writeFileSync(
+    join(emailDir, `${name}.png`),
+    new Resvg(m.svg, { font, fitTo: { mode: "zoom", value: 2 } }).render().asPng(),
+  );
+}
+// The XENA mark from the footer row every Xena site ends with (src/components/XenaMark.astro),
+// 12px tall, in one grey that reads on both themes' pages, forced dark modes included.
+const xena = readFileSync(join(site, "src/components/XenaMark.astro"), "utf8").match(/ d="([^"]+)"/)[1];
+const xw = Math.round((606.73 / 100) * 12);
+writeFileSync(
+  join(emailDir, "xena-mark.png"),
+  new Resvg(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${xw}" height="12" viewBox="50 50 606.73 100" preserveAspectRatio="none"><path fill="${day["terminal-dim"]}" d="${xena}"/></svg>`,
+    { fitTo: { mode: "zoom", value: 2 } },
+  )
+    .render()
+    .asPng(),
+);
+sizes["xena-mark"] = `${xw}x12`;
+
 rmSync(fontDir, { recursive: true, force: true });
-console.log("og: wrote public/og.png and public/apple-touch-icon.png");
+console.log("og: wrote public/og.png, public/apple-touch-icon.png and public/email/*.png", sizes);

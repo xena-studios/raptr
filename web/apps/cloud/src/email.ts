@@ -6,12 +6,14 @@
 //
 // Every email is transactional: a plain-text part and HTML, replies to EMAIL_REPLY_TO, a
 // Resend tag for its type, and an Idempotency-Key from the challenge it's for, so a retried
-// request can't send it twice. No unsubscribe link, no images and no tracking.
+// request can't send it twice. No unsubscribe link and no tracking.
 //
-// The HTML is one layout (`renderEmail`): tables and inline styles, so Gmail, Outlook and
-// Apple Mail agree; at most 560px wide; a preheader; light by default, with a dark scheme
-// where the client supports one. Each email below fills it in; test/emails.test.ts renders
-// every one to test/emails/ for review.
+// The HTML is one layout (`renderEmail`) in raptr.dev's and the app's look: tables and
+// inline styles, so Gmail, Outlook and Apple Mail agree; at most 600px wide; a preheader;
+// Daylight inline, the Console where the client honours prefers-color-scheme. It loads only
+// the mark and two fonts from raptr.dev/email (web/apps/site/public/email). Each email below
+// fills it in; test/emails.test.ts renders every one to test/emails/, and
+// `pnpm emails:preview` writes more states to emails-preview/ for review.
 import type { Env } from "./env.ts";
 import { ApiError, hashSecret } from "./util.ts";
 
@@ -123,10 +125,13 @@ export function escapeHtml(s: string): string {
 
 // --- The layout --------------------------------------------------------------------------------
 
-/** Daylight and the Console (@raptr/tokens): the red deepens on light to stay readable. */
+/** Daylight and the Console (@raptr/tokens). Light is written inline, so an email reads
+ *  right where a client drops the <style> block (Gmail, at times); the Console is the dark
+ *  scheme where a client honours prefers-color-scheme (Apple Mail, iOS, Outlook for Mac). */
 const LIGHT = {
   bg: "#F9F6F5",
-  card: "#FFFFFF",
+  raised: "#F4EFEE",
+  sunken: "#EFE9E8",
   rule: "#DED5D4",
   text: "#190F0E",
   muted: "#5F5554",
@@ -135,7 +140,8 @@ const LIGHT = {
 };
 const DARK = {
   bg: "#0F0808",
-  card: "#181110",
+  raised: "#181110",
+  sunken: "#0A0505",
   rule: "#342C2B",
   text: "#F5F0F0",
   muted: "#A39A99",
@@ -144,7 +150,20 @@ const DARK = {
 };
 const FONT =
   "'Hanken Grotesk',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-const MONO = "'JetBrains Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace";
+const MONO = "'JetBrains Mono',ui-monospace,'SF Mono',Menlo,Consolas,'Courier New',monospace";
+
+/** What the emails load, all from raptr.dev (web/apps/site/public/email, drawn by the
+ *  site's `pnpm og`): the "RAPTR | CLOUD" lockup as a 2x PNG in each theme (SVG doesn't
+ *  show in Gmail or Outlook), the XENA mark, and the two fonts for clients that use web
+ *  fonts. Never a per-email URL: nothing here can tell who opened what. */
+const ASSETS = "https://raptr.dev/email";
+export const EMAIL_ASSETS = {
+  lockupLight: `${ASSETS}/raptr-cloud-light.png`,
+  lockupDark: `${ASSETS}/raptr-cloud-dark.png`,
+  xena: `${ASSETS}/xena-mark.png`,
+  sans: `${ASSETS}/hanken-grotesk-latin.woff2`,
+  mono: `${ASSETS}/jetbrains-mono-latin.woff2`,
+};
 
 export interface EmailContent {
   to: string;
@@ -160,7 +179,7 @@ export interface EmailContent {
   action?: { label: string; url: string; expires: string };
   /** After the button: "didn't ask for this", what to do if it wasn't them. */
   note: string;
-  /** Why this address got this email (the footer). */
+  /** Why this address got this email (the footer): "You got this email because …". */
   reason: string;
 }
 
@@ -174,75 +193,120 @@ export function plainLine(s: string): string {
     .trim();
 }
 
+const SUPPORT = "support@raptr.dev";
+const PRIVACY = "https://raptr.dev/legal/privacy/";
+
 /** Renders an email as plain text and HTML, saying the same things. */
 export function renderEmail(input: EmailContent): Email {
   const m = { ...input, subject: plainLine(input.subject) };
-  const footer = "Raptr Cloud · https://raptr.dev · support@raptr.dev";
   const text = [
     m.heading,
     ...m.body,
     ...(m.action ? [`${m.action.label}:\n${m.action.url}`, m.action.expires] : []),
     m.note,
-    `--\n${footer}\n${m.reason}`,
+    [
+      "--",
+      m.reason,
+      `Raptr Cloud is run by Xena Studios. Questions? Reply to this email or write to ${SUPPORT}.`,
+      `https://raptr.dev · Privacy: ${PRIVACY}`,
+    ].join("\n"),
   ].join("\n\n");
 
   const e = escapeHtml;
-  const p = (s: string, cls: string, style: string) =>
-    `<p class="${cls}" style="margin:0 0 16px;${style}">${e(s)}</p>`;
-  const bodyStyle = `font-size:16px;line-height:24px;color:${LIGHT.text}`;
-  const mutedStyle = `font-size:14px;line-height:21px;color:${LIGHT.muted}`;
+  const L = LIGHT;
+  // Mono labels as in the app and on raptr.dev: upper case, tracked out.
+  const label = `font-family:${MONO};text-transform:uppercase;letter-spacing:0.08em`;
+  const para = (s: string) =>
+    `<p class="text" style="margin:0 0 16px;font-size:16px;line-height:26px;color:${L.text};overflow-wrap:anywhere;word-break:break-word">${e(s)}</p>`;
   const action = m.action
-    ? `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:8px 0 24px">
-<tr><td class="btn" bgcolor="${LIGHT.accent}" style="border-radius:6px;background:${LIGHT.accent}">
-<a class="btn-a" href="${e(m.action.url)}" target="_blank" style="display:inline-block;padding:12px 22px;font-family:${FONT};font-size:16px;line-height:20px;font-weight:600;color:${LIGHT.onAccent};text-decoration:none;border-radius:6px">${e(m.action.label)}</a>
+    ? `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:8px 0 32px;border-collapse:separate">
+<tr><td class="btn" bgcolor="${L.accent}" style="border-radius:4px;background:${L.accent};mso-padding-alt:13px 24px">
+<a class="btn-a mono" href="${e(m.action.url)}" target="_blank" style="display:inline-block;padding:13px 24px;${label};font-size:14px;line-height:18px;font-weight:600;color:${L.onAccent};text-decoration:none;border-radius:4px">${e(m.action.label)}</a>
 </td></tr></table>
-${p("Or copy this link into your browser:", "muted", mutedStyle)}
-<p style="margin:-8px 0 16px;font-family:${MONO};font-size:13px;line-height:19px;word-break:break-all"><a class="link" href="${e(m.action.url)}" target="_blank" style="color:${LIGHT.accent};text-decoration:underline">${e(m.action.url)}</a></p>
-${p(m.action.expires, "muted", mutedStyle)}`
+<p class="muted mono" style="margin:0 0 8px;${label};font-size:12px;line-height:16px;color:${L.muted}"><span class="link" style="color:${L.accent}">//</span> Or open this link</p>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-collapse:separate">
+<tr><td class="sunken mono" bgcolor="${L.sunken}" style="background:${L.sunken};border:1px solid ${L.rule};border-radius:4px;padding:12px 14px;font-family:${MONO};font-size:13px;line-height:20px;word-break:break-all;overflow-wrap:anywhere"><a class="link" href="${e(m.action.url)}" target="_blank" style="color:${L.accent};text-decoration:underline">${e(m.action.url)}</a></td></tr>
+</table>
+<p class="muted" style="margin:12px 0 0;font-size:14px;line-height:22px;color:${L.muted}">${e(m.action.expires)}</p>`
     : "";
+  // The lockup: the Daylight one shows; the Console one only where the client says it's
+  // dark (prefers-color-scheme, or Outlook.com's data-ogsc). Where a client forces its own
+  // dark mode without saying so, the Daylight one's halo keeps it readable. Alt text in the
+  // email's own type, for when images are off.
+  const lockup = (src: string) =>
+    `<img src="${src}" width="245" height="36" alt="Raptr Cloud" style="display:block;width:245px;max-width:100%;height:auto;border:0;outline:none;font-family:${FONT};font-size:18px;line-height:36px;font-weight:700;color:${L.text}">`;
+  const year = new Date().getUTCFullYear();
   // Preheader filler keeps clients from pulling body text into the preview.
   const filler = "&#8199;&#65279;&#847; ".repeat(40);
   const html = `<!doctype html>
-<html lang="en">
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="x-apple-disable-message-reformatting">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no,url=no">
 <meta name="color-scheme" content="light dark">
 <meta name="supported-color-schemes" content="light dark">
 <title>${e(m.subject)}</title>
+<!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript>
+<style>body,table,td,p,a,h1,span{font-family:Arial,Helvetica,sans-serif!important}.mono,.mono a{font-family:Consolas,'Courier New',monospace!important}</style><![endif]-->
 <style>
+@media screen{
+@font-face{font-family:'Hanken Grotesk';font-style:normal;font-weight:100 900;font-display:swap;src:url(${EMAIL_ASSETS.sans}) format('woff2')}
+@font-face{font-family:'JetBrains Mono';font-style:normal;font-weight:100 900;font-display:swap;src:url(${EMAIL_ASSETS.mono}) format('woff2')}
+}
 body{margin:0;padding:0;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}
 table{border-collapse:collapse}
+a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}
 @media (prefers-color-scheme:dark){
 .bg{background:${DARK.bg}!important}
-.card{background:${DARK.card}!important;border-color:${DARK.rule}!important}
+.card{background:${DARK.raised}!important;border-color:${DARK.rule}!important}
+.sunken{background:${DARK.sunken}!important;border-color:${DARK.rule}!important}
+.rule{border-color:${DARK.rule}!important}
 .text{color:${DARK.text}!important}
 .muted{color:${DARK.muted}!important}
 .link{color:${DARK.accent}!important}
 .btn{background:${DARK.accent}!important}
 .btn-a{color:${DARK.onAccent}!important}
+.mark-light{display:none!important}
+.mark-dark{display:block!important;max-height:none!important;overflow:visible!important}
 }
-@media (max-width:600px){.pad{padding:24px 20px!important}}
+[data-ogsc] .mark-light{display:none!important}
+[data-ogsc] .mark-dark{display:block!important;max-height:none!important;overflow:visible!important}
+@media (max-width:600px){
+.outer{padding:24px 8px!important}
+.pad{padding:28px 20px 24px!important}
+}
 </style>
 </head>
-<body class="bg" style="margin:0;padding:0;background:${LIGHT.bg}">
+<body class="bg" style="margin:0;padding:0;background:${L.bg};word-spacing:normal">
 <div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all">${e(m.preheader)}${filler}</div>
-<table role="presentation" class="bg" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="${LIGHT.bg}" style="background:${LIGHT.bg}">
-<tr><td align="center" style="padding:32px 12px">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;font-family:${FONT}">
-<tr><td style="padding:0 4px 16px;font-family:${FONT};font-size:18px;line-height:24px;font-weight:700;letter-spacing:-0.01em"><a class="text" href="https://raptr.dev" target="_blank" style="color:${LIGHT.text};text-decoration:none">Raptr<span class="link" style="color:${LIGHT.accent}">.</span></a> <span class="muted" style="font-weight:500;color:${LIGHT.muted}">Cloud</span></td></tr>
-<tr><td class="card pad" bgcolor="${LIGHT.card}" style="background:${LIGHT.card};border:1px solid ${LIGHT.rule};border-radius:10px;padding:32px">
-<h1 class="text" style="margin:0 0 16px;font-family:${FONT};font-size:22px;line-height:30px;font-weight:700;color:${LIGHT.text}">${e(m.heading)}</h1>
-${m.body.map((s) => p(s, "text", bodyStyle)).join("\n")}
+<table role="presentation" class="bg" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="${L.bg}" style="background:${L.bg}">
+<tr><td class="outer" align="center" style="padding:40px 12px">
+<!--[if mso]><table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;border-collapse:separate;font-family:${FONT}">
+<tr><td style="padding:0 2px 22px"><a href="https://raptr.dev" target="_blank" style="text-decoration:none"><div class="mark-light">${lockup(EMAIL_ASSETS.lockupLight)}</div><div class="mark-dark" style="display:none;max-height:0;overflow:hidden;mso-hide:all">${lockup(EMAIL_ASSETS.lockupDark)}</div></a></td></tr>
+<tr><td class="card pad" bgcolor="${L.raised}" style="background:${L.raised};border:1px solid ${L.rule};border-radius:6px;padding:36px 36px 32px">
+<h1 class="text" style="margin:0 0 16px;font-family:${FONT};font-size:24px;line-height:32px;font-weight:700;letter-spacing:-0.02em;color:${L.text}">${e(m.heading)}</h1>
+${m.body.map(para).join("\n")}
 ${action}
-<p class="muted" style="margin:0;${mutedStyle}">${e(m.note)}</p>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:${m.action ? 28 : 12}px">
+<tr><td class="muted rule" style="border-top:1px solid ${L.rule};padding:20px 0 0;font-family:${FONT};font-size:14px;line-height:22px;color:${L.muted}">${e(m.note)}</td></tr>
+</table>
 </td></tr>
-<tr><td class="muted" style="padding:20px 4px 0;font-family:${FONT};font-size:12px;line-height:18px;color:${LIGHT.muted}">
-<a class="muted" href="https://raptr.dev" target="_blank" style="color:${LIGHT.muted};text-decoration:underline">Raptr Cloud</a> · <a class="muted" href="mailto:support@raptr.dev" style="color:${LIGHT.muted};text-decoration:underline">support@raptr.dev</a><br>
-${e(m.reason)}
+<tr><td class="muted" style="padding:24px 4px 0;font-family:${FONT};font-size:13px;line-height:20px;color:${L.muted}">
+<p style="margin:0 0 8px">${e(m.reason)}</p>
+<p style="margin:0 0 16px">Raptr Cloud is run by Xena Studios. Questions? Reply to this email or write to <a class="muted" href="mailto:${SUPPORT}" style="color:${L.muted};text-decoration:underline">${SUPPORT}</a>.</p>
+<p class="mono" style="margin:0;${label};font-size:12px;line-height:18px"><a class="muted" href="https://raptr.dev" target="_blank" style="color:${L.muted};text-decoration:underline">raptr.dev</a> &middot; <a class="muted" href="${PRIVACY}" target="_blank" style="color:${L.muted};text-decoration:underline">Privacy</a></p>
+</td></tr>
+<tr><td style="padding:24px 4px 0">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
+<td style="padding:0 16px 0 0;vertical-align:middle"><img src="${EMAIL_ASSETS.xena}" width="73" height="12" alt="" style="display:block;width:73px;height:12px;border:0;outline:none"></td>
+<td class="muted mono" style="vertical-align:middle;${label};font-size:12px;line-height:12px;color:${L.muted}">&copy; ${year} Xena Studios</td>
+</tr></table>
 </td></tr>
 </table>
+<!--[if mso]></td></tr></table><![endif]-->
 </td></tr>
 </table>
 </body>
@@ -255,6 +319,8 @@ ${e(m.reason)}
 
 const LINK_EXPIRES = "This link works once and expires in 15 minutes.";
 const BECAUSE_ACCOUNT = "You got this email because it's the address of a Raptr Cloud account.";
+const BECAUSE_WAS_ACCOUNT =
+  "You got this email because this was the address of a Raptr Cloud account.";
 
 export function signInEmail(a: { to: string; key: string; url: string }): Email {
   return renderEmail({
@@ -264,9 +330,9 @@ export function signInEmail(a: { to: string; key: string; url: string }): Email 
     subject: "Sign in to Raptr Cloud",
     preheader: "Your sign-in link. It works once, for 15 minutes.",
     heading: "Sign in to Raptr Cloud",
-    body: [`Use this link to sign in as ${a.to}. If you don't have an account yet, it makes one.`],
-    action: { label: "Sign in to Raptr Cloud", url: a.url, expires: LINK_EXPIRES },
-    note: "If you didn't ask for this, ignore this email. Nobody can sign in without the link.",
+    body: [`Use this link to sign in as ${a.to}. New here? Signing in makes your account.`],
+    action: { label: "Sign in", url: a.url, expires: LINK_EXPIRES },
+    note: "Didn't ask for this? Ignore this email. Nobody can sign in without the link.",
     reason: "You got this email because someone asked to sign in to Raptr Cloud with this address.",
   });
 }
@@ -277,13 +343,13 @@ export function emailChangeEmail(a: { to: string; key: string; url: string }): E
     key: a.key,
     type: "email_change",
     subject: "Confirm your new email for Raptr Cloud",
-    preheader: "Confirm this address for your Raptr Cloud account.",
+    preheader: "Confirm this address for your Raptr Cloud account. The link works for 15 minutes.",
     heading: "Confirm your new email",
     body: [
-      `Confirm ${a.to} as the new email for your Raptr Cloud account. Open the link in a browser where you're signed in.`,
+      `Confirm ${a.to} as the email for your Raptr Cloud account. Open the link in a browser where you're signed in.`,
     ],
-    action: { label: "Confirm new email", url: a.url, expires: LINK_EXPIRES },
-    note: "Your email changes only when you confirm. If you didn't ask for this, ignore this email.",
+    action: { label: "Confirm email", url: a.url, expires: LINK_EXPIRES },
+    note: "Your email changes only when you confirm. Didn't ask for this? Ignore this email.",
     reason:
       "You got this email because someone asked to make this the email of a Raptr Cloud account.",
   });
@@ -298,24 +364,32 @@ export function emailChangedNotice(a: { to: string; key: string; newEmail: strin
     preheader: `Sign-in links go to ${a.newEmail} from now on.`,
     heading: "Your email was changed",
     body: [
-      `The email for your Raptr Cloud account was changed to ${a.newEmail}. Sign-in links go there from now on.`,
+      `Your Raptr Cloud account's email is now ${a.newEmail}. Sign-in links and security notices go there from now on, not here.`,
     ],
-    note: "If that wasn't you, sign in with a passkey or a connected account, change it back and check your devices, or reply to this email.",
-    reason: "You got this email because it was the address of a Raptr Cloud account.",
+    note: "If you didn't make this change, sign in with a passkey or a connected account, change it back and check your devices. Or reply to this email and we'll help.",
+    reason: BECAUSE_WAS_ACCOUNT,
   });
 }
 
-/** `what` is a sentence without its full stop: "A passkey ("Laptop") was added". */
-export function securityNoticeEmail(a: { to: string; key: string; what: string }): Email {
+/** Tells the account about changes to its ways in. Each of `what` is a sentence without
+ *  its full stop: "A passkey ("Laptop") was added". `more` follows them. */
+export function securityNoticeEmail(a: {
+  to: string;
+  key: string;
+  what: string | string[];
+  heading?: string;
+  more?: string;
+}): Email {
+  const what = (Array.isArray(a.what) ? a.what : [a.what]).map(plainLine);
   return renderEmail({
     to: a.to,
     key: a.key,
     type: "security_notice",
-    subject: "Security change on your Raptr Cloud account",
-    preheader: `${a.what}.`,
-    heading: "A change to how you sign in",
-    body: [`${a.what} on your Raptr Cloud account.`],
-    note: "If this was you, there's nothing to do. If it wasn't, sign in, check Settings → Account → Sign-in and security and your devices, or reply to this email.",
+    subject: "Security notice for your Raptr Cloud account",
+    preheader: `${what[0]}.`,
+    heading: a.heading ?? "A change to how you sign in",
+    body: [...what.map((w) => `${w}.`), ...(a.more ? [a.more] : [])],
+    note: "If this was you, there's nothing to do. If it wasn't, sign in and check Settings → Sign-in & security and Settings → Devices, or reply to this email.",
     reason: `${BECAUSE_ACCOUNT} We email it about every change to how you sign in.`,
   });
 }
@@ -342,7 +416,7 @@ export function inviteEmail(a: {
       "Open the invite to see it, then sign in or make an account with this email to join.",
     ],
     action: { label: "Open the invite", url: a.url, expires: a.expires },
-    note: "If you weren't expecting this or don't know who sent it, ignore this email. Nothing happens unless you accept.",
+    note: "Not expecting this, or don't know who sent it? Ignore this email. Nothing happens unless you accept.",
     reason: "You got this email because someone invited this address to a team on Raptr Cloud.",
   });
 }
@@ -356,10 +430,10 @@ export function accountDeletedEmail(a: { to: string; key: string }): Email {
     preheader: "Your account, its devices and its personal machines are gone.",
     heading: "Your account was deleted",
     body: [
-      "Your Raptr Cloud account was deleted, with its sign-in methods, devices, profile picture and the machines in your personal organisation. You've left your other organisations.",
-      "The Raptr app keeps working on your computers without an account. You can make a new account with this email any time.",
+      "Your Raptr Cloud account is gone, with its sign-in methods, devices and profile picture, and the machines in your personal organisation. You've left your other organisations.",
+      "Raptr keeps working on your computers without an account. You can make a new account with this email any time.",
     ],
     note: "If you didn't do this, reply to this email right away.",
-    reason: "You got this email because it was the address of a Raptr Cloud account.",
+    reason: BECAUSE_WAS_ACCOUNT,
   });
 }
