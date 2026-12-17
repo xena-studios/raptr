@@ -400,14 +400,17 @@ async fn install_new(
     to: &str,
     installer: Installer,
 ) -> std::result::Result<(), Fail> {
-    {
+    // Installing and the way to cancel it are set together: a Stop or Kill from now on
+    // always reaches the install, even before its task exists.
+    let registration = {
         let mut servers = lock(&inner.servers);
         let entry = servers
             .get_mut(id)
             .ok_or_else(|| Fail::Broken("The server was deleted.".into()))?;
         entry.state = ServerState::Installing;
         entry.last_error = None;
-    }
+        super::state::claim_install_of(entry).expect("it's installing")
+    };
     inner.emit_state(id);
     inner
         .modify_config(id, |config| {
@@ -422,7 +425,7 @@ async fn install_new(
     let task = {
         let rt = inner.rt.clone();
         let (inner, id, to) = (inner.clone(), id.to_string(), to.to_string());
-        rt.spawn(async move {
+        let work = async move {
             match installer {
                 Installer::Download => install(&inner, &id, &Default::default()).await,
                 Installer::Custom(change) => {
@@ -436,23 +439,22 @@ async fn install_new(
                     Ok(())
                 }
             }
-        })
+        };
+        // Cancelled before it started: it never runs.
+        rt.spawn(futures_util::future::Abortable::new(work, registration))
     };
-    if let Some(entry) = lock(&inner.servers).get_mut(id) {
-        entry.install_task = Some(task.abort_handle());
-    }
     let result = task.await;
     if let Some(entry) = lock(&inner.servers).get_mut(id) {
         entry.install_task = None;
     }
     match result {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(e)) => {
+        Ok(Ok(Ok(()))) => Ok(()),
+        Ok(Ok(Err(e))) => {
             inner.set_state(id, ServerState::InstallFailed, Some(e.to_string()));
             Err(Fail::Broken(format!("Couldn't install it: {e}")))
         }
         // Stop or Kill cancelled the install.
-        Err(_) => Err(Fail::Cancelled),
+        Ok(Err(futures_util::future::Aborted)) | Err(_) => Err(Fail::Cancelled),
     }
 }
 
