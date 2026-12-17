@@ -55,7 +55,9 @@ export function AppShell() {
   const bare = webBuild && !me;
   const online = useOnline();
   useRetryWhenOnline();
-  const pathname = useRouterState({ select: (st) => st.location.pathname });
+  const signedOutPage = useRouterState({
+    select: (st) => st.matches.some((m) => m.staticData.signedOut),
+  });
   // The screens a click away, fetched while the app is idle (not for the web app's
   // sign-in screens: someone signing in needs none of them yet).
   useEffect(() => {
@@ -79,7 +81,7 @@ export function AppShell() {
   // ended) on a screen that needs an account, whose address stays for after signing in.
   let screen = <Outlet />;
   if (webBuild && me === undefined && !online) screen = <OfflineScreen />;
-  else if (webBuild && me === null && !PUBLIC.test(pathname)) screen = <SignInScreen />;
+  else if (webBuild && me === null && !signedOutPage) screen = <SignInScreen />;
 
   return (
     <div className="relative flex h-full pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
@@ -137,9 +139,6 @@ export function AppShell() {
     </div>
   );
 }
-
-/** The web app's pages that work signed out (they ask to sign in themselves). */
-const PUBLIC = /^\/(signin(\/email)?|pair|device|invite\/[^/]+)?\/?$/;
 
 /** A bug in the sidebar stays there: the screen beside it keeps working. */
 function SidebarBoundary({ drawer = false }: { drawer?: boolean }) {

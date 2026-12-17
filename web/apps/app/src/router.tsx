@@ -43,6 +43,7 @@ const home = createRoute({
   path: "/",
   // The web app has no servers of its own: its home is the account's machines.
   component: webBuild ? WebHome : Home,
+  staticData: { signedOut: true },
 });
 
 // Raptr Cloud's pages: signing in, a machine's pairing code, a desktop's sign-in code.
@@ -64,6 +65,7 @@ const signIn = createRoute({
   getParentRoute: () => root,
   path: "/signin",
   component: SignInPage,
+  staticData: { signedOut: true },
   validateSearch: (search: Record<string, unknown>): SignInSearch => {
     const out: SignInSearch = {};
     if (search.done !== undefined) out.done = true;
@@ -78,17 +80,20 @@ const emailLink = createRoute({
   getParentRoute: () => root,
   path: "/signin/email",
   component: EmailLinkPage,
+  staticData: { signedOut: true },
 });
 const pair = createRoute({
   getParentRoute: () => root,
   path: "/pair",
   component: PairPage,
+  staticData: { signedOut: true },
   validateSearch: codeSearch,
 });
 const device = createRoute({
   getParentRoute: () => root,
   path: "/device",
   component: DevicePage,
+  staticData: { signedOut: true },
   validateSearch: codeSearch,
 });
 
@@ -98,11 +103,13 @@ const invite = createRoute({
   getParentRoute: () => root,
   path: "/invite",
   component: InvitePage,
+  staticData: { signedOut: true },
 });
 const inviteByPath = createRoute({
   getParentRoute: () => root,
   path: "/invite/$token",
   component: InvitePage,
+  staticData: { signedOut: true },
 });
 
 /** The web app has no engine of its own: this computer's screens (its servers and
@@ -318,5 +325,10 @@ export const router = createRouter({
 declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router;
+  }
+  interface StaticDataRouteOption {
+    /** The web app shows it signed out (it asks to sign in itself, if it needs to). Any
+     *  other screen is the sign-in screen until someone is (components/app-shell.tsx). */
+    signedOut?: boolean;
   }
 }
