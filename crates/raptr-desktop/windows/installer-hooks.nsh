@@ -9,6 +9,17 @@
 ; PowerShell reads the folder from an environment variable, so no path is ever quoted
 ; into the command. Win32_Process has every process's full path, also from this 32-bit
 ; installer.
+;
+; Uninstalling (not updating, which runs this uninstaller with /UPDATE): once the app is
+; closed, `raptr.exe uninstall --installer` takes out what points at the app's files and
+; would break without them: opening at login (the Run key, also its StartupApproved
+; entry) and Raptr's entry in the AI tools' MCP settings. The app's "Remove Raptr from
+; this computer…" did this already if it was used; then there's nothing left to do.
+;
+; The data folder (%LOCALAPPDATA%\Xena Studios\Raptr: servers, backups, settings) is
+; never deleted here. Tauri's "Delete the application data" box (Tauri 2.13) removes
+; $APPDATA\dev.raptr.desktop and $LOCALAPPDATA\dev.raptr.desktop: the web view's data,
+; not Raptr's. Afterwards the uninstaller says where the servers still are.
 
 !macro RAPTR_STOP_SIDECARS
   Push $0
@@ -24,4 +35,24 @@
 
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro RAPTR_STOP_SIDECARS
+  ${If} $UpdateMode <> 1
+    ; Closed first (Tauri asks again below, finding it closed), so the clean-up isn't
+    ; done for an uninstall that's then cancelled.
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+    ${If} ${FileExists} "$INSTDIR\raptr.exe"
+      Push $0
+      nsExec::Exec `"$INSTDIR\raptr.exe" uninstall --installer`
+      Pop $0 ; the exit code: nothing to do if it failed, the entries point at a missing program
+      Pop $0
+    ${EndIf}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${PRODUCTNAME}"
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+  ${AndIf} $PassiveMode <> 1
+  ${AndIf} ${FileExists} "$LOCALAPPDATA\Xena Studios\Raptr\*.*"
+    MessageBox MB_OK|MB_ICONINFORMATION "Your servers, backups and settings are still in $LOCALAPPDATA\Xena Studios\Raptr. Delete that folder to remove them too." /SD IDOK
+  ${EndIf}
 !macroend

@@ -92,7 +92,7 @@ export default defineConfig({
         { label: "Other machines", items: ["docs/other-machines", "docs/raptr-cloud", "docs/teams"] },
         { label: "AI tools", items: ["docs/ai-tools"] },
         { label: "Command line", items: ["docs/cli", "docs/headless"] },
-        { label: "Help", items: ["docs/troubleshooting", "docs/updates", "docs/faq"] },
+        { label: "Help", items: ["docs/troubleshooting", "docs/updates", "docs/uninstall", "docs/faq"] },
       ],
     }),
   ],

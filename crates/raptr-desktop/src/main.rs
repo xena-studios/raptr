@@ -121,6 +121,7 @@ fn main() {
             cloud::cloud_sign_out,
             updater::app_update_check,
             updater::app_update_install,
+            app_quit,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -211,9 +212,49 @@ fn main() {
             }
             raptr_core::crash::clean_exit();
             flush_log();
+            finish_uninstall(app.state::<Engine>().core.paths());
         }
         _ => {}
     });
+}
+
+/// Quits the app as its menu does (asking first while servers run). The window's way
+/// out after "Remove Raptr from this computer…".
+#[tauri::command]
+fn app_quit(app: AppHandle) {
+    quit(&app);
+}
+
+/// After "Remove Raptr from this computer…", once everything has stopped: the data
+/// folder (when it was to go) and the web view's data, which this process had open.
+/// Windows won't delete files a process still has open, so there `raptr uninstall
+/// --finish` does it after this process has gone.
+fn finish_uninstall(paths: &Paths) {
+    use raptr_core::integrations::uninstall;
+    #[cfg(windows)]
+    if let Some(delete_data) = uninstall::pending() {
+        let raptr = raptr_core::integrations::ai_tools::raptr_binary();
+        if raptr.is_absolute() && raptr.is_file() {
+            let mut command = std::process::Command::new(raptr);
+            command.args(["uninstall", "--finish"]);
+            if delete_data {
+                command.arg("--purge");
+            }
+            command.env(raptr_core::storage::paths::HOME_VAR, paths.root());
+            {
+                use std::os::windows::process::CommandExt as _;
+                const DETACHED_PROCESS: u32 = 0x0000_0008;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                command.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
+            }
+            if command.spawn().is_ok() {
+                uninstall::forget_pending();
+                return;
+            }
+        }
+    }
+    let _ = paths;
+    uninstall::finish_pending();
 }
 
 /// What to say when `raptr serve` (often the service install.sh sets up) already owns the

@@ -130,7 +130,7 @@ pub async fn docker_status() -> DockerStatus {
     }
 }
 
-fn engine_installed() -> bool {
+pub(crate) fn engine_installed() -> bool {
     let env = engine::Env::system();
     if engine::candidates(&env)
         .iter()

@@ -775,6 +775,9 @@ pub(super) async fn dispatch(
             super::machines::dispatch(ctx, m, params).await
         }
         m if super::link::METHODS.contains(&m) => super::link::dispatch(ctx, m, params).await,
+        m if super::uninstall::METHODS.contains(&m) => {
+            super::uninstall::dispatch(ctx, m, params).await
+        }
         _ => Err(RpcError::new(
             RpcError::NO_METHOD,
             format!(

@@ -11060,6 +11060,312 @@
         "type": "object"
       }
     },
+    "uninstall_plan": {
+      "description": "What removing Raptr from this computer takes away: the service, opening at login, Raptr in AI tools, the raptr command, the Raptr Cloud link and sign-in, and (only if asked) the data folder, the servers folder and Raptr's containers.",
+      "readOnly": true,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": true,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "remove",
+          "data",
+          "data_bytes",
+          "app"
+        ],
+        "properties": {
+          "remove": {
+            "description": "Removed either way.",
+            "type": "array",
+            "items": {
+              "description": "One thing Raptr put on this computer.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "oneOf": [
+                    {
+                      "description": "Running servers, stopped first.",
+                      "type": "string",
+                      "const": "servers"
+                    },
+                    {
+                      "description": "This machine's link to Raptr Cloud.",
+                      "type": "string",
+                      "const": "cloud"
+                    },
+                    {
+                      "description": "This computer signed in to Raptr Cloud.",
+                      "type": "string",
+                      "const": "device"
+                    },
+                    {
+                      "description": "The `raptr serve` service install.sh set up.",
+                      "type": "string",
+                      "const": "service"
+                    },
+                    {
+                      "description": "Opening at login.",
+                      "type": "string",
+                      "const": "login_item"
+                    },
+                    {
+                      "description": "Raptr in an AI tool's MCP settings.",
+                      "type": "string",
+                      "const": "ai_tool"
+                    },
+                    {
+                      "description": "The `raptr` command, or a link to it.",
+                      "type": "string",
+                      "const": "command"
+                    },
+                    {
+                      "description": "The app's window data and caches.",
+                      "type": "string",
+                      "const": "app_data"
+                    },
+                    {
+                      "description": "The data folder: settings, keys, logs and (usually) servers and backups.",
+                      "type": "string",
+                      "const": "data_folder"
+                    },
+                    {
+                      "description": "The folder servers and backups were moved to (Settings → Storage).",
+                      "type": "string",
+                      "const": "servers_folder"
+                    },
+                    {
+                      "description": "Raptr's containers, volumes and networks (databases, servers) and its images.",
+                      "type": "string",
+                      "const": "containers"
+                    }
+                  ]
+                },
+                "what": {
+                  "description": "What it is, in a few words.",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Its file or folder, when it has one.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "bytes": {
+                  "description": "A folder's size, in bytes.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "kind",
+                "what",
+                "path",
+                "bytes"
+              ]
+            }
+          },
+          "data": {
+            "description": "Removed only with delete_data: servers, backups, settings, databases.",
+            "type": "array",
+            "items": {
+              "description": "One thing Raptr put on this computer.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "oneOf": [
+                    {
+                      "description": "Running servers, stopped first.",
+                      "type": "string",
+                      "const": "servers"
+                    },
+                    {
+                      "description": "This machine's link to Raptr Cloud.",
+                      "type": "string",
+                      "const": "cloud"
+                    },
+                    {
+                      "description": "This computer signed in to Raptr Cloud.",
+                      "type": "string",
+                      "const": "device"
+                    },
+                    {
+                      "description": "The `raptr serve` service install.sh set up.",
+                      "type": "string",
+                      "const": "service"
+                    },
+                    {
+                      "description": "Opening at login.",
+                      "type": "string",
+                      "const": "login_item"
+                    },
+                    {
+                      "description": "Raptr in an AI tool's MCP settings.",
+                      "type": "string",
+                      "const": "ai_tool"
+                    },
+                    {
+                      "description": "The `raptr` command, or a link to it.",
+                      "type": "string",
+                      "const": "command"
+                    },
+                    {
+                      "description": "The app's window data and caches.",
+                      "type": "string",
+                      "const": "app_data"
+                    },
+                    {
+                      "description": "The data folder: settings, keys, logs and (usually) servers and backups.",
+                      "type": "string",
+                      "const": "data_folder"
+                    },
+                    {
+                      "description": "The folder servers and backups were moved to (Settings → Storage).",
+                      "type": "string",
+                      "const": "servers_folder"
+                    },
+                    {
+                      "description": "Raptr's containers, volumes and networks (databases, servers) and its images.",
+                      "type": "string",
+                      "const": "containers"
+                    }
+                  ]
+                },
+                "what": {
+                  "description": "What it is, in a few words.",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "Its file or folder, when it has one.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "bytes": {
+                  "description": "A folder's size, in bytes.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "kind",
+                "what",
+                "path",
+                "bytes"
+              ]
+            }
+          },
+          "data_bytes": {
+            "description": "What the data folder and the servers folder take on disk, in bytes.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "app": {
+            "description": "How to delete the app itself afterwards, on this computer.",
+            "type": "string"
+          }
+        },
+        "description": "What removing Raptr from this computer takes away (Settings → About).",
+        "type": "object"
+      }
+    },
+    "uninstall": {
+      "description": "Remove Raptr from this computer: stops the servers, unlinks from Raptr Cloud and takes away what uninstall_plan lists. The data stays unless delete_data is true. The app quits afterwards; the person deletes the app itself.",
+      "readOnly": false,
+      "destructive": true,
+      "permission": "admin",
+      "localOnly": true,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "delete_data": {
+            "description": "Also delete the data folder, the servers folder (servers, backups, settings) and\nRaptr's database containers and volumes. Off: they stay.",
+            "type": "boolean",
+            "default": false
+          },
+          "confirm": {
+            "description": "Must be true. Ask the user first.",
+            "type": "boolean",
+            "default": false,
+            "const": true
+          }
+        },
+        "description": "Remove Raptr from this computer.",
+        "type": "object"
+      },
+      "result": {
+        "required": [
+          "steps",
+          "kept",
+          "notes",
+          "app"
+        ],
+        "properties": {
+          "steps": {
+            "description": "Each thing done, in order.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "what": {
+                  "type": "string"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "error": {
+                  "description": "Why it didn't work.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "what",
+                "ok",
+                "error"
+              ]
+            }
+          },
+          "kept": {
+            "description": "Folders left in place (the data, unless it was deleted).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notes": {
+            "description": "What's left to do by hand.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "app": {
+            "description": "How to delete the app itself.",
+            "type": "string"
+          }
+        },
+        "description": "What removing Raptr did.",
+        "type": "object"
+      }
+    },
     "players_list": {
       "description": "A Minecraft server's players: who's online, whether the whitelist is on, and the whitelist, operators and bans (Bedrock: the allowlist).",
       "readOnly": true,

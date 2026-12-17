@@ -202,27 +202,7 @@ pub fn save(paths: &Paths, settings: &AppSettings) -> Result<()> {
 /// Registers (or removes) Raptr as a login item for this user. It starts the desktop app
 /// in the background (the menu bar), or `raptr serve` when there's no desktop app.
 pub fn set_open_at_login(on: bool) -> Result<()> {
-    let (program, args) = login_command()?;
-    let program = program.to_string_lossy().into_owned();
-    // Linux's `Exec=` line and Windows' Run key are command lines: quote spaces
-    // ("C:\Program Files\…"). macOS takes the path as a single argument.
-    #[cfg(not(target_os = "macos"))]
-    let program = if program.contains(' ') {
-        format!("\"{program}\"")
-    } else {
-        program
-    };
-    let launcher = auto_launch::AutoLaunchBuilder::new()
-        .set_app_name("Raptr")
-        .set_app_path(&program)
-        .set_args(&args)
-        // A launch agent runs a program, not a .app folder; naming the bundle shows the
-        // item as Raptr's in System Settings → Login Items, and Aqua keeps it out of SSH.
-        .set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent)
-        .set_bundle_identifiers(&["dev.raptr.desktop"])
-        .set_agent_extra_config("<key>LimitLoadToSessionType</key>\n  <string>Aqua</string>")
-        .build()
-        .map_err(|e| Error::Other(format!("couldn't set up opening at login: {e}")))?;
+    let launcher = login_launcher()?;
     let result = if on {
         launcher.enable()
     } else {
@@ -236,6 +216,37 @@ pub fn set_open_at_login(on: bool) -> Result<()> {
             "couldn't change opening at login: {e}"
         ))),
     }
+}
+
+/// Whether Raptr is registered to open at login (whatever the setting says).
+pub fn open_at_login_registered() -> bool {
+    login_launcher()
+        .and_then(|l| l.is_enabled().map_err(|e| Error::Other(e.to_string())))
+        .unwrap_or(false)
+}
+
+fn login_launcher() -> Result<auto_launch::AutoLaunch> {
+    let (program, args) = login_command()?;
+    let program = program.to_string_lossy().into_owned();
+    // Linux's `Exec=` line and Windows' Run key are command lines: quote spaces
+    // ("C:\Program Files\…"). macOS takes the path as a single argument.
+    #[cfg(not(target_os = "macos"))]
+    let program = if program.contains(' ') {
+        format!("\"{program}\"")
+    } else {
+        program
+    };
+    auto_launch::AutoLaunchBuilder::new()
+        .set_app_name("Raptr")
+        .set_app_path(&program)
+        .set_args(&args)
+        // A launch agent runs a program, not a .app folder; naming the bundle shows the
+        // item as Raptr's in System Settings → Login Items, and Aqua keeps it out of SSH.
+        .set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent)
+        .set_bundle_identifiers(&["dev.raptr.desktop"])
+        .set_agent_extra_config("<key>LimitLoadToSessionType</key>\n  <string>Aqua</string>")
+        .build()
+        .map_err(|e| Error::Other(format!("couldn't set up opening at login: {e}")))
 }
 
 /// What runs at login: the desktop app (this process, or an installed one) with

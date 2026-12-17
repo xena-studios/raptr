@@ -15,6 +15,12 @@ use super::tools::{self, Detected, home};
 use crate::protocol::ToolGroup;
 use crate::{Error, Result};
 
+mod remove;
+pub use remove::{
+    EntryFile, EntryFormat, Removal, entry_files, remove_entry, remove_json_entry,
+    remove_toml_entry, unregister_claude,
+};
+
 /// The name of our entry in every tool's config.
 pub const NAME: &str = "raptr";
 
@@ -207,33 +213,79 @@ fn env_dir(var: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The OS's per-user config folder (`~/Library/Application Support`, `%APPDATA%`,
-/// `~/.config`).
-fn config_dir() -> Option<PathBuf> {
-    if cfg!(target_os = "macos") {
-        home().map(|h| h.join("Library/Application Support"))
-    } else if cfg!(windows) {
-        env_dir("APPDATA")
-    } else {
-        env_dir("XDG_CONFIG_HOME").or_else(|| home().map(|h| h.join(".config")))
-    }
+/// Where the AI tools keep their settings on this computer.
+#[derive(Debug, Clone)]
+pub struct ToolDirs {
+    pub home: PathBuf,
+    /// `$CODEX_HOME`, or `~/.codex`.
+    pub codex_home: PathBuf,
+    /// `$COPILOT_HOME`, or `~/.copilot` (VS Code's Copilot).
+    pub copilot_home: PathBuf,
+    /// The OS's per-user config folder (`~/Library/Application Support`, `%APPDATA%`,
+    /// `~/.config`).
+    pub config_dir: Option<PathBuf>,
+    /// Zed's `settings.json`.
+    pub zed_settings: Option<PathBuf>,
 }
 
-fn zed_settings() -> Option<PathBuf> {
-    if cfg!(windows) {
-        env_dir("APPDATA").map(|d| d.join("Zed/settings.json"))
-    } else {
-        // Zed uses ~/.config/zed on macOS too.
-        env_dir("XDG_CONFIG_HOME")
-            .filter(|_| cfg!(target_os = "linux"))
-            .or_else(|| home().map(|h| h.join(".config")))
-            .map(|d| d.join("zed/settings.json"))
+impl ToolDirs {
+    /// This user's, from the environment.
+    pub fn system() -> Self {
+        let home = home().unwrap_or_default();
+        let config_dir = if cfg!(target_os = "macos") {
+            Some(home.join("Library/Application Support"))
+        } else if cfg!(windows) {
+            env_dir("APPDATA")
+        } else {
+            env_dir("XDG_CONFIG_HOME").or_else(|| Some(home.join(".config")))
+        };
+        let zed_settings = if cfg!(windows) {
+            env_dir("APPDATA").map(|d| d.join("Zed/settings.json"))
+        } else {
+            // Zed uses ~/.config/zed on macOS too.
+            env_dir("XDG_CONFIG_HOME")
+                .filter(|_| cfg!(target_os = "linux"))
+                .or_else(|| Some(home.join(".config")))
+                .map(|d| d.join("zed/settings.json"))
+        };
+        ToolDirs {
+            codex_home: env_dir("CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
+            copilot_home: env_dir("COPILOT_HOME").unwrap_or_else(|| home.join(".copilot")),
+            config_dir,
+            zed_settings,
+            home,
+        }
     }
-}
 
-/// VS Code's profile `mcp.json` (written by `code --add-mcp`; older setups).
-fn vscode_profile_mcp() -> Option<PathBuf> {
-    config_dir().map(|d| d.join("Code/User/mcp.json"))
+    /// Everything under `home`, laid out as on this OS, ignoring the environment (tests).
+    pub fn under(home: &Path) -> Self {
+        let config_dir = if cfg!(target_os = "macos") {
+            home.join("Library/Application Support")
+        } else if cfg!(windows) {
+            home.join("AppData/Roaming")
+        } else {
+            home.join(".config")
+        };
+        let zed_settings = if cfg!(windows) {
+            config_dir.join("Zed/settings.json")
+        } else {
+            home.join(".config/zed/settings.json")
+        };
+        ToolDirs {
+            home: home.to_path_buf(),
+            codex_home: home.join(".codex"),
+            copilot_home: home.join(".copilot"),
+            config_dir: Some(config_dir),
+            zed_settings: Some(zed_settings),
+        }
+    }
+
+    /// VS Code's profile `mcp.json` (written by `code --add-mcp`; older setups).
+    fn vscode_profile_mcp(&self) -> Option<PathBuf> {
+        self.config_dir
+            .as_ref()
+            .map(|d| d.join("Code/User/mcp.json"))
+    }
 }
 
 /// The entry for a JSON config.
@@ -293,11 +345,11 @@ fn read_for_edit(path: &Path) -> Result<Option<String>> {
 /// ([`mcp_args`]). Reads a few small files and looks for commands: call it off the UI
 /// thread.
 pub fn statuses(found: &Detected, app: &Path, args: &[String]) -> Vec<AiTool> {
-    let home = home().unwrap_or_default();
+    let dirs = ToolDirs::system();
+    let home = &dirs.home;
     let probe = tools::Probe::system();
     let editor = |id: &str| found.editors.iter().any(|e| e.id == id);
-    let codex_home = env_dir("CODEX_HOME").unwrap_or_else(|| home.join(".codex"));
-    let copilot_home = env_dir("COPILOT_HOME").unwrap_or_else(|| home.join(".copilot"));
+    let (codex_home, copilot_home) = (&dirs.codex_home, &dirs.copilot_home);
 
     // Each tool's `raptr` entry's arguments, if it has one.
     let claude_registered =
@@ -329,7 +381,7 @@ pub fn statuses(found: &Detected, app: &Path, args: &[String]) -> Vec<AiTool> {
             json("mcpServers", true),
             Some(copilot_home.join("mcp-config.json")),
             editor("vscode") || copilot_home.is_dir(),
-            vscode_profile_mcp()
+            dirs.vscode_profile_mcp()
                 .and_then(|p| read(&p))
                 .and_then(|t| json_args(&t, "servers", NAME)),
         ),
@@ -345,9 +397,13 @@ pub fn statuses(found: &Detected, app: &Path, args: &[String]) -> Vec<AiTool> {
             "zed",
             "Zed",
             json("context_servers", false),
-            zed_settings(),
+            dirs.zed_settings.clone(),
             editor("zed")
-                || zed_settings().and_then(|p| p.parent().map(Path::is_dir)) == Some(true),
+                || dirs
+                    .zed_settings
+                    .as_ref()
+                    .and_then(|p| p.parent().map(Path::is_dir))
+                    == Some(true),
             None,
         ),
         (

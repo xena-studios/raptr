@@ -25,6 +25,10 @@
 #   --restart          restart a running service even when servers are running
 #   --dir <path>       install raptr into <path> instead
 #   --version <v>      install release v<v> (e.g. 1.0.0) instead of the latest
+#   --uninstall        remove Raptr instead: runs `raptr uninstall` (the service, the
+#                      command, Raptr in AI tools, the Cloud link); servers stay
+#   --purge            with --uninstall: delete the servers, backups and settings too
+#   --yes              with --uninstall: don't ask first
 #   -h, --help         show this help
 #
 # Environment: RAPTR_INSTALL_DIR and RAPTR_VERSION do the same as --dir and
@@ -73,9 +77,17 @@ Options:
   --dir <path>     install raptr into <path> (default: ~/.local/bin, or
                    /usr/local/bin as root)
   --version <v>    install release v<v> (e.g. 1.0.0) instead of the latest
+  --uninstall      remove Raptr from this machine instead: the service, the raptr
+                   command, Raptr in AI tools and the Raptr Cloud link. Servers,
+                   backups and settings stay:
+                     curl -fsSL https://raptr.dev/install.sh | sh -s -- --uninstall
+  --purge          with --uninstall: also delete the servers, backups and settings
+                   (and Raptr's containers)
+  --yes            with --uninstall: don't ask first
+                   (as root, --user <name> removes Raptr from that user)
   -h, --help       show this help
 
-Docs: https://raptr.dev/docs/headless/
+Docs: https://raptr.dev/docs/headless/ and https://raptr.dev/docs/uninstall/
 EOF
 }
 
@@ -400,6 +412,169 @@ setup_user() {
 		die "$name's systemd didn't start (no /run/user/$as_uid/bus). Check: systemctl status user@$as_uid"
 }
 
+# ask <question>: a yes from the terminal (also when the script comes through a pipe).
+# No terminal means no.
+ask() {
+	[ "$yes" = yes ] && return 0
+	if answer="$(sh -c 'printf "%s [y/N] " "$1" >/dev/tty && read -r a </dev/tty && printf %s "$a"' sh "$1" 2>/dev/null)"; then
+		case "$answer" in
+		[yY]*) return 0 ;;
+		esac
+		return 1
+	fi
+	die "no terminal to ask on. Run it again with --yes to go ahead"
+}
+
+# find_raptr: prints the raptr command install.sh put in place (or the one on the
+# PATH), if there is one that runs.
+find_raptr() {
+	# /usr/local/bin is where it goes as root.
+	root_bin=""
+	[ "$(id -u)" -ne 0 ] || [ -n "$as" ] || root_bin=/usr/local/bin/raptr
+	for candidate in ${dir:+"$dir/raptr"} "$home/.local/bin/raptr" ${root_bin:+"$root_bin"}; do
+		if [ -x "$candidate" ] && "$candidate" --version >/dev/null 2>&1; then
+			printf '%s' "$candidate"
+			return 0
+		fi
+	done
+	if [ -z "$as" ] && has raptr && raptr --version >/dev/null 2>&1; then
+		command -v raptr
+		return 0
+	fi
+	return 1
+}
+
+# data_folder: Raptr's data folder for the user being removed.
+data_folder() {
+	if [ -z "$as" ] && [ -n "${RAPTR_HOME:-}" ]; then
+		printf '%s' "$RAPTR_HOME"
+	elif [ "$(uname -s)" = Darwin ]; then
+		printf '%s' "$home/Library/Application Support/Raptr"
+	elif [ -z "$as" ] && [ -n "${XDG_DATA_HOME:-}" ]; then
+		printf '%s' "$XDG_DATA_HOME/raptr"
+	else
+		printf '%s' "$home/.local/share/raptr"
+	fi
+}
+
+# remove_data <folder>: deletes a data folder (and Raptr's parts of the folder servers
+# were moved to), after checking it is one.
+remove_data() {
+	data="$1"
+	[ -d "$data" ] || return 0
+	if [ "$data" = / ] || [ "$data" = "$home" ] ||
+		{ [ ! -e "$data/version.toml" ] && [ ! -e "$data/settings.toml" ] && [ ! -d "$data/servers" ]; }; then
+		say "    $data doesn't look like Raptr's data folder, so it was left alone."
+		return 0
+	fi
+	moved="$(sed -n 's/^root = "\(.*\)"$/\1/p' "$data/storage.toml" 2>/dev/null | head -n 1)"
+	if [ -n "$moved" ] && [ -e "$moved/raptr-storage.toml" ]; then
+		step "Deleting the servers and backups in $moved"
+		run_as rm -rf "$moved/servers" "$moved/backups" "$moved/trash" "$moved/tmp" "$moved/raptr-storage.toml"
+		run_as rmdir "$moved" 2>/dev/null || true
+	fi
+	step "Deleting $data"
+	run_as rm -rf "$data"
+}
+
+# uninstall_by_hand: what `raptr uninstall` does, for when there's no raptr to run: the
+# service, the command and (with --purge) the data. AI tools' entries and the Raptr
+# Cloud link need raptr; it says so.
+uninstall_by_hand() {
+	data="$(data_folder)"
+	say "There's no raptr command here to remove Raptr with, so this removes what"
+	say "install.sh set up: the raptr service and the raptr command."
+	if [ "$purge" = yes ]; then
+		say "With --purge it also DELETES, for good, every server, backup and setting in:"
+		say "  $data"
+	fi
+	ask "Go ahead?" || {
+		say "Nothing was removed."
+		return 0
+	}
+	if [ "$(uname -s)" = Darwin ]; then
+		uid="$(id -u)"
+		for domain in "gui/$uid" "user/$uid"; do
+			launchctl bootout "$domain/$LAUNCHD_LABEL" >/dev/null 2>&1 || true
+		done
+		plist="$home/Library/LaunchAgents/$LAUNCHD_LABEL.plist"
+		if [ -e "$plist" ]; then
+			step "Removing $plist"
+			rm -f "$plist" "$home/Library/Logs/raptr.log"
+		fi
+	else
+		if [ -n "$as" ]; then
+			unit="$home/.config/systemd/user/raptr.service"
+		else
+			unit="${XDG_CONFIG_HOME:-$home/.config}/systemd/user/raptr.service"
+		fi
+		if [ -e "$unit" ]; then
+			step "Removing $unit"
+			if has systemctl; then
+				run_as systemctl --user disable --now raptr.service >/dev/null 2>&1 || true
+			fi
+			run_as rm -f "$unit"
+			if has systemctl; then
+				run_as systemctl --user daemon-reload >/dev/null 2>&1 || true
+			fi
+		fi
+	fi
+	root_bin=""
+	[ "$(id -u)" -ne 0 ] || [ -n "$as" ] || root_bin=/usr/local/bin/raptr
+	for candidate in ${dir:+"$dir/raptr"} "$home/.local/bin/raptr" ${root_bin:+"$root_bin"}; do
+		# Never the one an app package put there (raptr-desktop beside it).
+		if [ -f "$candidate" ] && [ ! -e "$(dirname "$candidate")/raptr-desktop" ]; then
+			step "Removing $candidate"
+			rm -f "$candidate"
+		fi
+	done
+	if [ "$purge" = yes ]; then
+		remove_data "$data"
+		say ""
+		say "Raptr's containers and database volumes, if it made any, are still there. To see them:"
+		say "  docker ps -a --filter label=dev.raptr.server; docker volume ls --filter label=raptr.data"
+	elif [ -d "$data" ]; then
+		say ""
+		say "Your servers, backups and settings are still in $data."
+	fi
+	say ""
+	say "If you set up Raptr in an AI tool, remove its \"raptr\" entry there. If this machine"
+	say "was linked to Raptr Cloud, remove it under Machines in the Raptr app."
+}
+
+uninstall_main() {
+	home="$HOME"
+	if [ -n "$user" ]; then
+		id -u "$user" >/dev/null 2>&1 || die "there's no user called $user"
+		as="$user"
+		as_uid="$(id -u "$user")"
+		as_home="$(awk -F: -v u="$user" '$1 == u { print $6; exit }' /etc/passwd)"
+		[ -n "$as_home" ] || as_home="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)"
+		[ -n "$as_home" ] || die "$user has no home folder"
+		home="$as_home"
+	elif [ "$(id -u)" -eq 0 ] && [ "$(uname -s)" = Linux ]; then
+		say "You're root: this removes Raptr for root. For the user Raptr runs as, add"
+		say "--user <name> (for example --user raptr)."
+	fi
+
+	if bin="$(find_raptr)" && run_as "$bin" uninstall --help >/dev/null 2>&1; then
+		set -- uninstall
+		[ "$purge" = no ] || set -- "$@" --purge
+		[ "$yes" = no ] || set -- "$@" --yes
+		run_as "$bin" "$@" </dev/null || exit $?
+	else
+		uninstall_by_hand
+	fi
+
+	if [ -n "$as" ] && lingering "$as" && has loginctl; then
+		step "Turning lingering off for $as"
+		loginctl disable-linger "$as" || true
+		say "    To delete the user too: userdel -r $as"
+	fi
+	say ""
+	say "Docs: https://raptr.dev/docs/uninstall/"
+}
+
 main() {
 	# Files and folders it makes are readable by others but writable only by their owner.
 	umask 022
@@ -409,12 +584,21 @@ main() {
 	user=""
 	dir="${RAPTR_INSTALL_DIR:-}"
 	version="${RAPTR_VERSION:-}"
+	uninstall=no
+	purge=no
+	yes=no
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
 		--service) service=yes ;;
 		--no-service) service=no ;;
 		--restart) restart=yes ;;
+		--uninstall) uninstall=yes ;;
+		--purge)
+			uninstall=yes
+			purge=yes
+			;;
+		--yes | -y) yes=yes ;;
 		--user)
 			[ $# -ge 2 ] || die "--user needs a user name, like raptr"
 			user="$2"
@@ -441,6 +625,17 @@ main() {
 		esac
 		shift
 	done
+
+	if [ "$uninstall" = yes ]; then
+		if [ -n "$user" ]; then
+			[ "$(id -u)" -eq 0 ] || die "--user is for root"
+			case "$user" in
+			"" | -* | *[!a-z0-9_-]* | root) die "--user needs a plain user name other than root, like raptr" ;;
+			esac
+		fi
+		uninstall_main
+		return
+	fi
 
 	if [ -n "$user" ]; then
 		[ "$(id -u)" -eq 0 ] || die "--user is for root: it makes a user. Without it, Raptr is set up for you ($(id -un))"

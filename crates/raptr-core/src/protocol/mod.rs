@@ -895,6 +895,22 @@ pub static METHODS: &[Method] = &[
     .not_a_tool()
     .needs(Permission::Admin)
     .local_only(),
+    method::<NoParams, UninstallPlan>(
+        "uninstall_plan",
+        "What removing Raptr from this computer takes away: the service, opening at login, Raptr in AI tools, the raptr command, the Raptr Cloud link and sign-in, and (only if asked) the data folder, the servers folder and Raptr's containers.",
+    )
+    .read_only()
+    .not_a_tool()
+    .needs(Permission::Admin)
+    .local_only(),
+    method::<UninstallParams, UninstallReport>(
+        "uninstall",
+        "Remove Raptr from this computer: stops the servers, unlinks from Raptr Cloud and takes away what uninstall_plan lists. The data stays unless delete_data is true. The app quits afterwards; the person deletes the app itself.",
+    )
+    .destructive()
+    .not_a_tool()
+    .needs(Permission::Admin)
+    .local_only(),
     method::<ServerId, crate::minecraft::players::PlayerLists>(
         "players_list",
         "A Minecraft server's players: who's online, whether the whitelist is on, and the whitelist, operators and bans (Bedrock: the allowlist).",

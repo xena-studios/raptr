@@ -14,4 +14,5 @@ pub mod network;
 pub mod playit;
 pub mod release;
 pub mod tools;
+pub mod uninstall;
 pub mod updates;

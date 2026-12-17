@@ -79,6 +79,7 @@ mod machines;
 mod manage;
 mod methods;
 mod transfer;
+mod uninstall;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
