@@ -18,13 +18,13 @@ import {
 } from "@raptr/protocol";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { cloudBackend, setKnownMachines, unpin } from "./cloud-api";
+import { cloudBackend, onUnauthorized, setKnownMachines, unpin } from "./cloud-api";
 import { devicePublicKey, forgetDeviceKey } from "./device-key";
 import { forgetMachine } from "./machine";
 import { webBuild } from "./mode";
 import { squarePicture } from "./picture";
 import { queryClient } from "./queries";
-import { leaveSettings } from "./settings-modal";
+import { leaveSettings, openSettings } from "./settings-modal";
 
 export { cloudBackend };
 
@@ -44,6 +44,9 @@ export const cloudQ = {
         }
       },
       retry: false,
+      // Asked even offline (the default would pause it, and the web app would wait
+      // forever): it fails at once, and the app says it's offline (components/offline.tsx).
+      networkMode: "always",
     }),
   devices: () =>
     queryOptions({
@@ -74,6 +77,21 @@ export const cloudQ = {
       staleTime: 5 * 60_000,
     }),
 };
+
+// A 401 from any Cloud call means the session ended (expired, revoked, signed out
+// elsewhere): ask again who's signed in, so the app shows signing in rather than machines
+// stuck reconnecting.
+onUnauthorized(() => {
+  void queryClient.invalidateQueries({ queryKey: ["cloud", "me"] });
+});
+
+/** A session that ended: sign in again (the web app's sign-in screen, the desktop's
+ *  Settings → Raptr Cloud). */
+export function signInAgain(): void {
+  void queryClient.invalidateQueries({ queryKey: ["cloud", "me"] });
+  if (webBuild) void import("@/router").then(({ router }) => router.navigate({ to: "/signin" }));
+  else openSettings("cloud");
+}
 
 /** Who's signed in to Raptr Cloud: the account, `null` when nobody, `undefined` while
  *  it's being asked. */

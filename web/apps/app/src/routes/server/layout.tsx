@@ -1,10 +1,10 @@
 // A server's page: its name, state and power, the problem banner when it has one, the
 // tabs, and the tab itself.
-import { isUsable } from "@raptr/protocol";
+import { isUsable, RpcError } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, useParams } from "@tanstack/react-router";
 import { Copy } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Failed, Loading } from "@/components/empty";
 import { PowerButtons } from "@/components/power";
 import { ServerSkeleton } from "@/components/skeleton";
@@ -19,6 +19,7 @@ import { onIntent, preloadWhenIdle } from "@/lib/preload";
 import { inDesktop } from "@/lib/raptr";
 import { serverLine } from "@/lib/servers";
 import type { ServerDetails } from "@/lib/types";
+import { NotFound } from "../not-found";
 import { BlueprintChanges, BlueprintDev } from "./blueprint";
 import { DiagnosisBanner } from "./diagnosis";
 import { OpenMenu } from "./open-menu";
@@ -38,11 +39,20 @@ export function ServerLayout() {
   }, []);
 
   if (server.isPending) return <ServerSkeleton tab={tab} />;
+  // A server that isn't there (deleted, or an old link).
+  if (server.isError && server.error instanceof RpcError && server.error.isNotFound)
+    return <NotFound />;
   // Another machine that can't be reached yet: wait for it rather than show an error.
+  // Offline with a reason (the session ended, access changed) says why instead: the
+  // note above has the way out (MachineNotes in routes/machine.tsx).
   if (server.isError && remote && !isUsable(connection))
     return (
       <div className="p-8">
-        <Loading label="Reconnecting…" />
+        {connection.state === "offline" ? (
+          <p className="text-sm text-muted-foreground">{connection.reason}</p>
+        ) : (
+          <Loading label="Reconnecting…" />
+        )}
       </div>
     );
   if (server.isError) {
@@ -120,13 +130,31 @@ function Address({ address }: { address: string }) {
   );
 }
 
-/** The server's tabs: mono, one line, scrolling sideways on a phone with a fade at the far
- *  edge, and the open one brought into view. */
+/** The server's tabs: mono, one line, scrolling sideways when they don't fit (at any
+ *  width) with a fade at whichever edge has more, and the open one brought into view. */
 function Tabs({ server }: { server: ServerDetails }) {
   const can = usePerm({ held: true });
   const machine = useMachine();
   const { tab } = useParams({ strict: false }) as { tab?: string };
   const ref = useRef<HTMLElement>(null);
+  const [more, setMore] = useState({ left: false, right: false });
+  useEffect(() => {
+    const nav = ref.current;
+    if (!nav) return;
+    const check = () => {
+      const left = nav.scrollLeft > 1;
+      const right = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1;
+      setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
+    };
+    check();
+    nav.addEventListener("scroll", check, { passive: true });
+    const seen = new ResizeObserver(check);
+    seen.observe(nav);
+    return () => {
+      nav.removeEventListener("scroll", check);
+      seen.disconnect();
+    };
+  }, []);
   useEffect(() => {
     void tab;
     const current = ref.current?.querySelector<HTMLElement>('[aria-current="page"]');
@@ -137,11 +165,16 @@ function Tabs({ server }: { server: ServerDetails }) {
     if (left < nav.scrollLeft || left + current.offsetWidth > nav.scrollLeft + nav.clientWidth)
       nav.scrollLeft = left - 16;
   }, [tab]);
+  const fade =
+    more.left || more.right
+      ? `linear-gradient(to right, ${more.left ? "transparent, #000 2rem" : "#000"}, ${more.right ? "#000 calc(100% - 2rem), transparent" : "#000"})`
+      : undefined;
   return (
     <nav
       ref={ref}
       aria-label="Server"
-      className="-mb-px mt-3 flex gap-1 overflow-x-auto [scrollbar-width:none] max-md:-mr-4 max-md:scroll-fade-x max-md:pr-8"
+      style={fade ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
+      className="-mb-px mt-3 flex gap-1 overflow-x-auto [scrollbar-width:none] max-md:-mr-4 max-md:pr-8"
     >
       {tabsFor(server, can).map((t) => (
         <Link

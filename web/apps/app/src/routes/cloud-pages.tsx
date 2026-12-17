@@ -16,7 +16,7 @@ import { Field } from "@/components/form";
 import { Wordmark } from "@/components/logo";
 import { connectionText, MachineDot, openAddMachine } from "@/components/machines";
 import { ScreenHeader } from "@/components/page";
-import { SecondStepForm, signInErrorText } from "@/components/sign-in-methods";
+import { SecondStepForm, signInErrorText } from "@/components/sign-in";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
@@ -36,6 +36,7 @@ import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { isUp } from "@/lib/format";
 import { MachineProvider, machineFor, useConnection } from "@/lib/machine";
+import { SOURCE_URL } from "@/lib/mode";
 import { queryClient } from "@/lib/queries";
 import { acceptInvite, heldInvite, previewInvite, ROLE_HELP, ROLE_LABEL } from "@/lib/teams";
 
@@ -116,7 +117,11 @@ function AuthCard({
           </ul>
         </div>
         <p className="relative text-xs text-muted-foreground">
-          Free in Raptr 0.1 · Open source ·{" "}
+          Free in Raptr 0.1 ·{" "}
+          <a href={SOURCE_URL} className="underline underline-offset-2 hover:text-foreground">
+            Source code
+          </a>{" "}
+          ·{" "}
           <a
             href="https://raptr.dev/cloud/"
             className="underline underline-offset-2 hover:text-foreground"
@@ -172,6 +177,15 @@ function AuthCard({
                 className="underline underline-offset-2 hover:text-foreground"
               >
                 Privacy Policy
+              </a>
+              . Raptr is open source:{" "}
+              <a
+                href={SOURCE_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2 hover:text-foreground"
+              >
+                source code
               </a>
               .
             </p>
@@ -562,6 +576,20 @@ export function InvitePage() {
   );
 }
 
+/** Signing in: the web app's home signed out, and any other screen once the session ends
+ *  (the address stays, so signing in again goes back to it). */
+export function SignInScreen() {
+  return (
+    <AuthCard
+      title="Sign in to Raptr Cloud"
+      lead={SIGN_IN_LEAD}
+      wideLead="New here? Signing in makes your account."
+    >
+      <SignIn />
+    </AuthCard>
+  );
+}
+
 /** The web app's home: the account's machines and their servers, or signing in. */
 export function WebHome() {
   const me = useCloudMe();
@@ -579,16 +607,7 @@ export function WebHome() {
         <Loading />
       </div>
     );
-  if (me === null)
-    return (
-      <AuthCard
-        title="Sign in to Raptr Cloud"
-        lead={SIGN_IN_LEAD}
-        wideLead="New here? Signing in makes your account."
-      >
-        <SignIn />
-      </AuthCard>
-    );
+  if (me === null) return <SignInScreen />;
   return (
     <div className="flex h-full flex-col">
       <ScreenHeader

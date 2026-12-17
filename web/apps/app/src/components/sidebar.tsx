@@ -12,6 +12,7 @@ import {
   ArrowRight,
   BookOpen,
   ChevronDown,
+  Code,
   Database,
   Play,
   Plus,
@@ -59,6 +60,7 @@ import {
   useMachine,
 } from "@/lib/machine";
 import { type MachineView, useRemoteMachines } from "@/lib/machine-list";
+import { SOURCE_URL } from "@/lib/mode";
 import { onIntent } from "@/lib/preload";
 import { q } from "@/lib/queries";
 import { inDesktop, usingFake, webBuild } from "@/lib/raptr";
@@ -555,7 +557,7 @@ function DatabasesButton() {
 function Footer() {
   const settingsOpen = useSettingsOpen();
   return (
-    <div className="flex flex-col gap-2 border-t border-sidebar-border px-2 py-2">
+    <div className="flex flex-col gap-2 border-t border-sidebar-border px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
       {inDesktop && usingFake && (
         <p className="rounded-md border border-dashed border-warn/50 px-2.5 py-1.5 text-xs text-sidebar-muted">
           <span className="font-medium text-sidebar-foreground">Test servers.</span> Made up,
@@ -590,6 +592,20 @@ function Footer() {
             <BookOpen className="size-4" aria-hidden="true" />
           </a>
         </Tip>
+        {webBuild && (
+          // Raptr is AGPL-3.0: the web app links to the code it runs (section 13).
+          <Tip label="Source code on GitHub (opens a new tab)" side="top">
+            <a
+              href={SOURCE_URL}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Source code"
+              className={FOOT_BUTTON}
+            >
+              <Code className="size-4" aria-hidden="true" />
+            </a>
+          </Tip>
+        )}
         <div className="ml-auto flex min-w-0 items-center gap-2 pl-1">
           <FlavorPill />
           <UpdateControl />

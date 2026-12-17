@@ -7,6 +7,7 @@
 // Nothing here imports the query cache, so lib/raptr.ts can build machines from it.
 import {
   type CloudApi,
+  CloudError,
   type CloudMachine,
   type CloudSessionSource,
   DEFAULT_CLOUD_URL,
@@ -129,14 +130,47 @@ function webSource(api: CloudApi, base: () => string): CloudSessionSource {
   };
 }
 
+const unauthorized = new Set<() => void>();
+
+/** Any Cloud call answered 401 (the session ended: revoked, expired, signed out
+ *  elsewhere). lib/cloud.ts asks again who's signed in. */
+export function onUnauthorized(listener: () => void): () => void {
+  unauthorized.add(listener);
+  return () => {
+    unauthorized.delete(listener);
+  };
+}
+
+function heard(e: unknown): void {
+  if (toCloudError(e).status === 401) for (const l of unauthorized) l();
+}
+
+/** The API, telling the listeners about a 401. Asking who's signed in is left out: it
+ *  answers 401 when nobody is, and that's its answer, not news. */
+function watched(api: CloudApi): CloudApi {
+  const check = (method: HttpMethod, path: string) => (e: unknown) => {
+    if (!(method === "GET" && path === "/v1/me")) heard(e);
+    throw e;
+  };
+  return {
+    request: <T>(method: HttpMethod, path: string, body?: object) =>
+      api.request<T>(method, path, body).catch(check(method, path)),
+    upload: <T>(method: HttpMethod, path: string, body: Blob, type: string) =>
+      api.upload<T>(method, path, body, type).catch(check(method, path)),
+  };
+}
+
 /** `?cloud` starts the made-up Cloud signed in (dev mode); e2e signs in through the page.
  *  Read now, before main.tsx moves a /pair or /device link's query into the hash.
  *  (`location` is missing in unit tests, which run in Node.) */
 const startSignedIn =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("cloud");
 
+// Spelled out (not imported) so the web app's bundler drops the fake Cloud (lib/raptr.ts).
+const fakeShips = !(import.meta.env.VITE_RAPTR_WEB === "1" && import.meta.env.PROD);
+
 async function load(): Promise<CloudBackend> {
-  if (usingFake) return loadFake();
+  if (fakeShips && usingFake) return loadFake();
   return inDesktop ? desktopBackend() : webBackend();
 }
 
@@ -144,6 +178,7 @@ async function load(): Promise<CloudBackend> {
 async function loadFake(): Promise<CloudBackend> {
   const { FakeCloud } = await import("@raptr/protocol/fake");
   const fake = new FakeCloud();
+  const api = watched(offlineLikeFetch(fake));
   // Signed in already: as if this browser signed in, with its key registered.
   if (startSignedIn)
     await fake.request("POST", "/v1/auth/login/verify", {
@@ -152,18 +187,46 @@ async function loadFake(): Promise<CloudBackend> {
   const source = fake.sessionSource(async () => (await deviceKeyPair()).privateKey);
   return {
     kind: "fake",
-    api: fake,
+    api,
     url: async () => webUrl(),
     canSetUrl: true,
     setUrl: async (url) => write(URL_KEY, url || null),
-    source: { ...source, machineKey: (m) => pinnedKey(fake, m) },
+    // Its sessions ask the made-up Cloud directly; a 401 there is heard too.
+    source: {
+      ...source,
+      sessionUrl: (m) =>
+        source.sessionUrl(m).catch((e: unknown) => {
+          heard(e);
+          throw e;
+        }),
+      machineKey: (m) => pinnedKey(api, m),
+    },
     fake,
+  };
+}
+
+/** The made-up Cloud, unreachable while the browser says it's offline, as fetch would be
+ *  (e2e takes the page offline this way). */
+function offlineLikeFetch(api: CloudApi): CloudApi {
+  const reachable = () => {
+    if (typeof navigator !== "undefined" && !navigator.onLine)
+      throw new CloudError(0, "network", "Couldn't reach Raptr Cloud. Check your connection.");
+  };
+  return {
+    request: async <T>(method: HttpMethod, path: string, body?: object) => {
+      reachable();
+      return api.request<T>(method, path, body);
+    },
+    upload: async <T>(method: HttpMethod, path: string, body: Blob, type: string) => {
+      reachable();
+      return api.upload<T>(method, path, body, type);
+    },
   };
 }
 
 async function desktopBackend(): Promise<CloudBackend> {
   const { invoke } = await import("@tauri-apps/api/core");
-  const api: CloudApi = {
+  const api: CloudApi = watched({
     async request<T>(method: HttpMethod, path: string, body?: object): Promise<T> {
       try {
         return await invoke<T>("cloud_request", { method, path, body: body ?? null });
@@ -186,7 +249,7 @@ async function desktopBackend(): Promise<CloudBackend> {
         throw toCloudError(e);
       }
     },
-  };
+  });
   return {
     kind: "desktop",
     api,
@@ -199,7 +262,7 @@ async function desktopBackend(): Promise<CloudBackend> {
 
 async function webBackend(): Promise<CloudBackend> {
   const base = webUrl();
-  const api = httpCloud(base);
+  const api = watched(httpCloud(base));
   return {
     kind: "web",
     api,

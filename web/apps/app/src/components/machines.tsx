@@ -9,6 +9,7 @@ import { ChevronDown, Cloud, Database, Plus, Server, TerminalSquare } from "luci
 import {
   type FormEvent,
   type ReactNode,
+  Suspense,
   useEffect,
   useRef,
   useState,
@@ -16,7 +17,6 @@ import {
 } from "react";
 import { ClaimCodeForm, SignIn } from "@/components/cloud";
 import { useConfirm } from "@/components/confirm";
-import { MoveMachineDialog } from "@/components/orgs";
 import { Section } from "@/components/page";
 import { Tip } from "@/components/tip";
 import { Button } from "@/components/ui/button";
@@ -40,6 +40,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/toast";
 import { modKey } from "@/lib/chrome";
+import { MoveMachineDialog } from "@/lib/chunks";
 import { renameCloudMachine, unlinkCloudMachine, useCloudMe } from "@/lib/cloud";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
@@ -357,12 +358,14 @@ function MachineContextMenu({ id, children }: { id: string; children: ReactNode 
         )}
       </ContextMenuContent>
       {moving && view?.cloud && (
-        <MoveMachineDialog
-          machine={id}
-          name={name}
-          from={view.cloud.org_id}
-          onClose={() => setMoving(false)}
-        />
+        <Suspense fallback={null}>
+          <MoveMachineDialog
+            machine={id}
+            name={name}
+            from={view.cloud.org_id}
+            onClose={() => setMoving(false)}
+          />
+        </Suspense>
       )}
     </ContextMenu>
   );

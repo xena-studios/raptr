@@ -4,14 +4,21 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
 // Toasts: a short confirmation that something was done (or failed), in the
-// corner, gone after a few seconds. The manager is global so any code can
-// raise one: toast.success("Moved to the trash").
+// corner. A success goes after a few seconds; an error stays until it's dismissed, so
+// it can be read. The manager is global so any code can raise one:
+// toast.success("Moved to the trash").
 const manager = Toast.createToastManager();
 
 type Kind = "success" | "error";
 
 function add(type: Kind, title: ReactNode, description?: ReactNode) {
-  manager.add({ type, title, description, priority: type === "error" ? "high" : "low" });
+  manager.add({
+    type,
+    title,
+    description,
+    priority: type === "error" ? "high" : "low",
+    ...(type === "error" ? { timeout: 0 } : {}),
+  });
 }
 
 export const toast = {

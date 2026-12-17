@@ -340,10 +340,6 @@
 
 /* A row that scrolls sideways (the server's tabs on a phone): fades at the far edge so
    it's plain there's more. */
-@utility scroll-fade-x {
-  mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
-}
-
 /* Markdown from elsewhere (components/markdown.tsx): add-on descriptions, changelogs. */
 .markdown {
   font-size: 0.875rem;

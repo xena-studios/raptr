@@ -1,6 +1,7 @@
 // One add-on's page: its icon and numbers, install / update / turn off, the long
 // description, the gallery, the versions that fit this server (with changelogs), what it
 // needs, and its links and people.
+import { RpcError } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useParams, useSearch } from "@tanstack/react-router";
 import {
@@ -35,6 +36,7 @@ import { Link, useNavigate } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
 import type { AddonKind } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
+import { NotFound } from "@/routes/not-found";
 import {
   AddonIcon,
   CategoryChip,
@@ -83,6 +85,7 @@ export function AddonPage() {
         <Loading />
       </div>
     );
+  if (page.isError && page.error instanceof RpcError && page.error.isNotFound) return <NotFound />;
   if (page.isError)
     return (
       <div className="flex w-full max-w-5xl flex-col gap-4 p-6 max-md:px-4">

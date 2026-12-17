@@ -22,3 +22,6 @@ export const usingFake =
 
 /** This app's version (the web app has no engine to ask). */
 export const appVersion: string = import.meta.env.VITE_RAPTR_VERSION ?? "0.0.0";
+
+/** Raptr's source code (AGPL-3.0: the web app links to it, section 13). */
+export const SOURCE_URL = "https://github.com/xena-studios/raptr";

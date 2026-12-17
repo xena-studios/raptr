@@ -9,6 +9,7 @@ import { trackHistory } from "@/lib/chrome";
 import { holdEmailLink, watchDesktopCloud } from "@/lib/cloud";
 import { report } from "@/lib/errors";
 import { startLive } from "@/lib/live";
+import { registerServiceWorker, watchMissingCode } from "@/lib/pwa";
 import { queryClient } from "@/lib/queries";
 import { webBuild } from "@/lib/raptr";
 import { holdInvite } from "@/lib/teams";
@@ -43,9 +44,10 @@ if (/^\/invite\/?$/.test(location.pathname)) {
 applySavedTheme();
 startLive();
 watchDesktopCloud();
-// The web app installs on phones and opens offline (public/sw.js caches the shell only).
-if (webBuild && import.meta.env.PROD && "serviceWorker" in navigator)
-  void navigator.serviceWorker.register("/sw.js").catch(() => {});
+// The web app installs on phones and opens offline (src/sw.js caches the shell).
+if (webBuild && import.meta.env.PROD) registerServiceWorker();
+// A deploy replaced code this page hasn't loaded yet: reload once for the new version.
+watchMissingCode();
 trackHistory(router.history);
 window.addEventListener("error", (e) => report(e.error ?? e.message));
 window.addEventListener("unhandledrejection", (e) => report(e.reason));

@@ -3,12 +3,12 @@
 // update. Never an error wall: what it last showed stays, greyed, while it reconnects.
 import { isCloudMachine, isUsable } from "@raptr/protocol";
 import { Outlet, useParams, useRouter } from "@tanstack/react-router";
-import { RefreshCw } from "lucide-react";
+import { LogIn, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { connectionText, openMachineSetup } from "@/components/machines";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import { useCloudMachines } from "@/lib/cloud";
+import { signInAgain, useCloudMachines } from "@/lib/cloud";
 import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { localLive } from "@/lib/live";
@@ -67,6 +67,19 @@ function MachineNotes({ id }: { id: string }) {
   const name = useMachineName(id);
   const state = useConnection(id);
   const { compat, version } = useCompat(id);
+  // The Cloud session ended: signing in again is the way back, not reconnecting.
+  if (state.state === "offline" && /^Sign in/.test(state.reason))
+    return (
+      <Note>
+        <span className="min-w-0 flex-1">
+          <span className="font-medium">{name}</span> can't be reached right now.{" "}
+          <span className="text-muted-foreground">{state.reason}</span>
+        </span>
+        <Button size="xs" variant="outline" onClick={signInAgain}>
+          <LogIn data-icon="inline-start" /> Sign in again
+        </Button>
+      </Note>
+    );
   if (state.state === "reconnecting" || state.state === "offline")
     return (
       <Note>

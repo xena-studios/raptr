@@ -230,7 +230,7 @@ test.describe("the web app", () => {
     // A real path in the web app: no `#/`.
     await expect(page).toHaveURL(/\/pair\?web&code=WXYZ-2345$/);
     await page.getByRole("button", { name: "Sign in with a passkey" }).click();
-    await expect(page.getByLabel("Code")).toHaveValue("WXYZ-2345");
+    await expect(page.getByRole("textbox", { name: "Code" })).toHaveValue("WXYZ-2345");
     await page.getByRole("button", { name: "Add machine" }).click();
     await expect(
       page.getByRole("main").getByRole("heading", { name: "Machines", exact: true }),

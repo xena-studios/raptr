@@ -37,7 +37,7 @@ import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { queryClient } from "@/lib/queries";
 import { type Prefer, setPrefer, usePrefer } from "@/lib/twins";
-import { ConfirmItsYou, WebSignIn } from "./sign-in-methods";
+import { ConfirmItsYou, WebSignIn } from "./sign-in";
 
 /** How this app signs in: passkeys in a browser, the system browser from the desktop. */
 function useBackendKind() {

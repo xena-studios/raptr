@@ -6,7 +6,7 @@ import { useParams } from "@tanstack/react-router";
 import { Archive, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useConfirm } from "@/components/confirm";
-import { Empty, Failed, Loading } from "@/components/empty";
+import { Failed, Loading } from "@/components/empty";
 import { Field, Rows, Select, SwitchRow } from "@/components/form";
 import { ScreenHeader, Section } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +16,7 @@ import { ago, bytes, dateTime, megabytes } from "@/lib/format";
 import { Link, useNavigate } from "@/lib/link";
 import { useMachine } from "@/lib/machine";
 import { useAction } from "@/lib/use-action";
+import { NotFound } from "@/routes/not-found";
 import { HostActivity, HostHealth } from "./health";
 import { useDeleteHost } from "./index";
 import { Access } from "./reach";
@@ -49,14 +50,8 @@ export function HostPage() {
         <Failed error={hosts.error} retry={() => void hosts.refetch()} />
       </div>
     );
-  if (!host)
-    return (
-      <div className="p-8">
-        <Empty title="No such database host">
-          It may have been deleted. <Link to="/databases">See them all</Link>.
-        </Empty>
-      </div>
-    );
+  // Deleted, or an old link.
+  if (!host) return <NotFound />;
   return <Host host={host} />;
 }
 

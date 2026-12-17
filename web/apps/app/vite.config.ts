@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import babel from "@rolldown/plugin-babel";
@@ -38,7 +39,10 @@ function webApp(cloudUrl: string): Plugin {
     "form-action 'self'",
     "object-src 'none'",
   ].join("; ");
-  const build = Date.now().toString(36);
+  // The page's background in each scheme (@raptr/tokens): the browser's bars and the
+  // installed app's splash match it.
+  const dark = "#0F0808";
+  const light = "#F9F6F5";
   return {
     name: "raptr-web-app",
     enforce: "post",
@@ -47,33 +51,36 @@ function webApp(cloudUrl: string): Plugin {
         '<meta charset="UTF-8" />',
         `<meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy" content="${csp}" />
-    <meta name="theme-color" content="#0b0d10" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="${dark}" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="${light}" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/pwa/apple-touch-icon.png" />`,
       );
     },
-    generateBundle() {
+    generateBundle(_, bundle) {
       const emit = (fileName: string, source: string) =>
         this.emitFile({ type: "asset", fileName, source });
       emit(
         "manifest.webmanifest",
         JSON.stringify(
           {
+            id: "/",
             name: "Raptr",
             short_name: "Raptr",
             description: "Your game servers, from anywhere.",
             start_url: "/",
             scope: "/",
             display: "standalone",
-            background_color: "#0b0d10",
-            theme_color: "#0b0d10",
+            background_color: dark,
+            theme_color: dark,
             icons: [
               { src: "/pwa/icon-192.png", sizes: "192x192", type: "image/png" },
               { src: "/pwa/icon-512.png", sizes: "512x512", type: "image/png" },
+              // Full-bleed, the mark inside the safe zone (scripts/make-maskable-icon.mjs).
               {
-                src: "/pwa/icon-512.png",
+                src: "/pwa/maskable-512.png",
                 sizes: "512x512",
                 type: "image/png",
                 purpose: "maskable",
@@ -84,9 +91,32 @@ function webApp(cloudUrl: string): Plugin {
           2,
         ),
       );
+      // What the first screen needs, fetched when the service worker installs: the entry
+      // script and what it imports at once, their stylesheets, and the fonts.
+      const precache = new Set<string>(["/manifest.webmanifest"]);
+      const add = (name: string) => {
+        const file = bundle[name];
+        if (!file || precache.has(`/${name}`)) return;
+        precache.add(`/${name}`);
+        if (file.type !== "chunk") return;
+        for (const css of file.viteMetadata?.importedCss ?? []) precache.add(`/${css}`);
+        for (const dep of file.imports) add(dep);
+      };
+      for (const file of Object.values(bundle))
+        if (file.type === "chunk" && file.isEntry) add(file.fileName);
+      for (const name of Object.keys(bundle))
+        if (/\.woff2$/.test(name) && !/codicon/.test(name)) precache.add(`/${name}`);
+      const list = [...precache].sort();
+      // A new id whenever any built file changes: a new cache, and the app's "Reload".
+      const build = createHash("sha256")
+        .update(Object.keys(bundle).sort().join("\n"))
+        .digest("hex")
+        .slice(0, 12);
       emit(
         "sw.js",
-        readFileSync(new URL("./src/sw.js", import.meta.url), "utf8").replace("__BUILD__", build),
+        readFileSync(new URL("./src/sw.js", import.meta.url), "utf8")
+          .replace("__BUILD__", build)
+          .replace(`["__PRECACHE__"]`, JSON.stringify(list)),
       );
       // Cloudflare's static assets (and Pages) read this: the CSP as a real header too,
       // with what a <meta> can't say, and no caching of the service worker itself.

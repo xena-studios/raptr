@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
+import { isChunkLoadError } from "@/lib/pwa";
 
 export function NotFound() {
   return (
@@ -20,6 +21,9 @@ export function NotFound() {
 }
 
 export function Crashed({ error, reset }: { error: unknown; reset: () => void }) {
+  // Code that couldn't be fetched (a new version replaced it, or the connection dropped)
+  // only comes back with a reload: the browser keeps the failed import.
+  if (isChunkLoadError(error)) return <MissingCode />;
   const text = error instanceof Error ? error.message : String(error);
   return (
     <div className="grid h-full place-items-center p-8">
@@ -41,6 +45,34 @@ export function Crashed({ error, reset }: { error: unknown; reset: () => void })
           onClick={reset}
         >
           Try again
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A screen whose code couldn't be fetched: reload for it. */
+export function MissingCode({ compact = false }: { compact?: boolean }) {
+  return (
+    <div className={compact ? "p-4" : "grid h-full place-items-center p-8"}>
+      <div className="max-w-md">
+        <h1
+          className={
+            compact ? "text-sm font-medium" : "text-xl font-semibold tracking-tight text-balance"
+          }
+        >
+          Raptr needs to reload
+        </h1>
+        <p className="mt-2 text-sm text-pretty text-muted-foreground">
+          There's a new version, or the connection dropped while this part was loading. Reloading
+          fixes it; your servers are fine.
+        </p>
+        <button
+          type="button"
+          className={`${buttonVariants({ variant: "outline", size: compact ? "sm" : "default" })} mt-4`}
+          onClick={() => location.reload()}
+        >
+          Reload
         </button>
       </div>
     </div>

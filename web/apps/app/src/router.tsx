@@ -105,6 +105,12 @@ const inviteByPath = createRoute({
   component: InvitePage,
 });
 
+/** The web app has no engine of its own: this computer's screens (its servers and
+ *  database hosts) go to its home, the account's machines. */
+const desktopOnly = () => {
+  if (webBuild) throw redirect({ to: "/", replace: true });
+};
+
 const newServer = createRoute({
   getParentRoute: () => root,
   path: "/new",
@@ -123,6 +129,7 @@ const newServer = createRoute({
 const server = createRoute({
   getParentRoute: () => root,
   path: "/servers/$id",
+  beforeLoad: desktopOnly,
   component: ServerLayout,
 });
 
@@ -234,18 +241,21 @@ const machineAddonPage = createRoute({
 const databases = createRoute({
   getParentRoute: () => root,
   path: "/databases",
+  beforeLoad: desktopOnly,
   component: DatabasesPage,
 });
 
 const databaseHost = createRoute({
   getParentRoute: () => root,
   path: "/databases/$host",
+  beforeLoad: desktopOnly,
   component: HostPage,
 });
 
 const databasePage = createRoute({
   getParentRoute: () => root,
   path: "/databases/$host/$database",
+  beforeLoad: desktopOnly,
   component: DatabasePage,
 });
 
