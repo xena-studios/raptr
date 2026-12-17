@@ -1441,13 +1441,18 @@ for (const scheme of ["dark", "light"] as const) {
     test(`no accessibility violations: ${url} (${scheme})`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(url);
-      // Survival SMP is still starting when its pages open. Measure it running (its update
-      // check answers then, and "Update ready" joins the header), not while its buttons
-      // change under the check.
-      if (url.startsWith("/#/servers/smp/"))
-        await expect(
-          page.getByRole("main").getByRole("button", { name: "Update ready", exact: true }),
-        ).toBeVisible({ timeout: 10_000 });
+      // Survival SMP is still starting when its pages open. Measure it running, with its
+      // header done changing (Restart on, and "Update ready" in once its update check
+      // answers), not while a button fades in under the check.
+      if (url.startsWith("/#/servers/smp/")) {
+        const main = page.getByRole("main");
+        await expect(main.getByRole("button", { name: "Restart", exact: true })).toBeEnabled({
+          timeout: 10_000,
+        });
+        await expect(main.getByRole("button", { name: "Update ready", exact: true })).toBeVisible({
+          timeout: 10_000,
+        });
+      }
       // The theme is applied (lib/theme.ts sets <html data-theme>) and painted: axe must
       // never measure the page before its colours are the scheme's.
       await expect(page.locator("html")).toHaveAttribute("data-theme", scheme);
@@ -1480,7 +1485,7 @@ for (const scheme of ["dark", "light"] as const) {
       expect(
         results.violations.map(
           (v) =>
-            `${v.id}: ${v.nodes.map((n) => `${n.target.join(" ")} (${n.failureSummary?.replace(/\s+/g, " ") ?? ""})`).join(", ")}`,
+            `${v.id}: ${v.nodes.map((n) => `${n.target.join(" ")} ${n.html.slice(0, 160)} (${n.failureSummary?.replace(/\s+/g, " ") ?? ""})`).join(", ")}`,
         ),
       ).toEqual([]);
     });
