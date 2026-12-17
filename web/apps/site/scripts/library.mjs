@@ -1,18 +1,30 @@
 // Refreshes the game list the site shows from the server library.
 //
 //   pnpm --filter @raptr/site library [path/to/eggs]
+//   pnpm --filter @raptr/site library --check [path/to/eggs]
 //
 // Reads every <category>/<entry>/ in the library (default: the repo's eggs/),
 // writes src/data/library.json (every entry's id, name and category) and copies
 // the icons of the featured entries below into src/assets/games/. Both outputs
-// are committed, so the site builds without the library present.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// are committed, so the site builds without the library present. --check writes
+// nothing and fails when either output differs from what the library would give (CI).
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const library = resolve(process.argv[2] ?? join(site, "../../../eggs"));
+const args = process.argv.slice(2);
+const check = args.includes("--check");
+const library = resolve(args.find((a) => a !== "--check") ?? join(site, "../../../eggs"));
 if (!existsSync(library)) {
   console.error(`No library at ${library}. Pass its path: pnpm library <path>`);
   process.exit(1);
@@ -65,17 +77,10 @@ for (const category of readdirSync(library).sort()) {
     const file = join(folder, "egg.yaml");
     if (!existsSync(file)) continue;
     const egg = parse(readFileSync(file, "utf8"));
+    // Hidden from the library's browser (a custom .jar), so not a game to list.
+    if (egg.raptr?.unlisted) continue;
     entries.push({ id: `${category}/${name}`, name: egg.name.trim(), category });
   }
-}
-
-const icons = join(site, "src/assets/games");
-rmSync(icons, { recursive: true, force: true });
-mkdirSync(icons, { recursive: true });
-for (const id of FEATURED) {
-  const icon = join(library, id, "icon.png");
-  if (!existsSync(icon)) throw new Error(`featured entry ${id} has no icon`);
-  copyFileSync(icon, join(icons, `${id.replace("/", "--")}.png`));
 }
 
 const out = {
@@ -85,6 +90,44 @@ const out = {
   featured: FEATURED,
   entries,
 };
+const json = `${JSON.stringify(out, null, 1)}\n`;
+const jsonFile = join(site, "src/data/library.json");
+const icons = join(site, "src/assets/games");
+const iconFile = (id) => join(icons, `${id.replace("/", "--")}.png`);
+for (const id of FEATURED) {
+  if (!existsSync(join(library, id, "icon.png")))
+    throw new Error(`featured entry ${id} has no icon`);
+}
+
+if (check) {
+  const stale = [];
+  if (!existsSync(jsonFile) || readFileSync(jsonFile, "utf8") !== json)
+    stale.push("src/data/library.json");
+  const want = new Set(FEATURED.map((id) => `${id.replace("/", "--")}.png`));
+  const have = existsSync(icons) ? readdirSync(icons) : [];
+  for (const id of FEATURED) {
+    const file = iconFile(id);
+    if (
+      !existsSync(file) ||
+      !readFileSync(file).equals(readFileSync(join(library, id, "icon.png")))
+    ) {
+      stale.push(`src/assets/games/${id.replace("/", "--")}.png`);
+    }
+  }
+  for (const name of have)
+    if (!want.has(name)) stale.push(`src/assets/games/${name} (not featured)`);
+  if (stale.length) {
+    console.error(`library: out of date with ${library}:\n  ${stale.join("\n  ")}`);
+    console.error("Refresh with: pnpm --filter @raptr/site library");
+    process.exit(1);
+  }
+  console.log(`library: up to date (${entries.length} entries, ${FEATURED.length} featured icons)`);
+  process.exit(0);
+}
+
+rmSync(icons, { recursive: true, force: true });
+mkdirSync(icons, { recursive: true });
+for (const id of FEATURED) copyFileSync(join(library, id, "icon.png"), iconFile(id));
 mkdirSync(join(site, "src/data"), { recursive: true });
-writeFileSync(join(site, "src/data/library.json"), `${JSON.stringify(out, null, 1)}\n`);
+writeFileSync(jsonFile, json);
 console.log(`library: ${entries.length} entries, ${FEATURED.length} featured icons`);
