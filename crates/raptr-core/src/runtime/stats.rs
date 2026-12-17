@@ -136,15 +136,11 @@ pub(crate) async fn run(inner: Arc<Inner>) {
                 cpu_percent: 0.0,
                 memory_bytes: 0,
             };
-            let mut stack = vec![Pid::from_u32(pid)];
-            while let Some(pid) = stack.pop() {
+            for pid in tree(Pid::from_u32(pid), &children) {
                 tracked.push(pid);
                 if let Some(process) = system.process(pid) {
                     stats.cpu_percent += process.cpu_usage() / cores;
                     stats.memory_bytes += process.memory();
-                }
-                if let Some(kids) = children.get(&pid) {
-                    stack.extend(kids);
                 }
             }
             stats.cpu_percent = stats.cpu_percent.min(100.0);
@@ -156,6 +152,23 @@ pub(crate) async fn run(inner: Arc<Inner>) {
     }
 }
 
+/// `root` and every process under it, each once. Parent ids can loop: on Windows a
+/// process keeps the id of a parent that has exited, and that id can be reused by one of
+/// its own descendants, so a walk that didn't remember where it had been would go round
+/// for ever (and run out of memory).
+fn tree(root: Pid, children: &HashMap<Pid, Vec<Pid>>) -> Vec<Pid> {
+    let mut seen = std::collections::HashSet::from([root]);
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(pid) = stack.pop() {
+        out.push(pid);
+        if let Some(kids) = children.get(&pid) {
+            stack.extend(kids.iter().filter(|k| seen.insert(**k)));
+        }
+    }
+    out
+}
+
 /// Whether this sample reads every process: every [`FULL_EVERY`]th one, and whenever
 /// a server's process isn't known yet (it just started).
 fn needs_full_refresh(tick: u64, roots: &[Pid], tracked: &[Pid]) -> bool {
@@ -165,6 +178,21 @@ fn needs_full_refresh(tick: u64, roots: &[Pid], tracked: &[Pid]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_tree_with_a_loop_in_it_is_walked_once() {
+        let p = Pid::from_u32;
+        // 10 → 11 → 12 → 10 (a reused id), and 11 → 13.
+        let children = HashMap::from([
+            (p(10), vec![p(11)]),
+            (p(11), vec![p(12), p(13)]),
+            (p(12), vec![p(10)]),
+        ]);
+        let mut all = tree(p(10), &children);
+        all.sort();
+        assert_eq!(all, [p(10), p(11), p(12), p(13)]);
+        assert_eq!(tree(p(99), &children), [p(99)]);
+    }
 
     #[test]
     fn reads_everything_only_every_fifth_sample_or_for_a_new_server() {

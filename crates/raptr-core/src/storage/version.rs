@@ -151,7 +151,7 @@ fn prepare_with(paths: &Paths, steps: &[Step], current: u32) -> Result<()> {
 }
 
 /// The data folder's lock while steps run, so they never run under another Raptr.
-fn hold_lock(root: &Path) -> Result<Option<std::fs::File>> {
+fn hold_lock(root: &Path) -> Result<Option<crate::server::FolderLock>> {
     let file = match std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -162,15 +162,15 @@ fn hold_lock(root: &Path) -> Result<Option<std::fs::File>> {
         Ok(file) => file,
         Err(_) => return Ok(None),
     };
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(std::fs::TryLockError::WouldBlock) => Err(Error::InvalidState(
+    match crate::server::FolderLock::take(file) {
+        Ok(Some(lock)) => Ok(Some(lock)),
+        Ok(None) => Err(Error::InvalidState(
             "Another copy of Raptr has this data folder open. Quit it, then try again: this \
              version needs to update the folder first."
                 .into(),
         )),
         // A file system without locks: the control endpoint still decides the owner.
-        Err(std::fs::TryLockError::Error(_)) => Ok(None),
+        Err(_) => Ok(None),
     }
 }
 

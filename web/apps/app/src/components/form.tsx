@@ -77,15 +77,14 @@ export function SwitchRow({
   disabled?: boolean;
 }) {
   return (
+    // Disabled, only its name fades (the switch dims itself): the help under it often says
+    // why it's fixed, so it stays as readable as ever.
     // biome-ignore lint/a11y/noLabelWithoutControl: the switch inside is the control
     <label
-      className={cn(
-        "flex items-start justify-between gap-6 py-3",
-        disabled ? "opacity-60" : "cursor-pointer",
-      )}
+      className={cn("flex items-start justify-between gap-6 py-3", !disabled && "cursor-pointer")}
     >
       <span className="min-w-0">
-        <span className="block text-sm font-medium">{label}</span>
+        <span className={cn("block text-sm font-medium", disabled && "opacity-60")}>{label}</span>
         {help && (
           <span className="mt-0.5 block text-xs text-pretty text-muted-foreground">{help}</span>
         )}

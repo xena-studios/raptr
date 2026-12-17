@@ -1,5 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { localImages, settled } from "./settle.ts";
+
+// Player heads from a local image: no outside server in any flow.
+test.beforeEach(({ page }) => localImages(page));
 
 /** Every console error on the page, so a flow fails on one. */
 function watchErrors(page: Page): string[] {
@@ -1437,7 +1441,18 @@ for (const scheme of ["dark", "light"] as const) {
     test(`no accessibility violations: ${url} (${scheme})`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(url);
-      await page.waitForLoadState("networkidle");
+      // Survival SMP is still starting when its pages open. Measure it running, with its
+      // header done changing (Restart on, and "Update ready" in once its update check
+      // answers), not while a button fades in under the check.
+      if (url.startsWith("/#/servers/smp/")) {
+        const main = page.getByRole("main");
+        await expect(main.getByRole("button", { name: "Restart", exact: true })).toBeEnabled({
+          timeout: 10_000,
+        });
+        await expect(main.getByRole("button", { name: "Update ready", exact: true })).toBeVisible({
+          timeout: 10_000,
+        });
+      }
       // The theme is applied (lib/theme.ts sets <html data-theme>) and painted: axe must
       // never measure the page before its colours are the scheme's.
       await expect(page.locator("html")).toHaveAttribute("data-theme", scheme);
@@ -1451,8 +1466,8 @@ for (const scheme of ["dark", "light"] as const) {
         const light = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.5;
         return dark ? !light : light;
       }, scheme === "dark");
-      // Let fonts, the theme and transitions settle before measuring contrast.
-      await page.waitForTimeout(1200);
+      // Loaded, fonts in, images drawn and transitions over before measuring contrast.
+      await settled(page);
       // With a modal open (the settings popup), the page behind it is inert: check the
       // modal itself, not text seen through its translucent backdrop.
       const modal = (await page.locator('[role="dialog"]').count()) > 0;
@@ -1470,7 +1485,7 @@ for (const scheme of ["dark", "light"] as const) {
       expect(
         results.violations.map(
           (v) =>
-            `${v.id}: ${v.nodes.map((n) => `${n.target.join(" ")} (${n.failureSummary?.replace(/\s+/g, " ") ?? ""})`).join(", ")}`,
+            `${v.id}: ${v.nodes.map((n) => `${n.target.join(" ")} ${n.html.slice(0, 160)} (${n.failureSummary?.replace(/\s+/g, " ") ?? ""})`).join(", ")}`,
         ),
       ).toEqual([]);
     });

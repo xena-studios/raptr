@@ -3,6 +3,7 @@
 // and a find that only reads.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./settle.ts";
 
 /** Every console error on the page, so a flow fails on one. */
 function watchErrors(page: Page): string[] {
@@ -14,8 +15,9 @@ function watchErrors(page: Page): string[] {
   return errors;
 }
 
-/** Accessibility problems on the page as it is now. */
+/** Accessibility problems on the page once it has settled. */
 async function violations(page: Page): Promise<string[]> {
+  await settled(page);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .exclude("[data-base-ui-focus-guard]")
