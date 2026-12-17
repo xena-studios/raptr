@@ -20,9 +20,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces its run; runs on main always finish (a
+# cancelled one could leave a tag half published).
 concurrency:
   group: yolks-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   REGISTRY: ghcr.io/xena-studios
@@ -31,11 +33,14 @@ env:
 jobs:
   matrix:
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     outputs:
       builds: ${{ steps.m.outputs.builds }}
       tags: ${{ steps.m.outputs.tags }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: m
         run: |
           echo "builds=$(jq -c '[.images[] as $i | $i.platforms[] | {image: $i.image, tag: $i.tag, dir: $i.dir, version: $i.version, platform: .}]' yolks/images.json)" >> "$GITHUB_OUTPUT"
@@ -49,11 +54,14 @@ jobs:
         include: ${{ fromJSON(needs.matrix.outputs.builds) }}
     name: ${{ matrix.image }}:${{ matrix.tag }} (${{ matrix.platform }})
     runs-on: ${{ matrix.platform == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -94,7 +102,7 @@ jobs:
           mkdir -p digests
           echo "${{ steps.push.outputs.digest }}" > "digests/${{ matrix.image }}--${{ matrix.tag }}--${{ matrix.platform }}"
       - if: env.PUBLISH == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digest-${{ matrix.image }}-${{ matrix.tag }}-${{ matrix.platform }}
           path: digests/*
@@ -104,11 +112,12 @@ jobs:
     needs: [matrix, build]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: digest-*
           merge-multiple: true
