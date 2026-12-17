@@ -52,6 +52,10 @@ impl Core {
     pub(super) fn spawn_install_with(&self, id: &str, extras: Extras) {
         let inner = self.inner.clone();
         let id = id.to_string();
+        // Stop or Kill since it was marked Installing: it doesn't run.
+        let Some(registration) = inner.claim_install(&id) else {
+            return;
+        };
         let marked = inner.modify_config(&id, |config| {
             config.install_pending = Some(PendingInstall {
                 to: config.version.clone(),
@@ -62,19 +66,17 @@ impl Core {
         if let Err(e) = marked {
             tracing::warn!("couldn't note the install in the server's settings: {e}");
         }
-        let task = {
-            let (inner, id) = (inner.clone(), id.clone());
-            self.runtime.spawn(activity::keep_actor(async move {
+        // Cancelled from now on, before or while it runs: it stops.
+        self.runtime.spawn(futures_util::future::Abortable::new(
+            activity::keep_actor(async move {
                 if let Err(e) = install(&inner, &id, &extras).await {
                     inner.say(&id, format!("Install failed: {e}"));
                     inner.set_state(&id, ServerState::InstallFailed, Some(e.to_string()));
                     inner.diagnose(&id, None);
                 }
-            }))
-        };
-        if let Some(entry) = lock(&inner.servers).get_mut(&id) {
-            entry.install_task = Some(task.abort_handle());
-        }
+            }),
+            registration,
+        ));
     }
 
     /// Whether an earlier run of Raptr left this server's process (or Docker

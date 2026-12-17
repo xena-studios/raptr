@@ -11,7 +11,7 @@ use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::transfers::Job;
-use super::{check_name, ensure_inside, resolve};
+use super::{check_name, ensure_inside, join_inside, resolve};
 use crate::storage::paths::Paths;
 use crate::{Error, Result};
 
@@ -561,10 +561,7 @@ async fn copy_all(
         if job.cancelled() {
             return Err(cancelled());
         }
-        let local: PathBuf = item
-            .parts
-            .iter()
-            .fold(dest.to_path_buf(), |p, part| p.join(part));
+        let local: PathBuf = join_inside(dest, item.parts.iter().collect::<PathBuf>())?;
         if item.dir {
             place_folder(real_root, &local)?;
             continue;

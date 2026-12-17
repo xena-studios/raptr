@@ -165,8 +165,10 @@ struct Entry {
     diagnosis: Option<Arc<diagnose::Diagnosis>>,
     /// A process or container from an earlier run of Raptr may still be running.
     leftover: bool,
-    /// The running install, so Stop and Kill can cancel it.
-    install_task: Option<tokio::task::AbortHandle>,
+    /// The install that runs (or is about to), so Stop and Kill can cancel it. Taken
+    /// in the same step that sets `Installing` ([`Inner::claim_install`]), so a cancel
+    /// is never lost before the task exists.
+    install_task: Option<futures_util::future::AbortHandle>,
     /// Since when it's had no players, for "stop when empty".
     empty_since: Option<Instant>,
     /// Since when it's had no players, by the clock, for "when empty" schedules. Kept

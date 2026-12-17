@@ -249,19 +249,19 @@ fn finds_the_install_and_local_data() {
     );
 
     let file = install.settings(folder);
-    assert!(!has_local_data(luckperms(), &file));
+    assert!(!has_local_data(luckperms(), folder, &file));
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(file.with_file_name("luckperms-h2-v2.mv.db"), "x").unwrap();
     // No config yet: H2 is the default.
-    assert!(has_local_data(luckperms(), &file));
+    assert!(has_local_data(luckperms(), folder, &file));
     std::fs::write(&file, LUCKPERMS).unwrap();
-    assert!(has_local_data(luckperms(), &file));
+    assert!(has_local_data(luckperms(), folder, &file));
     std::fs::write(
         &file,
         LUCKPERMS.replace("storage-method: h2", "storage-method: MariaDB"),
     )
     .unwrap();
-    assert!(!has_local_data(luckperms(), &file));
+    assert!(!has_local_data(luckperms(), folder, &file));
 }
 
 /// LuckPerms on a server, played: answers export and import like the real one.
@@ -367,10 +367,11 @@ fn luckperms_server(data: bool) -> (tempfile::TempDir, PathBuf) {
     (dir, file)
 }
 
-fn switch_for<'a>(file: &Path, install: &'a Install) -> Switch<'a> {
+fn switch_for<'a>(root: &Path, file: &Path, install: &'a Install) -> Switch<'a> {
     Switch {
         plugin: luckperms(),
         install,
+        root: root.to_path_buf(),
         file: file.to_path_buf(),
         label: "luckperms".into(),
         engine: DbEngine::Mariadb,
@@ -405,7 +406,7 @@ async fn without_data_it_only_writes_the_settings() {
     let install = installed(luckperms(), dir.path()).unwrap();
     let fake = Fake::new(file.clone(), ServerState::Offline);
     let (calls, record) = recorder();
-    let said = switch(&fake, &switch_for(&file, install), record)
+    let said = switch(&fake, &switch_for(dir.path(), &file, install), record)
         .await
         .unwrap();
     assert_eq!(
@@ -440,7 +441,7 @@ async fn moves_data_from_a_stopped_server_and_stops_it_again() {
     let install = installed(luckperms(), dir.path()).unwrap();
     let fake = Fake::new(file.clone(), ServerState::Offline);
     let (calls, record) = recorder();
-    let said = switch(&fake, &switch_for(&file, install), record)
+    let said = switch(&fake, &switch_for(dir.path(), &file, install), record)
         .await
         .unwrap();
     assert!(
@@ -470,7 +471,7 @@ async fn a_running_server_stays_running() {
     let install = installed(luckperms(), dir.path()).unwrap();
     let fake = Fake::new(file.clone(), ServerState::Running);
     let (_, record) = recorder();
-    switch(&fake, &switch_for(&file, install), record)
+    switch(&fake, &switch_for(dir.path(), &file, install), record)
         .await
         .unwrap();
     assert_eq!(fake.state_now(), ServerState::Running);
@@ -483,7 +484,7 @@ async fn a_failed_import_puts_the_old_settings_back() {
     let mut fake = Fake::new(file.clone(), ServerState::Running);
     fake.import_says = "[LP] File raptr-move.json.gz does not exist";
     let (calls, record) = recorder();
-    let e = switch(&fake, &switch_for(&file, install), record)
+    let e = switch(&fake, &switch_for(dir.path(), &file, install), record)
         .await
         .unwrap_err()
         .to_string();
@@ -505,7 +506,7 @@ async fn an_export_that_never_finishes_changes_nothing() {
     let mut fake = Fake::new(file.clone(), ServerState::Offline);
     fake.exports = false;
     let (calls, record) = recorder();
-    let e = switch(&fake, &switch_for(&file, install), record)
+    let e = switch(&fake, &switch_for(dir.path(), &file, install), record)
         .await
         .unwrap_err()
         .to_string();
@@ -987,22 +988,38 @@ fn each_plugin_is_found_switched_and_rotated() {
         let (dir, file) = server_with(case);
         let install = installed(plugin, dir.path()).unwrap_or_else(|| panic!("{}", case.jar));
         assert_eq!(install.settings(dir.path()), file, "{}", case.id);
-        assert!(has_local_data(plugin, &file), "{}: local data", case.jar);
+        assert!(
+            has_local_data(plugin, dir.path(), &file),
+            "{}: local data",
+            case.jar
+        );
 
-        write_settings(plugin, DbEngine::Mariadb, &file, &connection(), |_| true).unwrap();
+        write_settings(
+            plugin,
+            DbEngine::Mariadb,
+            dir.path(),
+            &file,
+            &connection(),
+            |_| true,
+        )
+        .unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         for (key, want) in case.expect {
             assert_eq!(parsed(&text, key), *want, "{}: {key}\n{text}", case.jar);
         }
         assert!(text.contains(case.comment), "{}: comment\n{text}", case.jar);
-        assert!(!has_local_data(plugin, &file), "{}: still local", case.jar);
+        assert!(
+            !has_local_data(plugin, dir.path(), &file),
+            "{}: still local",
+            case.jar
+        );
         // Its own data stays where it was.
         assert!(file.parent().unwrap().join(case.data).exists());
 
         // A new password changes the password's line and nothing else.
         let mut c = connection();
         c.password = "Rotated42".into();
-        write_settings(plugin, DbEngine::Mariadb, &file, &c, |_| true).unwrap();
+        write_settings(plugin, DbEngine::Mariadb, dir.path(), &file, &c, |_| true).unwrap();
         let rotated = std::fs::read_to_string(&file).unwrap();
         let changed: Vec<(&str, &str)> = text
             .lines()
@@ -1013,7 +1030,7 @@ fn each_plugin_is_found_switched_and_rotated() {
         assert!(changed[0].1.contains("'Rotated42'"), "{}", case.jar);
         assert_eq!(text.lines().count(), rotated.lines().count());
         // Twice is the same as once.
-        write_settings(plugin, DbEngine::Mariadb, &file, &c, |_| true).unwrap();
+        write_settings(plugin, DbEngine::Mariadb, dir.path(), &file, &c, |_| true).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), rotated);
     }
 }
@@ -1044,7 +1061,11 @@ fn plugin_files_are_found_in_any_case_and_jars_as_words() {
     let install = installed(Plugin::find("litebans").unwrap(), dir.path()).unwrap();
     let file = install.settings(dir.path());
     assert!(file.is_file(), "{}", file.display());
-    assert!(has_local_data(Plugin::find("litebans").unwrap(), &file));
+    assert!(has_local_data(
+        Plugin::find("litebans").unwrap(),
+        dir.path(),
+        &file
+    ));
 
     // Older CMI keeps dataBaseInfo.yml in its own folder.
     let dir = tempfile::tempdir().unwrap();
@@ -1078,7 +1099,15 @@ fn advancedban_writes_mysql_yml_when_it_has_one() {
     let old = "MySQL:\n  IP: localhost\n  DB-Name: bans\n  Username: root\n  Password: ''\n  Port: 3306\n";
     let mysql = file.with_file_name("MySQL.yml");
     std::fs::write(&mysql, old).unwrap();
-    write_settings(ab, DbEngine::Mariadb, &file, &connection(), |_| true).unwrap();
+    write_settings(
+        ab,
+        DbEngine::Mariadb,
+        dir.path(),
+        &file,
+        &connection(),
+        |_| true,
+    )
+    .unwrap();
     let config = std::fs::read_to_string(&file).unwrap();
     let mysql = std::fs::read_to_string(&mysql).unwrap();
     assert_eq!(parsed(&config, "UseMySQL"), "true");
@@ -1110,10 +1139,11 @@ fn deeper_keys_are_found_and_added() {
     );
 }
 
-fn switch_of<'a>(plugin: &'a Plugin, file: &Path, install: &'a Install) -> Switch<'a> {
+fn switch_of<'a>(plugin: &'a Plugin, root: &Path, file: &Path, install: &'a Install) -> Switch<'a> {
     Switch {
         plugin,
         install,
+        root: root.to_path_buf(),
         file: file.to_path_buf(),
         label: "stats".into(),
         engine: DbEngine::Mariadb,
@@ -1129,7 +1159,7 @@ async fn data_raptr_cant_move_needs_start_empty_and_stays() {
     let (dir, file) = server_with(&CASES[0]);
     let install = installed(cp, dir.path()).unwrap();
     let fake = Fake::new(file.clone(), ServerState::Offline);
-    let mut s = switch_of(cp, &file, install);
+    let mut s = switch_of(cp, dir.path(), &file, install);
     let (calls, record) = recorder();
     let e = switch(&fake, &s, &record).await.unwrap_err().to_string();
     assert!(
@@ -1159,7 +1189,7 @@ async fn plan_moves_its_data_with_its_own_command_before_switching() {
     let mut fake = Fake::new(file.clone(), ServerState::Running);
     fake.import_says = "\u{1b}[0;32;1m> Success!\u{1b}[m";
     let (calls, record) = recorder();
-    let said = switch(&fake, &switch_of(plan, &file, install), record)
+    let said = switch(&fake, &switch_of(plan, dir.path(), &file, install), record)
         .await
         .unwrap();
     assert!(
@@ -1197,7 +1227,7 @@ async fn a_failed_plan_move_changes_nothing() {
     let mut fake = Fake::new(file.clone(), ServerState::Offline);
     fake.import_says = "> Something went wrong: Access denied for user";
     let (calls, record) = recorder();
-    let e = switch(&fake, &switch_of(plan, &file, install), record)
+    let e = switch(&fake, &switch_of(plan, dir.path(), &file, install), record)
         .await
         .unwrap_err()
         .to_string();
@@ -1628,4 +1658,56 @@ fn luckperms_takes_a_mongodb_database_and_no_other_plugin_does() {
     .unwrap();
     assert_eq!(parsed(&t, "storage-method"), "MongoDB");
     assert_eq!(parsed(&t, "data.password"), "{{db.lp.password}}");
+}
+
+/// "Use for LuckPerms" reads and writes the plugin's settings only inside the server's
+/// folder: a plugin folder (or settings file) the server made a link to somewhere else
+/// is refused, and nothing there is read or changed.
+#[cfg(unix)]
+#[test]
+fn plugin_settings_behind_a_link_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("server");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(root.join("plugins")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(root.join("plugins/LuckPerms-Bukkit-5.4.141.jar"), "").unwrap();
+    std::fs::write(outside.join("config.yml"), LUCKPERMS).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("plugins/LuckPerms")).unwrap();
+    let install = installed(luckperms(), &root).unwrap();
+    let file = install.settings(&root);
+    assert!(
+        write_settings(
+            luckperms(),
+            DbEngine::Mariadb,
+            &root,
+            &file,
+            &connection(),
+            |_| true
+        )
+        .is_err()
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.join("config.yml")).unwrap(),
+        LUCKPERMS
+    );
+    // A settings file that's a link out is refused too.
+    std::fs::remove_file(root.join("plugins/LuckPerms")).unwrap();
+    std::fs::create_dir_all(root.join("plugins/LuckPerms")).unwrap();
+    std::os::unix::fs::symlink(outside.join("config.yml"), &file).unwrap();
+    assert!(
+        write_settings(
+            luckperms(),
+            DbEngine::Mariadb,
+            &root,
+            &file,
+            &connection(),
+            |_| true
+        )
+        .is_err()
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.join("config.yml")).unwrap(),
+        LUCKPERMS
+    );
 }

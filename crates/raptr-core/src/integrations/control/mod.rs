@@ -942,24 +942,25 @@ fn only_this_user(file: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
-/// 128 random-enough bits from the standard library's seeded hasher (no `rand`).
-#[cfg(not(unix))]
+/// 256 bits from the system's secure random number source, as hex.
+#[cfg_attr(unix, allow(dead_code))]
 fn random_token() -> String {
-    use std::hash::{BuildHasher as _, Hasher as _};
-    let mut out = String::new();
-    for i in 0..2u64 {
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_u64(i);
-        h.write_u128(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or_default(),
-        );
-        h.write_u32(std::process::id());
-        out.push_str(&format!("{:016x}", h.finish()));
-    }
-    out
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("the system has a random number source");
+    hex::encode(bytes)
+}
+
+/// Whether `given` is `token`, compared in constant time: how long it takes says
+/// nothing about how much of it was right.
+fn token_matches(given: Option<&str>, token: &str) -> bool {
+    let given = given.unwrap_or_default().as_bytes();
+    let token = token.as_bytes();
+    // Every byte is looked at, whatever differs first; the length is no secret.
+    let differs = given
+        .iter()
+        .zip(token)
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b));
+    given.len() == token.len() && std::hint::black_box(differs) == 0
 }
 
 /// The longest socket path that works everywhere: macOS allows 104 bytes, Linux 108.
@@ -1263,7 +1264,7 @@ async fn handle_line(line: &[u8], ctx: &Ctx, conn: &mut Conn) -> Value {
         if let Some(token) = &ctx.token
             && !conn.authed
         {
-            if params.get("token").and_then(Value::as_str) != Some(token.as_str()) {
+            if !token_matches(params.get("token").and_then(Value::as_str), token) {
                 return reply(
                     id,
                     Err(RpcError::new(RpcError::UNAUTHORIZED, "wrong token")),

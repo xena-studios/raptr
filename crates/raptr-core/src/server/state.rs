@@ -9,7 +9,19 @@ use crate::runtime::supervisor::ProcessHandle;
 use crate::storage::store;
 use crate::{ConsoleLine, Error, Event, LineSource, Result, ServerConfig, ServerState};
 
-use super::{Inner, MAX_QUEUED_LOSSY, lock};
+use super::{Entry, Inner, MAX_QUEUED_LOSSY, lock};
+
+/// [`Inner::claim_install`] for an entry already locked.
+pub(crate) fn claim_install_of(
+    entry: &mut Entry,
+) -> Option<futures_util::future::AbortRegistration> {
+    if entry.state != ServerState::Installing {
+        return None;
+    }
+    let (handle, registration) = futures_util::future::AbortHandle::new_pair();
+    entry.install_task = Some(handle);
+    Some(registration)
+}
 
 /// Why a server whose process an earlier run of Raptr left running can't start, be
 /// restored, reinstalled or deleted.
@@ -26,7 +38,22 @@ pub(crate) struct PowerNote {
 }
 
 impl Inner {
-    /// Cancels a running install (Stop and Kill do this). Returns whether there was one.
+    /// Notes the install about to run for `id`, which must still be `Installing`:
+    /// returns what makes its task abortable, or `None` when Stop or Kill cancelled it
+    /// already (then it mustn't run). Checked and noted under one lock with
+    /// [`Self::cancel_install`], so a cancel either finds this or is seen here.
+    pub(crate) fn claim_install(
+        &self,
+        id: &str,
+    ) -> Option<futures_util::future::AbortRegistration> {
+        let mut servers = lock(&self.servers);
+        let entry = servers.get_mut(id)?;
+        claim_install_of(entry)
+    }
+
+    /// Cancels an install (Stop and Kill do this): one that runs is stopped, and one
+    /// about to start never does ([`Self::claim_install`]). Returns whether there was
+    /// one.
     pub fn cancel_install(&self, id: &str) -> bool {
         let task = {
             let mut servers = lock(&self.servers);

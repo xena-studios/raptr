@@ -183,7 +183,7 @@ fn ai_tools_read_files_with_database_passwords_hidden() {
 #[test]
 fn ai_tools_ask_before_opening_a_database_host() {
     use crate::storage::activity::Actor;
-    let (_dir, core) = crate::databases::plugins::tests::core_with_link(&[]);
+    let (dir, core) = crate::databases::plugins::tests::core_with_link(&[]);
     core.inner
         .dbs
         .modify(&core.inner.paths, |s| {
@@ -253,6 +253,29 @@ fn ai_tools_ask_before_opening_a_database_host() {
             .starts_with("-----BEGIN CERTIFICATE-----")
     );
     assert_eq!(ca["file_name"], "raptr-mariadb-ca.pem");
+    // Through Raptr Cloud it can be read, but not saved to a file on this computer.
+    let saved = dir.path().join("ca.pem");
+    let e = core
+        .block_on(call_as(
+            &ctx,
+            &cloud(&["admin"]),
+            Actor::cloud("Ada", "Ada's Mac", None),
+            "db_host_ca",
+            &json!({ "id": "mariadb", "save_to": saved.to_string_lossy() }),
+        ))
+        .unwrap_err();
+    assert_eq!(e.code, RpcError::FORBIDDEN, "{}", e.message);
+    assert!(!saved.exists());
+    let remote = core
+        .block_on(call_as(
+            &ctx,
+            &cloud(&["admin"]),
+            Actor::cloud("Ada", "Ada's Mac", None),
+            "db_host_ca",
+            &json!({ "id": "mariadb" }),
+        ))
+        .unwrap();
+    assert_eq!(remote["pem"], ca["pem"]);
     let view = core
         .block_on(call_as(
             &ctx,
@@ -524,4 +547,24 @@ fn only_the_owner_imports_from_any_path() {
         &json!({ "upload": id, "offset": 0, "data": "QQ==" }),
     ));
     assert!(r.is_err());
+}
+
+/// The Windows control token is 256 bits from the system's secure random source, and
+/// checked in constant time.
+#[test]
+fn control_tokens_are_random_and_checked_whole() {
+    let a = super::random_token();
+    assert_eq!(a.len(), 64);
+    assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+    assert_ne!(a, super::random_token());
+    assert!(super::token_matches(Some(&a), &a));
+    assert!(!super::token_matches(Some(&a[..63]), &a));
+    assert!(!super::token_matches(Some(&format!("{a}0")), &a));
+    let mut wrong = a.clone().into_bytes();
+    wrong[63] = if wrong[63] == b'0' { b'1' } else { b'0' };
+    assert!(!super::token_matches(
+        Some(std::str::from_utf8(&wrong).unwrap()),
+        &a
+    ));
+    assert!(!super::token_matches(None, &a));
 }

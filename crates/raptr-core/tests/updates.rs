@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use raptr_core::ServerState;
@@ -108,39 +109,78 @@ fn a_build_that_runs_is_kept_and_a_stopped_server_stays_stopped() {
     );
 }
 
+/// An install step that waits for the test: it says when it's running (after writing
+/// `half-installed` when `write`), then holds until released (or 60 seconds pass).
+fn held_install(
+    write: bool,
+) -> (
+    raptr_core::server::update::InstallFn,
+    Receiver<()>,
+    Sender<()>,
+) {
+    let (started_tx, started) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let install = Box::new(move |folder: &std::path::Path| {
+        if write {
+            std::fs::write(folder.join("half-installed"), b"").unwrap();
+        }
+        let _ = started_tx.send(());
+        let _ = released.recv_timeout(Duration::from_secs(60));
+        Ok(())
+    });
+    (install, started, release)
+}
+
+fn assert_put_back(core: &raptr_core::Core, id: &str, folder: &std::path::Path) {
+    let server = core.server(id).unwrap();
+    assert_eq!(server.state, ServerState::Offline);
+    assert_eq!(server.busy, None);
+    assert_eq!(server.config.installed.unwrap().build, None);
+    assert!(!folder.join("half-installed").exists());
+    // It can start normally afterwards.
+    let mut console = Vec::new();
+    core.start(id).unwrap();
+    wait_for(core, ServerState::Running, &mut console);
+    core.kill(id).unwrap();
+    wait_for(core, ServerState::Offline, &mut console);
+}
+
 #[test]
 fn kill_cancels_an_update_and_puts_the_old_build_back() {
     let (dir, core, id) = setup();
     let folder = dir.path().join("servers/fake");
-    let job = core.safe_update_with(
-        &id,
-        "build 2",
-        Box::new(|folder| {
-            std::fs::write(folder.join("half-installed"), b"").unwrap();
-            std::thread::sleep(Duration::from_secs(3));
-            Ok(())
-        }),
-        WATCH,
-    );
+    let (install, started, release) = held_install(true);
+    let job = core.safe_update_with(&id, "build 2", install, WATCH);
+    // The new build is half in when Kill comes.
+    started
+        .recv_timeout(Duration::from_secs(20))
+        .expect("never installed");
+    assert_eq!(core.server(&id).unwrap().state, ServerState::Installing);
+    // Starting is refused while it updates.
+    assert!(core.start(&id).is_err());
+    core.kill(&id).unwrap();
+    let outcome = core.block_on(job).unwrap();
+    let _ = release.send(());
+    assert_eq!(outcome, UpdateOutcome::Cancelled);
+    assert_put_back(&core, &id, &folder);
+}
+
+/// A Kill the moment it shows Installing, before the install's task may even exist,
+/// is never lost: the update is cancelled, not finished.
+#[test]
+fn a_kill_as_the_install_begins_is_never_lost() {
+    let (dir, core, id) = setup();
+    let folder = dir.path().join("servers/fake");
+    let (install, _started, release) = held_install(false);
+    let job = core.safe_update_with(&id, "build 2", install, WATCH);
     let began = Instant::now();
     while core.server(&id).unwrap().state != ServerState::Installing {
         assert!(began.elapsed() < Duration::from_secs(20), "never installed");
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::yield_now();
     }
-    // Starting is refused while it updates.
-    assert!(core.start(&id).is_err());
-    std::thread::sleep(Duration::from_millis(200));
     core.kill(&id).unwrap();
     let outcome = core.block_on(job).unwrap();
+    let _ = release.send(());
     assert_eq!(outcome, UpdateOutcome::Cancelled);
-    let server = core.server(&id).unwrap();
-    assert_eq!(server.state, ServerState::Offline);
-    assert_eq!(server.busy, None);
-    assert!(!folder.join("half-installed").exists());
-    // It can start normally afterwards.
-    let mut console = Vec::new();
-    core.start(&id).unwrap();
-    wait_for(&core, ServerState::Running, &mut console);
-    core.kill(&id).unwrap();
-    wait_for(&core, ServerState::Offline, &mut console);
+    assert_put_back(&core, &id, &folder);
 }

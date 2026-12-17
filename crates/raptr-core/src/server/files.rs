@@ -382,19 +382,24 @@ impl Core {
         let inner = self.inner.clone();
         let archive = archive.to_path_buf();
         self.spawn(async move {
-            let staging = inner
-                .paths
-                .temp()
-                .join(format!("import-{}", std::process::id()));
+            // Its own folder: two imports at once never share one.
+            let staging = inner.paths.temp().join(format!(
+                "import-{}-{}",
+                std::process::id(),
+                files::unique_suffix()
+            ));
             let unpacked = staging.clone();
             let config = tokio::task::spawn_blocking(move || -> Result<ServerConfig> {
-                crate::runtime::java::extract(&archive, &unpacked)?;
-                let settings = unpacked.join(store::CONFIG_FILE);
-                let config = store::read(&settings).map_err(|_| {
-                    Error::InvalidState("That zip isn't a server exported from Raptr.".into())
-                })?;
-                let _ = std::fs::remove_file(&settings);
-                Ok(config)
+                crate::runtime::java::extract_without_links(&archive, &unpacked)?;
+                let text = exported_settings(&archive)
+                    .or_else(|| std::fs::read_to_string(unpacked.join(store::CONFIG_FILE)).ok());
+                // The settings live outside the folder: no copy of them stays in it, in
+                // any case ("RAPTR.TOML" is the same file on most Macs and Windows).
+                remove_settings_files(&unpacked);
+                text.and_then(|t| toml::from_str::<ServerConfig>(&t).ok())
+                    .ok_or_else(|| {
+                        Error::InvalidState("That zip isn't a server exported from Raptr.".into())
+                    })
             })
             .await
             .map_err(|e| Error::Other(e.to_string()))?;
@@ -531,6 +536,43 @@ pub(crate) fn untrusted_import(
 }
 
 /// Adds one file to a finished zip.
+/// The settings an exported `.zip` holds: its last entry named exactly `raptr.toml`
+/// (the export adds them after the folder's files). Read from the zip itself, so a
+/// `RAPTR.TOML` the server wrote into its folder can't stand in for them on a disk
+/// that doesn't tell the two apart.
+fn exported_settings(archive: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(archive).ok()?).ok()?;
+    let index = (0..zip.len())
+        .rev()
+        .find(|&i| matches!(zip.name_for_index(i), Some(Ok(name)) if name == store::CONFIG_FILE))?;
+    let mut text = String::new();
+    zip.by_index(index)
+        .ok()?
+        .take(1024 * 1024)
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
+}
+
+/// Removes every file at the top of `folder` named like the settings, in any case.
+fn remove_settings_files(folder: &Path) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(store::is_config_name)
+        {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                let _ = std::fs::remove_dir_all(&path);
+            } else {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
 fn add_to_zip(zip_path: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let file = std::fs::OpenOptions::new()

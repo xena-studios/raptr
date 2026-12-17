@@ -14,7 +14,7 @@ pub fn extract_into(
     staging: &Path,
     keep: &[String],
 ) -> Result<()> {
-    crate::runtime::java::extract(archive, staging)?;
+    crate::runtime::java::extract_without_links(archive, staging)?;
     let source = staging.join(subfolder);
     if !source.is_dir() {
         return Err(Error::Other(format!(

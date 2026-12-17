@@ -751,3 +751,275 @@ fn editing_a_script_keeps_it_runnable() {
     let mode = std::fs::metadata(&file).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o755);
 }
+
+/// Names a person types are refused when Windows would read them as something else:
+/// a drive or stream (`:`), a control character, a trailing dot or space, or a device,
+/// on every computer, so a folder can move between them.
+#[test]
+fn names_windows_reads_otherwise_are_refused_everywhere() {
+    for bad in [
+        "C:evil",
+        "c:",
+        "a:b",
+        "file.txt:stream",
+        "tab\there",
+        "bell\u{7}",
+        "name.",
+        "name..",
+        "...",
+        "CON",
+        "con",
+        "Nul.txt",
+        "aux.tar.gz",
+        "PRN",
+        "COM1",
+        "com9.log",
+        "LPT1",
+        "lpt9.txt",
+        "COM\u{b9}",
+        "CONIN$",
+        "nul .txt",
+    ] {
+        assert!(check_name(bad).is_err(), "{bad:?}");
+    }
+    for good in [
+        "server.properties",
+        ".env",
+        "CONSOLE.log",
+        "console",
+        "nullable.txt",
+        "COM10",
+        "LPT0x",
+        "aux-world",
+        "a.b.c",
+        "  spaced out  ",
+    ] {
+        assert!(check_name(good).is_ok(), "{good:?}");
+    }
+    // Every way in that takes a typed name refuses them.
+    let (_dir, paths) = server();
+    std::fs::write(paths.server("s").join("a.txt"), "x").unwrap();
+    for bad in ["C:evil", "NUL", "x."] {
+        assert!(create_file(&paths, "s", "", bad).is_err(), "{bad}");
+        assert!(create_folder(&paths, "s", "", bad).is_err(), "{bad}");
+        assert!(rename(&paths, "s", "a.txt", bad).is_err(), "{bad}");
+        assert!(
+            compress(
+                &paths,
+                "s",
+                "",
+                &["a.txt".into()],
+                ArchiveFormat::Zip,
+                Some(bad)
+            )
+            .is_err(),
+            "{bad}"
+        );
+    }
+    let url = reqwest::Url::parse("https://example.com/C%3Aevil").unwrap();
+    assert!(download_name(&url, None).is_err());
+    assert!(download_name(&url, Some("CON.jar")).is_err());
+}
+
+/// Joined paths never leave the folder by their spelling: no root, drive or `..`.
+#[test]
+fn joined_paths_stay_in_the_folder() {
+    let dir = Path::new("base");
+    assert_eq!(join_inside(dir, "a/./b").unwrap(), Path::new("base/a/b"));
+    assert_eq!(join_inside(dir, "").unwrap(), Path::new("base"));
+    for bad in ["../x", "a/../../x", "/etc/passwd", "a/.."] {
+        assert!(join_inside(dir, bad).is_err(), "{bad}");
+    }
+    let (_dir, paths) = server();
+    assert_eq!(resolve(&paths, "s", ".").unwrap(), paths.server("s"));
+    assert!(resolve(&paths, "s", "../t").is_err());
+}
+
+/// On Windows, `C:evil` would make `join` leave the folder for drive C, `C:\x` is a
+/// whole other path, `a:b` is a stream and `NUL` a device: every way in refuses them.
+#[cfg(windows)]
+#[test]
+fn windows_drives_streams_and_devices_are_refused() {
+    let (dir, paths) = server();
+    let base = Path::new(r"C:\base");
+    for bad in [
+        "C:evil",
+        r"C:\evil",
+        "C:/evil",
+        r"\\server\share\x",
+        r"\\?\C:\x",
+        r"\evil",
+        "a:b",
+        "plugins/a.txt:stream",
+        "NUL",
+        "plugins/con.txt",
+        "name.",
+        "name ",
+        r"a\..\..\x",
+    ] {
+        assert!(join_inside(base, bad).is_err(), "{bad}");
+        assert!(resolve(&paths, "s", bad).is_err(), "{bad}");
+    }
+    assert!(join_inside(base, r"plugins\LuckPerms\config.yml").is_ok());
+    // Nothing lands outside the server's folder, nor in the working folder's drive.
+    let root = paths.server("s");
+    std::fs::write(root.join("a.txt"), "x").unwrap();
+    for bad in ["C:evil", "D:evil", "a.txt:stream"] {
+        assert!(create_file(&paths, "s", "", bad).is_err(), "{bad}");
+        assert!(create_folder(&paths, "s", "", bad).is_err(), "{bad}");
+        assert!(rename(&paths, "s", "a.txt", bad).is_err(), "{bad}");
+        assert!(write_text(&paths, "s", bad, "x").is_err(), "{bad}");
+    }
+    assert!(root.join("a.txt").is_file());
+    assert!(!Path::new("evil").exists());
+    // Archives naming a drive or a device skip those entries.
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(root.join("w.zip")).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    for name in ["C:evil.txt", "nul.txt", "ok.txt", "x.txt:stream"] {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(b"x").unwrap();
+    }
+    zip.finish().unwrap();
+    // A leading drive is dropped (the zip crate's own rule), so that entry lands
+    // inside; the device and the stream are skipped.
+    assert_eq!(extract(&paths, "s", "w.zip").unwrap(), 2);
+    assert!(root.join("ok.txt").is_file());
+    assert!(root.join("evil.txt").is_file());
+    assert!(!dir.path().join("evil.txt").exists());
+    assert!(!root.join("x.txt").exists());
+}
+
+/// A broken symlink planted where a copy would go is never written through: the copy
+/// takes another name, and nothing appears where the link points.
+#[cfg(unix)]
+#[test]
+fn copies_never_write_through_a_planted_link() {
+    let (dir, paths) = server();
+    let root = paths.server("s");
+    let target = dir.path().join("host-file");
+    std::fs::write(root.join("ops.json"), "[]").unwrap();
+    std::os::unix::fs::symlink(&target, root.join("ops copy.json")).unwrap();
+    assert_eq!(
+        duplicate(&paths, "s", "ops.json").unwrap(),
+        "ops copy 2.json"
+    );
+    assert!(!target.exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join("ops copy 2.json")).unwrap(),
+        "[]"
+    );
+    // Import: a link named like what comes in is skipped over too.
+    let source = dir.path().join("from/world.dat");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(&source, "world").unwrap();
+    std::os::unix::fs::symlink(&target, root.join("world.dat")).unwrap();
+    assert_eq!(
+        import(&paths, "s", "", std::slice::from_ref(&source)).unwrap(),
+        ["world (2).dat"]
+    );
+    assert!(!target.exists());
+    // A folder copied into a fresh name never goes into a planted link either.
+    let outside = dir.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(root.join("plugins")).unwrap();
+    std::fs::write(root.join("plugins/a.yml"), "a").unwrap();
+    assert!(copy_new(&root.join("plugins"), &outside).is_err());
+    assert!(!outside.join("a.yml").exists());
+    // And an archive's name.
+    std::os::unix::fs::symlink(&target, root.join("pack.zip")).unwrap();
+    assert_eq!(
+        compress(
+            &paths,
+            "s",
+            "",
+            &["plugins".into()],
+            ArchiveFormat::Zip,
+            Some("pack")
+        )
+        .unwrap(),
+        "pack-2.zip"
+    );
+    assert!(!target.exists());
+}
+
+/// Links in a tar (symbolic and hard) don't come out, as for a zip: one could point
+/// anywhere on the computer.
+#[cfg(unix)]
+#[test]
+fn tar_links_are_skipped() {
+    let (dir, paths) = server();
+    let root = paths.server("s");
+    let secret = dir.path().join("secret.txt");
+    std::fs::write(&secret, "secret").unwrap();
+    let mut tar = tar::Builder::new(std::fs::File::create(root.join("l.tar")).unwrap());
+    for (name, kind, link) in [
+        ("sym", tar::EntryType::Symlink, secret.to_str().unwrap()),
+        ("hard", tar::EntryType::Link, secret.to_str().unwrap()),
+        ("rel", tar::EntryType::Symlink, "../../secret.txt"),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(kind);
+        header.set_size(0);
+        header.set_mode(0o777);
+        tar.append_link(&mut header, name, link).unwrap();
+    }
+    let mut header = tar::Header::new_gnu();
+    header.set_size(2);
+    header.set_mode(0o755);
+    header.set_cksum();
+    tar.append_data(&mut header, "run.sh", &b"hi"[..]).unwrap();
+    tar.finish().unwrap();
+    drop(tar);
+    assert_eq!(extract(&paths, "s", "l.tar").unwrap(), 1);
+    for name in ["sym", "hard", "rel"] {
+        assert!(
+            std::fs::symlink_metadata(root.join(name)).is_err(),
+            "{name}"
+        );
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(root.join("run.sh"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o755);
+    // A file in the tar written where a link was planted replaces the link.
+    std::os::unix::fs::symlink(&secret, root.join("run.sh.bak")).unwrap();
+    std::fs::remove_file(root.join("run.sh")).unwrap();
+    std::os::unix::fs::symlink(&secret, root.join("run.sh")).unwrap();
+    assert_eq!(extract(&paths, "s", "l.tar").unwrap(), 1);
+    assert!(!root.join("run.sh").is_symlink());
+    assert_eq!(std::fs::read_to_string(&secret).unwrap(), "secret");
+}
+
+/// The top folder can't be duplicated (into itself).
+#[test]
+fn the_top_folder_cant_be_duplicated() {
+    let (_dir, paths) = server();
+    std::fs::write(paths.server("s").join("a.txt"), "x").unwrap();
+    for top in ["", ".", "./", "/"] {
+        assert!(duplicate(&paths, "s", top).is_err(), "{top:?}");
+    }
+    assert_eq!(
+        std::fs::read_dir(paths.server("s")).unwrap().count(),
+        1,
+        "nothing was copied"
+    );
+}
+
+/// An archive that unpacks to more than its budget stops, and one with too many
+/// entries isn't unpacked.
+#[test]
+fn archive_bombs_stop() {
+    use std::io::Read;
+    let mut limited = Budget::new(std::io::repeat(0).take(10), 9);
+    let mut out = Vec::new();
+    assert!(limited.read_to_end(&mut out).is_err());
+    let mut fits = Budget::new(std::io::repeat(0).take(10), 10);
+    assert_eq!(fits.read_to_end(&mut Vec::new()).unwrap(), 10);
+    let mut seen = MAX_ENTRIES - 1;
+    assert!(count_entry(&mut seen).is_ok());
+    assert!(count_entry(&mut seen).is_err());
+    assert!(unpack_budget(Path::new(".")) <= MAX_UNPACKED_BYTES);
+}

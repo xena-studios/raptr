@@ -191,12 +191,12 @@ impl Core {
                 let plan = if path.is_dir() {
                     plan(&path, &path, None)?
                 } else if path.is_file() && is_archive(&path) {
-                    let stamp = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis())
-                        .unwrap_or_default();
-                    let staging = temp.join(format!("import-{}-{stamp}", std::process::id()));
-                    crate::runtime::java::extract(&path, &staging)?;
+                    let staging = temp.join(format!(
+                        "import-{}-{}",
+                        std::process::id(),
+                        crate::storage::files::unique_suffix()
+                    ));
+                    crate::runtime::java::extract_without_links(&path, &staging)?;
                     plan(&path, &staging, Some(staging.clone())).inspect_err(|_| {
                         let _ = std::fs::remove_dir_all(&staging);
                     })?
