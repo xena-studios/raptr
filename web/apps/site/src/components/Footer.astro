@@ -1,5 +1,6 @@
 ---
 import Logo from "./Logo.astro";
+import XenaMark from "./XenaMark.astro";
 import { CLOUD_URL, REPO_URL } from "../data/release";
 
 const year = new Date().getFullYear();
@@ -63,10 +64,15 @@ const groups: { title: string; links: [string, string][] }[] = [
       ))
     }
   </div>
+  <!-- The row every Xena site ends with: the XENA mark and the copyright. -->
   <div class="border-t border-rule">
-    <div class="wrap flex flex-col gap-2 py-6 font-mono text-xs tracking-wide text-text-muted uppercase sm:flex-row sm:justify-between">
-      <p>&copy; {year} Xena Studios</p>
-      <p>No telemetry. No account needed.</p>
+    <div class="wrap py-6 text-text-muted">
+      <p class="flex flex-wrap items-center gap-x-6 gap-y-3">
+        <a href="https://xenastudios.co" class="block text-text transition-colors duration-150 hover:text-accent">
+          <XenaMark class="block h-3 w-auto" />
+        </a>
+        <span class="font-mono text-xs tracking-wide uppercase">&copy; {year} Xena Studios</span>
+      </p>
     </div>
   </div>
 </footer>
