@@ -64,6 +64,9 @@ jobs:
   # The app's flows and accessibility checks (Playwright and axe, on the fake engine), split
   # across jobs: Chromium in one, WebKit (the slower) in two shards. Each installs only its
   # own browser. The frame budget check runs once per browser, on its own, in shard 1.
+  # They test the built app (`--mode e2e`: the desktop build with the fake engine kept in),
+  # served as static files, not the dev server: what people get, and no screen's code
+  # compiled on demand mid-test. Each job builds it (~15 s) while its browser installs.
   e2e:
     name: App flows (${{ matrix.browser }} ${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -78,6 +81,8 @@ jobs:
     defaults:
       run:
         working-directory: web
+    env:
+      RAPTR_E2E_BUILT: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,8 +96,15 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - name: ${{ matrix.browser }} and its system libraries
-        run: pnpm --filter @raptr/app exec playwright install --with-deps ${{ matrix.browser }}
+      - name: ${{ matrix.browser }} and its system libraries, and the app built for e2e
+        run: |
+          pnpm --filter @raptr/app build:e2e > "$RUNNER_TEMP/build-e2e.log" 2>&1 &
+          build=$!
+          pnpm --filter @raptr/app exec playwright install --with-deps ${{ matrix.browser }}
+          status=0
+          wait "$build" || status=$?
+          cat "$RUNNER_TEMP/build-e2e.log"
+          exit "$status"
       - name: App flows and accessibility
         run: pnpm --filter @raptr/app exec playwright test --project=${{ matrix.browser }} --shard=${{ matrix.shard }}
       - name: Frame budget under a console flood (on its own, one test at a time)

@@ -130,6 +130,9 @@ function webApp(cloudUrl: string): Plugin {
 
 export default defineConfig(({ mode }) => {
   const web = mode === "web";
+  // The build the e2e tests run against (`--mode e2e`): the desktop app's, with the fake
+  // engine and Cloud (as a plain browser gets them) and `?web`.
+  const e2e = mode === "e2e";
   const cloudUrl = process.env.VITE_RAPTR_CLOUD_URL || "https://cloud.raptr.dev";
   return {
     plugins: [
@@ -154,12 +157,24 @@ export default defineConfig(({ mode }) => {
     envPrefix: ["VITE_", "TAURI_ENV_"],
     build: {
       // The web app has its own folder, which Raptr Cloud's Worker serves.
-      outDir: web ? "dist-web" : "dist",
+      outDir: web ? "dist-web" : e2e ? "dist-e2e" : "dist",
       // The oldest web views Raptr supports: WebView2 (Chromium) and Safari 15.4 (macOS
       // 12.3+); the web app asks the same of browsers (iOS 15.4+).
       target: platform === "windows" ? "chrome105" : "safari15.4",
       minify: !debug,
       sourcemap: debug,
+      // The e2e build names each screen's chunk by its file (assets/routes/new-<hash>.js
+      // for src/routes/new.tsx), so a test can cut one off, as a deploy would.
+      ...(e2e && {
+        rollupOptions: {
+          output: {
+            chunkFileNames: ({ facadeModuleId }: { facadeModuleId: string | null }) => {
+              const route = facadeModuleId?.match(/\/src\/(routes\/.+)\.tsx$/)?.[1];
+              return route ? `assets/${route}-[hash].js` : "assets/[name]-[hash].js";
+            },
+          },
+        },
+      }),
     },
   };
 });

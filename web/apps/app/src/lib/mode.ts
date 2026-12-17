@@ -7,18 +7,20 @@ export const inDesktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" 
 const params =
   typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
 
-/** The web app: no engine on this computer, only Raptr Cloud machines. In dev mode,
- *  `?web` shows it against the made-up Cloud. */
+/** The web app's own build for cloud.raptr.dev (`build:web`), not dev mode or a test build. */
+export const webRelease = import.meta.env.VITE_RAPTR_WEB === "1" && import.meta.env.PROD;
+
+/** Dev mode, or the build the e2e tests run against (`vite build --mode e2e`). */
+const testable = import.meta.env.DEV || import.meta.env.MODE === "e2e";
+
+/** The web app: no engine on this computer, only Raptr Cloud machines. In dev mode (and
+ *  the e2e build), `?web` shows it against the made-up Cloud. */
 export const webBuild =
-  !inDesktop &&
-  (import.meta.env.VITE_RAPTR_WEB === "1" || (import.meta.env.DEV && params.has("web")));
+  !inDesktop && (import.meta.env.VITE_RAPTR_WEB === "1" || (testable && params.has("web")));
 
 /** Running against the made-up test servers (and the made-up Cloud) rather than real ones.
  *  `?fake` forces them. Never in the web app's own build: it ships without them. */
-export const usingFake =
-  import.meta.env.VITE_RAPTR_WEB === "1" && import.meta.env.PROD
-    ? false
-    : params.has("fake") || !inDesktop;
+export const usingFake = webRelease ? false : params.has("fake") || !inDesktop;
 
 /** This app's version (the web app has no engine to ask). */
 export const appVersion: string = import.meta.env.VITE_RAPTR_VERSION ?? "0.0.0";

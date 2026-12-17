@@ -19,7 +19,7 @@ import {
 } from "@raptr/protocol";
 import type { FakeCloud } from "@raptr/protocol/fake";
 import { deviceKeyPair, devicePublicKey } from "./device-key";
-import { inDesktop, usingFake, webBuild } from "./mode";
+import { inDesktop, usingFake, webRelease } from "./mode";
 
 export interface CloudBackend {
   kind: "web" | "desktop" | "fake";
@@ -66,8 +66,7 @@ function write(key: string, value: string | null): void {
 function webUrl(): string {
   const built = (import.meta.env.VITE_RAPTR_CLOUD_URL as string | undefined) || DEFAULT_CLOUD_URL;
   // The web app is served by Raptr Cloud itself: its API is this origin.
-  if (webBuild && import.meta.env.PROD)
-    return typeof location === "undefined" ? built : location.origin;
+  if (webRelease) return typeof location === "undefined" ? built : location.origin;
   return read(URL_KEY) || built;
 }
 
@@ -267,7 +266,7 @@ async function webBackend(): Promise<CloudBackend> {
     kind: "web",
     api,
     url: async () => webUrl(),
-    canSetUrl: !(webBuild && import.meta.env.PROD),
+    canSetUrl: !webRelease,
     setUrl: async (url) => {
       write(URL_KEY, url || null);
       location.reload();

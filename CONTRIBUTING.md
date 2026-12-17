@@ -97,7 +97,8 @@ Installers: `pnpm --dir web tauri build`; see [docs/PLATFORMS.md](docs/PLATFORMS
 | `check` | Biome, then type checks for every package, and that the brand files are up to date |
 | `format` | Biome, writing its fixes |
 | `test` | Vitest for the protocol package, the app and Cloud |
-| `e2e` | Playwright flows for the app (WebKit and Chromium) on the fake engine |
+| `e2e` | Playwright flows for the app (WebKit and Chromium) on the fake engine, against the dev server |
+| `e2e:build` | the same flows against the built app, as CI runs them (`vite build --mode e2e`) |
 | `e2e:perf` | the console flood measurement in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 | `build` | builds the tokens, the desktop app's UI, the web app, Cloud and the site |
 
