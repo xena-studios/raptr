@@ -234,6 +234,34 @@ describe("email addresses (finding 4)", () => {
   });
 });
 
+describe("signing in with a recovery code", () => {
+  it("tells the account, with how many are left; other codes don't", async () => {
+    const ada = await signUp("Ada");
+    const b = new Api();
+    await b.post("/v1/auth/email/start", { email: ada.email });
+    const verify = await b.post("/v1/auth/email/verify", { token: lastLink(ada.email).token });
+    const flow = verify.body.mfa as string;
+    expect(flow).toMatch(/^mfa_/);
+    let from = sent.length;
+    const ok = await b.post("/v1/auth/mfa/verify", { flow_id: flow, code: ada.recoveryCodes[0] });
+    expect(ok.status).toBe(200);
+    const [notice, ...more] = notices(ada.email, from);
+    expect(more).toEqual([]);
+    expect(notice?.text.split("\n\n").slice(0, 3)).toEqual([
+      "A recovery code was used",
+      "A recovery code was used to sign in on your Raptr Cloud account.",
+      "9 recovery codes are left. You can make new ones in Settings → Sign-in & security.",
+    ]);
+    // A fresh check with one is about the change it allows, which has its own notice.
+    from = sent.length;
+    const renewed = await ada.api.post("/v1/auth/recovery-codes", { code: ada.recoveryCodes[1] });
+    expect(renewed.status).toBe(200);
+    expect(notices(ada.email, from).map((m) => m.text.split("\n\n")[1])).toEqual([
+      "New recovery codes were made (the old ones stopped working) on your Raptr Cloud account.",
+    ]);
+  });
+});
+
 describe("joining an account by its email (finding 5)", () => {
   it("connects the provider only after the second step", async () => {
     const ada = await signUp("Ada");
@@ -255,7 +283,14 @@ describe("joining an account by its email (finding 5)", () => {
     expect((await ada.api.get("/v1/me")).body.identities).toEqual([
       expect.objectContaining({ provider: "google", email: ada.email }),
     ]);
-    expect(notices(ada.email, from)).toHaveLength(1);
+    // One notice for the sign-in: the provider it connected and the recovery code it took.
+    const joined = notices(ada.email, from);
+    expect(joined).toHaveLength(1);
+    expect(joined[0]?.text.split("\n\n").slice(1, 4)).toEqual([
+      `A Google account (${ada.email}) was connected on your Raptr Cloud account.`,
+      "A recovery code was used to sign in on your Raptr Cloud account.",
+      "9 recovery codes are left. You can make new ones in Settings → Sign-in & security.",
+    ]);
     // A sign-in that never passes the second step connects nothing.
     const sub2 = subject();
     const eve = await signUp("Eve");

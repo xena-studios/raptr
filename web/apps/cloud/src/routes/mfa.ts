@@ -202,6 +202,7 @@ mfaRoutes.post("/mfa/verify", async (c) => {
     identity?: PendingIdentity;
   };
   let ok = false;
+  let recoveryUsed = false;
   let failure = wrongCode();
   if (tries <= MFA_TRIES) {
     if (body.response !== undefined) {
@@ -214,7 +215,9 @@ mfaRoutes.post("/mfa/verify", async (c) => {
         if (e instanceof ApiError) failure = e;
       }
     } else {
-      ok = (await checkCode(c, flow.user_id, reqStr(body, "code", 40))) !== null;
+      const used = await checkCode(c, flow.user_id, reqStr(body, "code", 40));
+      ok = used !== null;
+      recoveryUsed = used === "recovery";
     }
   }
   if (!ok) {
@@ -236,6 +239,7 @@ mfaRoutes.post("/mfa/verify", async (c) => {
       device,
       skipMfa: true,
       identity: data.identity,
+      recoveryUsed,
     }),
   );
 });

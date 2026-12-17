@@ -320,7 +320,9 @@ is dropped when a passkey is added.) Without one: `403 second_factor_required`.
 
 **Security notices.** Every added, removed or changed passkey, authenticator, set of
 recovery codes or connected provider is emailed to the account (Resend tag
-`type=security_notice`), best effort: the change stands either way.
+`type=security_notice`), best effort: the change stands either way. So is a sign-in
+whose second step took a recovery code, with how many are left. What one sign-in does
+(connecting a provider and using a recovery code) goes in one email.
 
 **The second step** of an email-link or provider sign-in:
 
