@@ -676,12 +676,12 @@ export class FakeEngine implements Transport {
   async call(method: string, params: object): Promise<unknown> {
     if (this.machines?.handles(method)) {
       await this.wait(40);
-      return this.machines.handle(method, params as Record<string, unknown>);
+      return wire(await this.machines.handle(method, params as Record<string, unknown>));
     }
     const handler = (this.handlers as Record<string, (p: object) => unknown>)[method];
     if (!handler) throw new RpcError(ErrorCode.NoMethod, `no method "${method}"`);
     await this.wait(40);
-    return handler(params);
+    return wire(await handler(params));
   }
 
   subscribe(filter: SubscribeParams, on: (event: Event) => void): Unsubscribe {
@@ -3525,4 +3525,11 @@ function featuresOf(egg: string): ("players" | "worlds" | "properties" | "tuning
   if (!egg.startsWith("minecraft/") || /velocity|bungeecord|waterfall|geyser/.test(egg)) return [];
   if (egg === "minecraft/bedrock") return ["players", "worlds", "properties"];
   return ["players", "worlds", "properties", "tuning"];
+}
+
+/** A copy of a result, as it would arrive over the wire. Handing out the fake's own
+ *  objects lets a later change to them (a copy finishing, a backup deleted) alter what
+ *  the app already holds, so a refetch looks unchanged and the screen keeps the old view. */
+function wire<T>(result: T): T {
+  return result === undefined ? result : structuredClone(result);
 }
