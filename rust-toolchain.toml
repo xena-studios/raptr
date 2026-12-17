@@ -2,3 +2,13 @@
 # Pinned so every machine and CI builds with the same compiler; bump on purpose.
 channel = "1.100.0"
 components = ["rustfmt", "clippy"]
+# Everything the release workflow builds (the desktop app, and the `raptr` command with
+# static musl builds for Linux servers), so every job uses this exact compiler.
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+]
