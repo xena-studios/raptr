@@ -17,7 +17,7 @@
     "e2e:build": "vite build --mode e2e && RAPTR_E2E_BUILT=1 playwright test --project=webkit --project=chromium"
   },
   "dependencies": {
-    "@base-ui/react": "1.8.0",
+    "@base-ui/react": "1.9.0",
     "@raptr/protocol": "workspace:*",
     "@raptr/tokens": "workspace:*",
     "@simplewebauthn/browser": "14.0.0",
