@@ -11790,7 +11790,7 @@
             "type": "boolean"
           },
           "backup_every_hours": {
-            "description": "Back up automatically every N hours; null is off.",
+            "description": "Back up automatically every N hours, from its enabled backup schedules (as\nbackups_overview's every_hours); null is off.",
             "type": [
               "integer",
               "null"
@@ -11997,7 +11997,7 @@
             "default": null
           },
           "backup_every_hours": {
-            "description": "Hours between automatic backups; 0 turns them off.",
+            "description": "Hours between automatic backups (1 to 24): makes or changes its one \"Automatic\nbackup\" schedule; 0 removes it.",
             "type": [
               "integer",
               "null"
@@ -12189,7 +12189,7 @@
             "type": "boolean"
           },
           "backup_every_hours": {
-            "description": "Back up automatically every N hours; null is off.",
+            "description": "Back up automatically every N hours, from its enabled backup schedules (as\nbackups_overview's every_hours); null is off.",
             "type": [
               "integer",
               "null"

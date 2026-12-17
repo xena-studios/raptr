@@ -39,7 +39,7 @@ fn no_progress() -> impl Fn(u64, u64) + Send + Sync {
 async fn copy_delete_restore(store: Arc<dyn Store>, key: Option<Key>) {
     let (_dir, paths) = server();
     let made = snapshot(&paths, "s", &paths.server("s"), false).unwrap();
-    let repo = Repo::new(store.clone(), "s", key.clone());
+    let repo = Repo::new(store.clone(), "m", "s", key.clone());
     let mut known = HashMap::new();
     let sent = std::sync::Mutex::new((0, 0));
     sync::upload(
@@ -131,9 +131,9 @@ async fn folder_destination_round_trip() {
     let drive = tempfile::tempdir().unwrap();
     let store: Arc<dyn Store> = Arc::new(FolderStore::new(drive.path().to_path_buf()));
     copy_delete_restore(store, None).await;
-    assert!(drive.path().join("s/repo.json").is_file());
-    assert!(drive.path().join("s/snapshots").is_dir());
-    assert!(drive.path().join("s/chunks").is_dir());
+    assert!(drive.path().join("m/s/repo.json").is_file());
+    assert!(drive.path().join("m/s/snapshots").is_dir());
+    assert!(drive.path().join("m/s/chunks").is_dir());
 }
 
 #[tokio::test]
@@ -148,8 +148,8 @@ async fn s3_destination_round_trip() {
         .map(|m| m.unwrap().location.to_string())
         .collect()
         .await;
-    assert!(keys.iter().all(|k| k.starts_with("raptr/s/")), "{keys:?}");
-    assert!(keys.contains(&"raptr/s/repo.json".to_string()));
+    assert!(keys.iter().all(|k| k.starts_with("raptr/m/s/")), "{keys:?}");
+    assert!(keys.contains(&"raptr/m/s/repo.json".to_string()));
 }
 
 #[tokio::test]
@@ -171,12 +171,12 @@ async fn encrypted_round_trip_and_wrong_key() {
     assert!(zstd::stream::decode_all(&stored[..]).is_err());
 
     let (_, other) = Key::create("another password").unwrap();
-    let wrong = Repo::new(store.clone(), "s", Some(other));
+    let wrong = Repo::new(store.clone(), "m", "s", Some(other));
     let name = wrong.snapshots().await.unwrap().remove(0);
     let err = wrong.get_manifest(&name).await.unwrap_err();
     assert!(err.to_string().contains("couldn't be decrypted"), "{err}");
     // And an encrypted repo can't be used as an unencrypted one.
-    let plain = Repo::new(store, "s", None);
+    let plain = Repo::new(store, "m", "s", None);
     assert!(plain.ensure().await.is_err());
 }
 
@@ -184,7 +184,12 @@ async fn encrypted_round_trip_and_wrong_key() {
 async fn old_backups_cant_be_copied() {
     let (_dir, paths) = server();
     let memory = Arc::new(object_store::memory::InMemory::new());
-    let repo = Repo::new(Arc::new(ObjectStoreBackend::new(memory, "")), "s", None);
+    let repo = Repo::new(
+        Arc::new(ObjectStoreBackend::new(memory, "")),
+        "m",
+        "s",
+        None,
+    );
     let v1 = snapshot_v1(&paths, "s", &paths.server("s"), false).unwrap();
     zip_folder(
         &paths.server("s"),
@@ -213,6 +218,7 @@ async fn retention_and_collecting_at_the_destination() {
     let drive = tempfile::tempdir().unwrap();
     let repo = Repo::new(
         Arc::new(FolderStore::new(drive.path().to_path_buf())),
+        "m",
         "s",
         None,
     );
@@ -290,4 +296,129 @@ async fn retention_and_collecting_at_the_destination() {
         .chunk_set();
     let there = repo.chunks().await.unwrap();
     assert!(still.iter().all(|c| there.contains_key(c)));
+}
+
+/// Two computers copying servers with the same id to one destination: each prunes and
+/// deletes only its own.
+#[tokio::test]
+async fn computers_sharing_a_destination_keep_to_their_own() {
+    let drive = tempfile::tempdir().unwrap();
+    let store: Arc<dyn Store> = Arc::new(FolderStore::new(drive.path().to_path_buf()));
+    let (_one, paths_a) = server();
+    let (_two, paths_b) = server();
+    let a = Repo::new(store.clone(), "aaaaaaaaaaaaaaaa", "s", None);
+    let b = Repo::new(store.clone(), "bbbbbbbbbbbbbbbb", "s", None);
+    let made_b = snapshot(&paths_b, "s", &paths_b.server("s"), true).unwrap();
+    let mut known_b = HashMap::new();
+    sync::upload(
+        &paths_b,
+        "s",
+        &b,
+        &made_b.name,
+        &mut known_b,
+        &no_progress(),
+    )
+    .await
+    .unwrap();
+    let mut known_a = HashMap::new();
+    for n in 0..2 {
+        std::fs::write(
+            paths_a.server("s").join("server.properties"),
+            format!("a{n}"),
+        )
+        .unwrap();
+        let made = snapshot(&paths_a, "s", &paths_a.server("s"), true).unwrap();
+        sync::upload(&paths_a, "s", &a, &made.name, &mut known_a, &no_progress())
+            .await
+            .unwrap();
+    }
+    let keep_one = Retention {
+        last: 1,
+        daily: 0,
+        weekly: 0,
+        monthly: 0,
+    };
+    let mut headers = BTreeMap::new();
+    let pruned = sync::prune(&a, &keep_one, &mut headers, &mut known_a)
+        .await
+        .unwrap();
+    assert_eq!(pruned.len(), 1);
+    assert_eq!(
+        b.snapshots().await.unwrap(),
+        std::slice::from_ref(&made_b.name)
+    );
+    a.delete_all().await.unwrap();
+    assert!(a.snapshots().await.unwrap().is_empty());
+    // B's backup is whole: it still downloads and restores.
+    let fresh = tempfile::tempdir().unwrap();
+    let paths_c = Paths::at(fresh.path().to_path_buf());
+    std::fs::create_dir_all(paths_c.server("s")).unwrap();
+    sync::download(&paths_c, "s", &b, &made_b.name, true)
+        .await
+        .unwrap();
+    restore_all(&paths_c, "s", &made_b.name, &paths_c.server("s"), &[]).unwrap();
+
+    // Rules that keep nothing prune nothing.
+    let nothing = Retention {
+        last: 0,
+        daily: 0,
+        weekly: 0,
+        monthly: 0,
+    };
+    let mut headers = BTreeMap::new();
+    assert!(
+        sync::prune(&b, &nothing, &mut headers, &mut known_b)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        b.snapshots().await.unwrap(),
+        std::slice::from_ref(&made_b.name)
+    );
+}
+
+#[tokio::test]
+async fn newer_backups_at_a_destination_are_refused() {
+    let (_dir, paths) = server();
+    let drive = tempfile::tempdir().unwrap();
+    let store: Arc<dyn Store> = Arc::new(FolderStore::new(drive.path().to_path_buf()));
+    let repo = Repo::new(store.clone(), "m", "s", None);
+    let made = snapshot(&paths, "s", &paths.server("s"), false).unwrap();
+    let mut manifest = read_manifest(&manifest_path(&paths, "s", &made.name)).unwrap();
+    manifest.version += 1;
+    repo.ensure().await.unwrap();
+    repo.put_manifest(&made.name, &manifest).await.unwrap();
+    let err = repo.get_manifest(&made.name).await.unwrap_err();
+    assert!(err.to_string().contains("newer version"), "{err}");
+
+    // A repo.json from a newer version too.
+    let newer = Repo::new(store.clone(), "m", "t", None);
+    store
+        .put(
+            "m/t/repo.json",
+            br#"{"format":"raptr-backups","version":2,"server":"t","encrypted":false,"created":"2026-12-17T00:00:00Z"}"#.to_vec(),
+        )
+        .await
+        .unwrap();
+    let err = newer.ensure().await.unwrap_err();
+    assert!(err.to_string().contains("newer version"), "{err}");
+}
+
+#[test]
+fn each_data_folder_has_its_own_machine_id() {
+    let one = tempfile::tempdir().unwrap();
+    let two = tempfile::tempdir().unwrap();
+    let a = super::repo::machine_id(&Paths::at(one.path().to_path_buf())).unwrap();
+    let again = super::repo::machine_id(&Paths::at(one.path().to_path_buf())).unwrap();
+    let b = super::repo::machine_id(&Paths::at(two.path().to_path_buf())).unwrap();
+    assert_eq!(a, again);
+    assert_ne!(a, b);
+    assert!(super::repo::is_machine_id(&a));
+    assert_eq!(
+        std::fs::read_to_string(one.path().join("machine-id"))
+            .unwrap()
+            .trim(),
+        a
+    );
 }

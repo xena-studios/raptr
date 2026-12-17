@@ -39,7 +39,8 @@ pub struct ServerSettings {
     pub counts_players: bool,
     /// Install new builds of its version nightly, safely.
     pub auto_update: bool,
-    /// Back up automatically every N hours; null is off.
+    /// Back up automatically every N hours, from its enabled backup schedules (as
+    /// backups_overview's every_hours); null is off.
     pub backup_every_hours: Option<u32>,
     /// How many automatic backups to keep.
     pub backups_keep: u32,
@@ -104,7 +105,8 @@ pub struct ServerSettingsSet {
     /// Install new builds of its version nightly, safely.
     #[serde(default)]
     pub auto_update: Option<bool>,
-    /// Hours between automatic backups; 0 turns them off.
+    /// Hours between automatic backups (1 to 24): makes or changes its one "Automatic
+    /// backup" schedule; 0 removes it.
     #[serde(default)]
     pub backup_every_hours: Option<u32>,
     /// How many automatic backups to keep.

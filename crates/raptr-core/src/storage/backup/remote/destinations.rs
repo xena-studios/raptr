@@ -142,7 +142,11 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
     }
-    let tmp = path.with_file_name(format!(".{FILE}.{}.tmp", std::process::id()));
+    // A fresh random name: a fixed one could be left by a process that crashed and whose
+    // id came round again, or be planted by someone else.
+    let mut nonce = [0u8; 8];
+    getrandom::fill(&mut nonce).expect("the system has a random number source");
+    let tmp = path.with_file_name(format!(".{FILE}.{}.tmp", hex::encode(nonce)));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -150,7 +154,6 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let _ = std::fs::remove_file(&tmp);
     let written = options
         .open(&tmp)
         .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()));
@@ -204,9 +207,10 @@ impl Saved {
         self.key.as_deref().map(Key::import).transpose()
     }
 
-    /// The server's backups there.
-    pub fn repo(&self, server: &str) -> Result<Repo> {
-        Ok(Repo::new(self.store()?, server, self.key()?))
+    /// The server's backups there, as this computer made them.
+    pub fn repo(&self, paths: &Paths, server: &str) -> Result<Repo> {
+        let machine = super::repo::machine_id(paths)?;
+        Ok(Repo::new(self.store()?, &machine, server, self.key()?))
     }
 
     pub fn view(&self, servers: Vec<String>) -> Destination {
@@ -584,13 +588,23 @@ async fn check(paths: &Paths, input: &DestinationInput) -> Result<Checked> {
     }
 
     // Backups already there, from this computer or another.
+    // (`<machine-id>/<server-id>/repo.json`; see [`super::repo`].)
     let mut found = Vec::new();
-    for folder in store.folders("").await? {
-        if store.exists(&format!("{folder}/{REPO_FILE}")).await? {
-            found.push(folder);
+    for machine in store.folders("").await? {
+        if !super::repo::is_machine_id(&machine) {
+            continue;
+        }
+        for server in store.folders(&machine).await? {
+            if store
+                .exists(&format!("{machine}/{server}/{REPO_FILE}"))
+                .await?
+            {
+                found.push(server);
+            }
         }
     }
     found.sort();
+    found.dedup();
     Ok(Checked {
         saved,
         found,

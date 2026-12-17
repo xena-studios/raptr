@@ -822,3 +822,190 @@ fn a_restore_puts_back_only_the_same_linked_databases() {
     let want = vec!["mariadb/nope".to_string()];
     assert!(pick_databases(&state, "s", backup, Some(&want)).is_err());
 }
+
+/// Damages one stored chunk in place (same name, different bytes).
+fn damage(paths: &Paths, hash: &str) {
+    let path = object_path(&chunks_dir(paths, "s"), hash);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    std::fs::write(&path, bytes).unwrap();
+}
+
+/// The chunks a backup's file is stored in.
+fn chunks_of_file(paths: &Paths, name: &str, file: &str) -> Vec<String> {
+    read_manifest(&manifest_path(paths, "s", name))
+        .unwrap()
+        .entries
+        .into_iter()
+        .find(|e| e.path == file)
+        .and_then(|e| e.chunks)
+        .unwrap()
+}
+
+#[test]
+fn a_damaged_chunk_is_found_before_anything_is_deleted() {
+    let (_dir, paths, name) = server_with_backup(false);
+    let server = paths.server("s");
+    std::fs::write(server.join("server.properties"), b"motd=now").unwrap();
+    std::fs::write(server.join("junk.txt"), b"x").unwrap();
+    let hash = chunks_of_file(&paths, &name, "world/region/r.0.0.mca")[0].clone();
+    damage(&paths, &hash);
+    let err = restore_all(&paths, "s", &name, &server, &[]).unwrap_err();
+    assert!(err.to_string().contains("damaged"), "{err}");
+    // The live files are all there, as they were, and nothing is left behind.
+    assert_eq!(
+        std::fs::read(server.join("server.properties")).unwrap(),
+        b"motd=now"
+    );
+    assert!(server.join("junk.txt").exists());
+    assert!(server.join("world/level.dat").exists());
+    assert!(!server.join(RESTORE_STAGING).exists());
+    // A few files back fails the same way, without trashing what's there.
+    assert!(restore_paths(&paths, "s", &name, &["world".into()]).is_err());
+    assert!(server.join("world/region/r.0.0.mca").exists());
+    assert!(!server.join(RESTORE_STAGING).exists());
+}
+
+#[test]
+fn a_restore_is_staged_then_swapped_in() {
+    let (_dir, paths, name) = server_with_backup(false);
+    let server = paths.server("s");
+    std::fs::write(server.join("junk.txt"), b"x").unwrap();
+    // A refusal just before the swap (the safety backup can't be read) changes nothing.
+    let err = restore_all_checked(&paths, "s", &name, &server, &[], |checked| {
+        assert!(!checked.is_empty());
+        assert!(
+            server
+                .join(RESTORE_STAGING)
+                .join("world/level.dat")
+                .is_file()
+        );
+        Err(Error::Other("no".into()))
+    })
+    .unwrap_err();
+    assert_eq!(err.to_string(), "no");
+    assert!(server.join("junk.txt").exists());
+    assert!(!server.join(RESTORE_STAGING).exists());
+    restore_all(&paths, "s", &name, &server, &[]).unwrap();
+    assert!(!server.join("junk.txt").exists());
+    assert!(server.join("world/region/r.0.0.mca").is_file());
+    assert!(!server.join(RESTORE_STAGING).exists());
+    // Backups never hold the staging folder, even one left behind.
+    std::fs::create_dir_all(server.join(RESTORE_STAGING)).unwrap();
+    std::fs::write(server.join(RESTORE_STAGING).join("x"), b"x").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let again = snapshot(&paths, "s", &server, false).unwrap();
+    assert!(
+        entries(&paths, "s", &again.name)
+            .unwrap()
+            .iter()
+            .all(|e| !e.path.starts_with(RESTORE_STAGING))
+    );
+}
+
+/// The safety backup taken before a restore reuses chunks of older backups for files
+/// that didn't change; one of those damaged means it's no way back, which is found.
+#[test]
+fn the_backup_before_a_restore_is_checked_in_full() {
+    let (_dir, paths, first) = server_with_backup(false);
+    let server = paths.server("s");
+    std::fs::write(server.join("extra.dat"), noise(300_000, 7)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let safety = snapshot(&paths, "s", &server, false).unwrap();
+    assert!(verify(&paths, "s", &safety.name, &Default::default()).is_ok());
+    // extra.dat is only in the safety backup, so restoring `first` doesn't read it.
+    let hash = chunks_of_file(&paths, &safety.name, "extra.dat")[0].clone();
+    damage(&paths, &hash);
+    let err = restore_all_checked(&paths, "s", &first, &server, &[], |checked| {
+        assert!(!checked.contains(&hash));
+        verify(&paths, "s", &safety.name, checked).map(|_| ())
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("damaged"), "{err}");
+    assert!(server.join("extra.dat").exists());
+}
+
+#[test]
+fn backups_from_a_newer_version_are_refused() {
+    let (_dir, paths, name) = server_with_backup(false);
+    let path = manifest_path(&paths, "s", &name);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    json["version"] = (MANIFEST_VERSION + 1).into();
+    json["something_new"] = "keep me".into();
+    std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+    let pieces = object_count(&paths);
+
+    let err = read_manifest(&path).unwrap_err();
+    assert!(err.to_string().contains("newer version"), "{err}");
+    let server = paths.server("s");
+    let err = restore_all(&paths, "s", &name, &server, &[]).unwrap_err();
+    assert!(err.to_string().contains("newer version"), "{err}");
+    assert!(server.join("world/level.dat").exists());
+    // Collecting can't tell what it uses, so it removes nothing.
+    assert!(collect_garbage(&paths, "s").is_err());
+    assert_eq!(object_count(&paths), pieces);
+    // Nor is its note changed.
+    assert!(set_label(&paths, "s", &name, "x").is_err());
+}
+
+#[test]
+fn a_note_keeps_what_this_version_doesnt_know() {
+    let (_dir, paths, name) = server_with_backup(false);
+    let path = manifest_path(&paths, "s", &name);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    json["something_new"] = "keep me".into();
+    json["entries"][0]["also_new"] = 1.into();
+    std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+    set_label(&paths, "s", &name, "A note").unwrap();
+    let after: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(after["label"], "A note");
+    assert_eq!(after["something_new"], "keep me");
+    assert_eq!(after["entries"][0]["also_new"], 1);
+    set_label(&paths, "s", &name, "").unwrap();
+    let after: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(after.get("label").is_none());
+    assert_eq!(after["something_new"], "keep me");
+}
+
+#[test]
+fn rules_that_keep_nothing_prune_nothing() {
+    let (_dir, paths) = paths();
+    fill(&paths);
+    let server = paths.server("s");
+    for n in 0..3 {
+        std::fs::write(server.join("server.properties"), format!("motd={n}")).unwrap();
+        snapshot(&paths, "s", &server, true).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+    }
+    let nothing = crate::protocol::Retention {
+        last: 0,
+        daily: 0,
+        weekly: 0,
+        monthly: 0,
+    };
+    assert!(prune(&paths, "s", &nothing).is_empty());
+    assert_eq!(list(&paths, "s").len(), 3);
+}
+
+#[test]
+fn a_file_gone_while_backing_up_is_left_out() {
+    let (_dir, paths) = paths();
+    fill(&paths);
+    let server = paths.server("s");
+    std::fs::write(server.join("latest.log"), b"rotated away").unwrap();
+    let dir = chunks_dir(&paths, "s");
+    let (entries, _, _, vanished) = walk(&server, &[], |rel, path, _| {
+        if rel == "latest.log" {
+            std::fs::remove_file(path).unwrap();
+        }
+        let (names, size, added) = chunks::store_file(path, &dir)?;
+        Ok((FileContent::Chunks(names), size, added))
+    })
+    .unwrap();
+    assert_eq!(vanished, ["latest.log"]);
+    assert!(entries.iter().all(|e| e.path != "latest.log"));
+    assert!(entries.iter().any(|e| e.path == "server.properties"));
+}

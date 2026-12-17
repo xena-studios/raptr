@@ -33,10 +33,13 @@ import {
   summarize,
 } from "./network";
 import {
+  backupEveryHours,
   describe as describeWhen,
+  nextBackup,
   problem as scheduleProblem,
   templates as scheduleTemplates,
   view as scheduleView,
+  setBackupEvery,
   upcoming as upcomingRuns,
 } from "./schedules";
 
@@ -797,8 +800,9 @@ export class FakeEngine implements Transport {
         stop_when_empty_minutes: null,
         counts_players: true,
         auto_update: false,
-        backup_every_hours: 6,
-        backups_keep: 10,
+        // Both read from its schedules and backupKeep (see serverSettings).
+        backup_every_hours: null,
+        backups_keep: LOCAL_KEEP.last,
         group: null,
         runtimes: [runtime],
         java: runtime === "native" ? 21 : null,
@@ -848,6 +852,19 @@ export class FakeEngine implements Transport {
                 last_ok: false,
                 last_message: "Stopped at step 1 (say …): the server isn't running.",
               },
+            ),
+            // What "every 6 hours" on the Backups tab is.
+            scheduleView(
+              {
+                id: "auto-backup",
+                name: "Automatic backup",
+                enabled: true,
+                only_when_running: true,
+                players: "any",
+                when: { type: "every", minutes: 360, from: null, until: null, days: null },
+                steps: [{ type: "backup" }],
+              },
+              { last_run: minutesAgo(90), last_ok: true, last_message: "Done" },
             ),
           ]
         : [],
@@ -1014,10 +1031,9 @@ export class FakeEngine implements Transport {
       local_bytes: 913_000_000,
       local_free: 212_000_000_000,
       keep: s.backupKeep,
-      every_hours: s.settings.backup_every_hours ?? null,
-      next: s.settings.backup_every_hours
-        ? new Date(Date.now() + 4 * 3_600_000 + 12 * 60_000).toISOString()
-        : null,
+      // From its schedules, as the engine does.
+      every_hours: backupEveryHours(this.liveSchedules(s)),
+      next: nextBackup(this.liveSchedules(s)),
       copies: s.copyTo.flatMap((to) => {
         const d = this.destinations.find((x) => x.id === to);
         if (!d) return [];
@@ -1252,7 +1268,20 @@ export class FakeEngine implements Transport {
   }
 
   private serverSettings(s: FakeServer): Result<"server_settings"> {
-    return { id: s.id, name: s.name, runtime: s.runtime, version: s.version, ...s.settings };
+    return {
+      id: s.id,
+      name: s.name,
+      runtime: s.runtime,
+      version: s.version,
+      ...s.settings,
+      backup_every_hours: backupEveryHours(this.liveSchedules(s)),
+      backups_keep: s.backupKeep.last,
+    };
+  }
+
+  /** The server's schedules with their next runs worked out afresh. */
+  private liveSchedules(s: FakeServer): Result<"schedules_list"> {
+    return s.schedules.map((v) => scheduleView({ ...v, id: v.id ?? "" }, v));
   }
 
   private needsConfirm(confirm: boolean | undefined, what: string): void {
@@ -2301,12 +2330,22 @@ export class FakeEngine implements Transport {
         s.domain = rest.domain?.trim() || null;
         delete rest.domain;
       }
+      // Like the engine: the frequency is the "Automatic backup" schedule, and the old
+      // single number is the "newest N" rule.
+      if (rest.backup_every_hours != null)
+        s.schedules = setBackupEvery(
+          s.schedules,
+          rest.backup_every_hours,
+          `s${Date.now().toString(36)}`,
+        );
+      if (rest.backups_keep != null) s.backupKeep = { ...s.backupKeep, last: rest.backups_keep };
+      delete rest.backup_every_hours;
+      delete rest.backups_keep;
       const set = s.settings as Record<string, unknown>;
       for (const [key, value] of Object.entries(rest)) {
         if (value === undefined || value === null) continue;
         if (key === "group") set.group = String(value).trim() || null;
-        else if ((key === "stop_when_empty_minutes" || key === "backup_every_hours") && value === 0)
-          set[key] = null;
+        else if (key === "stop_when_empty_minutes" && value === 0) set[key] = null;
         else set[key] = value;
       }
       this.record(id, "settings", "Changed settings");
@@ -2576,11 +2615,8 @@ export class FakeEngine implements Transport {
     },
 
     // Schedules
-    schedules_list: ({ id }) =>
-      this.server(id).schedules.map((v) =>
-        // Times move on: work out the next runs afresh.
-        scheduleView({ ...v, id: v.id ?? "" }, v),
-      ),
+    // Times move on: work out the next runs afresh.
+    schedules_list: ({ id }) => this.liveSchedules(this.server(id)),
     schedule_templates: ({ id }) => {
       const s = this.server(id);
       const minecraft = s.egg.startsWith("minecraft");

@@ -1,6 +1,6 @@
 //! Reading a backup: browsing its files and restoring all of it or a few paths.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,8 +13,8 @@ use crate::{Error, Event, Result};
 
 use super::create::run_backup_labeled;
 use super::{
-    Manifest, SKIP, checked_name, chunks, chunks_dir, disk_usage, is_hash, is_legacy, list,
-    manifest_path, object_path, objects_dir, read_manifest,
+    Manifest, RESTORE_STAGING, SKIP, checked_name, chunks, chunks_dir, disk_usage, is_hash,
+    is_legacy, list, manifest_path, object_path, objects_dir, read_manifest,
 };
 
 /// One file or folder inside a backup, for browsing it.
@@ -59,9 +59,10 @@ pub(crate) fn clean_entry_path(enclosed: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// Whether a backup path is one Raptr never restores (the server's own settings).
+/// Whether a backup path is one Raptr never restores (the server's own settings), or
+/// inside one.
 fn is_skipped(path: &str) -> bool {
-    SKIP.contains(&path)
+    SKIP.contains(&path.split('/').next().unwrap_or(path))
 }
 
 /// Something in a backup that can be put back.
@@ -371,8 +372,147 @@ fn write_items(source: &mut Source, items: &[Item], root: &Path) -> Result<()> {
             use std::os::unix::fs::PermissionsExt;
             let _ = file.set_permissions(std::fs::Permissions::from_mode(mode | 0o200));
         }
+        // On disk before anything it replaces is removed.
+        file.sync_all().map_err(Error::io("write", &target))?;
     }
     Ok(())
+}
+
+/// Makes a folder's entries (names added, removed or renamed) last through a power cut.
+/// Windows has no such call for folders; there it does nothing.
+fn sync_dir(dir: &Path) -> Result<()> {
+    #[cfg(unix)]
+    File::open(dir)
+        .and_then(|f| f.sync_all())
+        .map_err(Error::io("write", dir))?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
+/// [`sync_dir`] for `dir` and every folder in it.
+fn sync_dirs(dir: &Path) -> Result<()> {
+    for entry in walkdir::WalkDir::new(dir).contents_first(true) {
+        let entry =
+            entry.map_err(|e| Error::Other(format!("couldn't read {}: {e}", dir.display())))?;
+        if entry.file_type().is_dir() {
+            sync_dir(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// A restore put together in [`RESTORE_STAGING`] in the folder it's for, every piece of
+/// it read back and checked, and on disk: nothing in the folder has changed yet. Removed
+/// when dropped.
+struct Staged {
+    dir: PathBuf,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Writes `items` from the backup into the staging folder in `folder`. Every chunk is
+/// decompressed and checked against its hash on the way, and every file and folder is
+/// synced, so a damaged backup or a full disk fails here, before anything is removed.
+fn stage(source: &mut Source, items: &[Item], folder: &Path) -> Result<Staged> {
+    let dir = folder.join(RESTORE_STAGING);
+    match std::fs::remove_dir_all(&dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(Error::io("delete", &dir)(e)),
+    }
+    std::fs::create_dir(&dir).map_err(Error::io("create folder", &dir))?;
+    let staged = Staged { dir };
+    write_items(source, items, &staged.dir)?;
+    sync_dirs(&staged.dir)?;
+    Ok(staged)
+}
+
+impl Staged {
+    /// Moves everything staged into `folder` (renames on the same disk). A folder
+    /// already there (one holding what restores leave alone) is gone into; anything else
+    /// there is replaced. Then syncs every folder it changed.
+    fn move_into(self, folder: &Path) -> Result<()> {
+        let real_root = folder.canonicalize().map_err(Error::io("open", folder))?;
+        move_tree(&self.dir, folder, &real_root)?;
+        sync_dir(folder)
+    }
+}
+
+fn move_tree(from: &Path, to: &Path, real_root: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(from)
+        .map_err(Error::io("read", from))?
+        .flatten()
+    {
+        let source = entry.path();
+        let target = to.join(entry.file_name());
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        // Following links: one to a folder is gone into, if it stays in the folder.
+        match std::fs::metadata(&target) {
+            Ok(meta) if meta.is_dir() && is_dir => {
+                crate::storage::files::ensure_inside(real_root, &target)?;
+                move_tree(&source, &target, real_root)?;
+                sync_dir(&target)?;
+                continue;
+            }
+            Ok(meta) if meta.is_dir() => {
+                // A folder of the game's own (left out of backups) where the backup has
+                // a file: the folder stays, as everything restores leave alone does.
+                tracing::warn!(
+                    "kept {} rather than restore a file over it",
+                    target.display()
+                );
+                continue;
+            }
+            Ok(_) => std::fs::remove_file(&target).map_err(Error::io("replace", &target))?,
+            // Nothing there, or a link to nothing (replaced).
+            Err(_) => {
+                if std::fs::symlink_metadata(&target).is_ok() {
+                    std::fs::remove_file(&target).map_err(Error::io("replace", &target))?;
+                }
+            }
+        }
+        std::fs::rename(&source, &target).map_err(Error::io("move", &target))?;
+    }
+    Ok(())
+}
+
+/// Reads every chunk a backup's files are stored in (except `known`, checked already),
+/// decompressing it and checking its hash. Returns the chunks it checked.
+pub(super) fn verify(
+    paths: &Paths,
+    id: &str,
+    name: &str,
+    known: &HashSet<String>,
+) -> Result<HashSet<String>> {
+    let manifest = read_manifest(&manifest_path(paths, id, checked_name(name)?))?;
+    let dir = chunks_dir(paths, id);
+    let mut checked = HashSet::new();
+    for hash in manifest.chunk_set() {
+        if known.contains(&hash) || !is_hash(&hash) {
+            continue;
+        }
+        chunks::unpack(&hash, &chunks::read(&dir, &hash)?)?;
+        checked.insert(hash);
+    }
+    Ok(checked)
+}
+
+/// The chunks a snapshot's items are stored in (none for a zip).
+fn chunks_of(source: &Source, items: &[Item]) -> HashSet<String> {
+    let Source::Snapshot { manifest, .. } = source else {
+        return HashSet::new();
+    };
+    items
+        .iter()
+        .filter_map(|i| manifest.entries[i.key].chunks.as_ref())
+        .flatten()
+        .cloned()
+        .collect()
 }
 
 /// Puts chosen files and folders back from a backup. Each chosen path is a file or a
@@ -422,6 +562,9 @@ pub(crate) fn restore_paths(
         )));
     }
     source.check_complete(&picked)?;
+    // Put together and checked first, so a damaged backup changes nothing.
+    let folder = paths.server(id);
+    let staged = stage(&mut source, &picked, &folder)?;
 
     // What's there now goes to the trash (one entry each, so each can be put back).
     for w in &wanted {
@@ -430,13 +573,16 @@ pub(crate) fn restore_paths(
             crate::storage::trash::delete(paths, id, std::slice::from_ref(w))?;
         }
     }
-    write_items(&mut source, &picked, &paths.server(id))?;
+    staged.move_into(&folder)?;
     Ok(wanted.len())
 }
 
 /// Replaces everything in `folder` with a backup, except the server's own settings and
 /// the game's own files backups leave out (`skip`, from its recipe), which stay as they
 /// are.
+///
+/// The backup is put together beside the files first, every piece checked, and only then
+/// swapped in: a damaged backup (or a full disk) leaves the files as they were.
 pub(crate) fn restore_all(
     paths: &Paths,
     id: &str,
@@ -444,11 +590,28 @@ pub(crate) fn restore_all(
     folder: &Path,
     skip: &[String],
 ) -> Result<()> {
+    restore_all_checked(paths, id, name, folder, skip, |_| Ok(()))
+}
+
+/// [`restore_all`], calling `before_swap` with the chunks already checked once the backup
+/// is staged, just before the folder is cleared: an error from it changes nothing.
+pub(super) fn restore_all_checked(
+    paths: &Paths,
+    id: &str,
+    name: &str,
+    folder: &Path,
+    skip: &[String],
+    before_swap: impl FnOnce(&HashSet<String>) -> Result<()>,
+) -> Result<()> {
     let mut source = Source::open(paths, id, name)?;
-    let items = source.items();
+    let mut items = source.items();
+    // What the game's own files leave out stays as it is, even in a backup made before.
+    items.retain(|i| !super::left_out(&i.path, skip));
     source.check_complete(&items)?;
+    let staged = stage(&mut source, &items, folder)?;
+    before_swap(&chunks_of(&source, &items))?;
     clear(folder, "", skip)?;
-    write_items(&mut source, &items, folder)
+    staged.move_into(folder)
 }
 
 /// Writes the dump of `database` (its id) in one of a server's backups to `out`. An
@@ -685,7 +848,7 @@ async fn restore_claimed(inner: &Arc<Inner>, id: &str, name: &str) -> Result<()>
         .map_err(|e| Error::Other(format!("restore task failed: {e}")))??
     };
     inner.say(id, "Backing up the current files before restoring…".into());
-    run_backup_labeled(
+    let safety = run_backup_labeled(
         inner,
         id,
         false,
@@ -699,16 +862,31 @@ async fn restore_claimed(inner: &Arc<Inner>, id: &str, name: &str) -> Result<()>
         let (paths, id, name) = (inner.paths.clone(), id.to_string(), name.clone());
         let folder = inner.paths.server(&id);
         let skip = inner.backup_skip(&id);
-        let (marker, label) = (marker.clone(), when.clone());
+        let (marker_at, label) = (marker.clone(), when.clone());
         tokio::task::spawn_blocking(move || {
-            // Kept if Raptr closes (or the restore fails) part way, to say so at launch.
-            crate::storage::store::write_atomic(&marker, label.as_bytes())?;
-            restore_all(&paths, &id, &name, &folder, &skip)
+            restore_all_checked(&paths, &id, &name, &folder, &skip, |checked| {
+                // The backup just made shares chunks with older ones (files that didn't
+                // change aren't stored again): it's only a way back if those are sound
+                // too. Checked before the current files go.
+                verify(&paths, &id, &safety.name, checked).map_err(|e| {
+                    Error::Other(format!(
+                        "The backup of the current files can't be read back ({}), so \
+                         nothing was changed",
+                        e.to_string().trim_end_matches('.')
+                    ))
+                })?;
+                // Kept if Raptr closes (or the swap fails) part way, to say so at launch.
+                crate::storage::store::write_atomic(&marker_at, label.as_bytes())
+            })
         })
         .await
         .map_err(|e| Error::Other(format!("restore task failed: {e}")))
         .and_then(|r| r)
         .map_err(|e| {
+            // No marker: it stopped before the files were touched.
+            if !marker.exists() {
+                return e;
+            }
             Error::Other(format!(
                 "{}. If files are missing now, restore the backup \"Before restoring \
                      the backup of {when}\" from the Backups tab.",

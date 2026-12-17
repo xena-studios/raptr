@@ -641,6 +641,41 @@ test("backups: back up with a note, see it copied, browse it, delete it here onl
   expect(errors).toEqual([]);
 });
 
+test("backups: how often is one setting, the same on every page, and off is off", async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  const card = () => page.getByRole("link", { name: /^Backups ./ });
+  await openSmp(page, "settings");
+  await expect(card()).toContainText("Every 6 hours");
+
+  await openSmp(page, "backups");
+  await expect(page.getByText(/Automatic every 6 hours/)).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Automatic backups" });
+  await page.getByRole("button", { name: "Schedule", exact: true }).click();
+  await dialog.getByLabel("Hours between backups").selectOption("12");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText(/Automatic every 12 hours/)).toBeVisible();
+
+  // It's the server's "Automatic backup" schedule: changed, not added to.
+  await openSmp(page, "schedules");
+  await expect(page.getByRole("listitem").filter({ hasText: "Automatic backup" })).toHaveCount(1);
+  await openSmp(page, "settings");
+  await expect(card()).toContainText("Every 12 hours");
+
+  // Off removes it.
+  await openSmp(page, "backups");
+  await page.getByRole("button", { name: "Schedule", exact: true }).click();
+  await dialog.getByRole("switch", { name: "Back up automatically" }).click();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Automatic backups are off.")).toBeVisible();
+  await openSmp(page, "schedules");
+  await expect(page.getByRole("listitem").filter({ hasText: "Automatic backup" })).toHaveCount(0);
+  await openSmp(page, "settings");
+  await expect(card()).toContainText("Automatic backups off");
+  expect(errors).toEqual([]);
+});
+
 test("backups: add a destination, which checks it first, and copy to it", async ({ page }) => {
   const errors = watchErrors(page);
   await openSmp(page, "backups");

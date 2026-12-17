@@ -137,7 +137,15 @@ fn backups_are_copied_to_a_folder_and_restored_from_it() {
     let copy = &overview.copies[0];
     assert_eq!(copy.state, CopyState::Idle, "{:?}", copy.error);
     assert!(copy.used_bytes.unwrap() > 0);
-    assert!(drive.path().join("fake/repo.json").is_file());
+    // In this computer's own folder there.
+    let machine = std::fs::read_to_string(dir.path().join("machine-id")).unwrap();
+    let ours = drive.path().join(machine.trim());
+    assert!(ours.join("fake/repo.json").is_file());
+    // Another computer's backups of a server with the same id, at the same place.
+    let theirs = drive.path().join("0123456789abcdef/fake");
+    std::fs::create_dir_all(theirs.join("snapshots")).unwrap();
+    std::fs::write(theirs.join("repo.json"), br#"{"format":"raptr-backups"}"#).unwrap();
+    std::fs::write(theirs.join("snapshots/2026-01-01_00-00-00-auto.json"), b"x").unwrap();
     let listed = core.block_on(core.backups_everywhere(&id)).unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].locations, ["local", destination.id.as_str()]);
@@ -183,7 +191,55 @@ fn backups_are_copied_to_a_folder_and_restored_from_it() {
         .unwrap();
     assert!(core.backup_destinations().is_empty());
     assert!(core.server(&id).unwrap().config.backups.copy_to.is_empty());
-    assert!(!drive.path().join("fake").join("repo.json").exists());
+    assert!(!ours.join("fake").join("repo.json").exists());
+    // The other computer's are still there.
+    assert!(theirs.join("repo.json").is_file());
+    assert!(
+        theirs
+            .join("snapshots/2026-01-01_00-00-00-auto.json")
+            .is_file()
+    );
+}
+
+/// A restore from a backup with a damaged piece fails before it changes anything.
+#[test]
+fn a_damaged_backup_never_costs_the_current_files() {
+    let (dir, core, id) = setup();
+    let world = dir.path().join("servers/fake/world.dat");
+    let big: Vec<u8> = (0..400_000u32).flat_map(|n| n.to_le_bytes()).collect();
+    std::fs::write(&world, &big).unwrap();
+    let made = core.block_on(core.create_backup(&id)).unwrap();
+    std::fs::write(&world, b"what's there now").unwrap();
+    std::fs::write(dir.path().join("servers/fake/new.txt"), b"new").unwrap();
+
+    // Damage every piece the backup is stored in (same size, different bytes).
+    let chunks = dir.path().join("backups/fake/chunks");
+    for entry in walkdir::WalkDir::new(&chunks).min_depth(2) {
+        let entry = entry.unwrap();
+        if entry.file_type().is_file() {
+            let mut bytes = std::fs::read(entry.path()).unwrap();
+            for b in bytes.iter_mut().skip(8) {
+                *b ^= 0x5a;
+            }
+            std::fs::write(entry.path(), bytes).unwrap();
+        }
+    }
+    std::thread::sleep(Duration::from_millis(1100)); // backups are named by the second
+    let err = core
+        .block_on(core.restore_backup(&id, &made.name))
+        .unwrap_err();
+    assert!(err.to_string().contains("damaged"), "{err}");
+    assert_eq!(std::fs::read(&world).unwrap(), b"what's there now");
+    assert_eq!(
+        std::fs::read(dir.path().join("servers/fake/new.txt")).unwrap(),
+        b"new"
+    );
+    assert!(!dir.path().join("servers/fake/.raptr-restoring").exists());
+    assert!(
+        !dir.path()
+            .join("servers/fake/.raptr-restore-staging")
+            .exists()
+    );
 }
 
 /// The same round trip against a real S3 server (MinIO, or moto's S3 server), encrypted.

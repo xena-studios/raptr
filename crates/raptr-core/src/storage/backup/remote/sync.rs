@@ -256,6 +256,10 @@ pub(crate) async fn prune(
     known: &mut HashMap<String, u64>,
 ) -> Result<Vec<String>> {
     list(repo, headers).await?;
+    // Rules that keep nothing would empty the destination: they mean "don't prune".
+    if retention::keeps_nothing(keep) {
+        return Ok(Vec::new());
+    }
     let kept: HashSet<String> = retention::keep(
         headers
             .iter()

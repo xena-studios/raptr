@@ -625,7 +625,7 @@ pub(super) fn server_settings(core: &Core, s: &ServerInfo) -> p::ServerSettings 
         stop_when_empty_minutes: c.stop_when_empty_minutes,
         counts_players: core.reports_players(&c.id),
         auto_update: core.auto_update(&c.id),
-        backup_every_hours: c.backups.every_hours,
+        backup_every_hours: crate::schedules::backup_every_hours(&c.schedules),
         backups_keep: c.backups.keep.last,
         group: c.group.clone(),
         protected: c.protected,
@@ -694,21 +694,17 @@ fn set_server_settings(
     if let Some(on) = q.auto_update {
         core.set_auto_update(id, on)?;
     }
-    if q.backup_every_hours.is_some() || q.backups_keep.is_some() {
+    // How often is the server's "Automatic backup" schedule.
+    if let Some(hours) = q.backup_every_hours {
+        core.set_backup_every_hours(id, Some(hours).filter(|h| *h > 0))?;
+    }
+    if let Some(last) = q.backups_keep {
         let now = server(core, id)?.config.backups;
         core.set_backup_settings(
             id,
             BackupSettings {
-                every_hours: match q.backup_every_hours {
-                    Some(0) => None,
-                    Some(h) => Some(h),
-                    None => now.every_hours,
-                },
                 // The old single number is the "newest N" rule; the others stay.
-                keep: p::Retention {
-                    last: q.backups_keep.unwrap_or(now.keep.last),
-                    ..now.keep
-                },
+                keep: p::Retention { last, ..now.keep },
                 ..now
             },
         )?;
@@ -770,11 +766,15 @@ fn switch_changes(before: &crate::ServerConfig, after: &crate::ServerConfig) -> 
             &minutes(after.stop_when_empty_minutes),
         ));
     }
-    if before.backups.every_hours != after.backups.every_hours {
+    let (every_before, every_after) = (
+        crate::schedules::backup_every_hours(&before.schedules),
+        crate::schedules::backup_every_hours(&after.schedules),
+    );
+    if every_before != every_after {
         out.push(change_line(
             "Automatic backups",
-            &hours(before.backups.every_hours),
-            &hours(after.backups.every_hours),
+            &hours(every_before),
+            &hours(every_after),
         ));
     }
     if before.backups.keep.last != after.backups.keep.last {

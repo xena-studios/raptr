@@ -62,8 +62,14 @@ pub(crate) fn install_tls_provider() {
 }
 
 /// Never backed up or restored: the server's own settings and PID file (and Raptr
-/// Desktop's names for them, in servers imported from it), and the restore marker.
-pub(crate) const SKIP: &[&str] = &["raptr.toml", "raptr.pid", RESTORING];
+/// Desktop's names for them, in servers imported from it), the restore marker and the
+/// folder a restore is put together in.
+pub(crate) const SKIP: &[&str] = &["raptr.toml", "raptr.pid", RESTORING, RESTORE_STAGING];
+
+/// In the server's folder while a restore is put together, before it replaces the
+/// files: on the same disk, so it's moved into place rather than copied. One left at
+/// launch is from a restore that never got as far as changing anything.
+pub(crate) const RESTORE_STAGING: &str = ".raptr-restore-staging";
 
 /// In the server's folder while a whole backup is put back, holding which one ("Dec 6,
 /// 9:30 PM"): one left at launch means Raptr closed part way through.
@@ -198,6 +204,9 @@ pub struct BackupInfo {
     pub label: Option<String>,
     /// The server's linked databases in it (and those skipped).
     pub databases: Vec<BackupDatabase>,
+    /// Files that disappeared while it was made, so they aren't in it (a log rotated
+    /// meanwhile). Only for a backup just made.
+    pub vanished: Vec<String>,
 }
 
 // Manifests -------------------------------------------------------------------------
@@ -301,6 +310,7 @@ impl ManifestHeader {
             legacy: false,
             label: self.label.clone(),
             databases: self.databases.clone(),
+            vanished: Vec::new(),
         }
     }
 }
@@ -333,12 +343,27 @@ fn object_path(dir: &Path, hash: &str) -> PathBuf {
 
 fn read_manifest(path: &Path) -> Result<Manifest> {
     let file = File::open(path).map_err(Error::io("open", path))?;
-    serde_json::from_reader(std::io::BufReader::new(file))
-        .map_err(|e| Error::Other(format!("the backup is damaged: {e}")))
+    let manifest: Manifest = serde_json::from_reader(std::io::BufReader::new(file))
+        .map_err(|e| Error::Other(format!("the backup is damaged: {e}")))?;
+    check_version(manifest.version)?;
+    Ok(manifest)
+}
+
+/// Refuses a manifest from a newer version of Raptr: this one can't know what it holds,
+/// so reading it (to restore, or to see which chunks are still used) could go wrong.
+fn check_version(version: u32) -> Result<()> {
+    if version > MANIFEST_VERSION {
+        return Err(Error::InvalidState(newer_version()));
+    }
+    Ok(())
+}
+
+pub(crate) fn newer_version() -> String {
+    "This backup was made by a newer version of Raptr. Update Raptr to use it.".into()
 }
 
 /// Writes a manifest through a temporary file, so it appears complete or not at all.
-fn write_manifest(path: &Path, manifest: &Manifest) -> Result<()> {
+fn write_manifest(path: &Path, manifest: &impl Serialize) -> Result<()> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let part = path.with_file_name(format!(".{name}.part"));
     {
@@ -399,6 +424,7 @@ pub fn list(paths: &Paths, id: &str) -> Vec<BackupInfo> {
                 legacy: true,
                 label: None,
                 databases: Vec::new(),
+                vanished: Vec::new(),
             });
         }
     }
@@ -489,9 +515,25 @@ pub(crate) fn set_label(paths: &Paths, id: &str, name: &str, label: &str) -> Res
         ));
     }
     let path = manifest_path(paths, id, name);
-    let mut manifest = read_manifest(&path)?;
+    // As plain JSON, so whatever this version doesn't know about is kept as it is.
+    let file = File::open(&path).map_err(Error::io("open", &path))?;
+    let mut manifest: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_reader(std::io::BufReader::new(file))
+            .map_err(|e| Error::Other(format!("the backup is damaged: {e}")))?;
+    let version = manifest
+        .get("version")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| Error::Other("the backup is damaged: it has no version".into()))?;
+    check_version(u32::try_from(version).unwrap_or(u32::MAX))?;
     let label = label.trim();
-    manifest.label = (!label.is_empty()).then(|| label.chars().take(200).collect());
+    if label.is_empty() {
+        manifest.remove("label");
+    } else {
+        manifest.insert(
+            "label".into(),
+            serde_json::Value::String(label.chars().take(200).collect()),
+        );
+    }
     write_manifest(&path, &manifest)
 }
 

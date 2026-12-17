@@ -373,7 +373,7 @@ async fn run(
     known: &mut HashMap<String, u64>,
 ) -> Result<()> {
     let paths = &inner.paths;
-    let repo = saved.repo(id)?;
+    let repo = saved.repo(paths, id)?;
     *known = match (verify, load_chunks(paths, id, &saved.id)) {
         (false, Some(cached)) => cached,
         _ => repo.chunks().await?,
@@ -472,7 +472,7 @@ fn spawn_refresh(inner: &Arc<Inner>, id: &str, dest: &str) -> Option<tokio::task
 pub(crate) async fn refresh(inner: &Arc<Inner>, id: &str, dest: &str) -> Result<bool> {
     let paths = &inner.paths;
     let saved = destinations::find(paths, dest)?;
-    let repo = saved.repo(id)?;
+    let repo = saved.repo(paths, id)?;
     let before = load_meta(paths, id, dest).unwrap_or_default().snapshots;
     let mut headers = before.clone();
     let listed = sync::list(&repo, &mut headers).await;
@@ -502,7 +502,7 @@ pub(crate) async fn delete_at(inner: &Arc<Inner>, id: &str, dest: &str, name: &s
     let lock = repo_lock(paths, id, dest);
     let _lock = lock.lock().await;
     let saved = destinations::find(paths, dest)?;
-    let repo = saved.repo(id)?;
+    let repo = saved.repo(paths, id)?;
     let mut known = HashMap::new();
     let result = sync::delete(&repo, name, &mut known).await;
     match &result {
@@ -533,7 +533,7 @@ pub(crate) async fn relabel_at(
     let lock = repo_lock(paths, id, dest);
     let _lock = lock.lock().await;
     let saved = destinations::find(paths, dest)?;
-    let repo = saved.repo(id)?;
+    let repo = saved.repo(paths, id)?;
     let Some(mut manifest) = repo.get_manifest(name).await? else {
         return Ok(());
     };
