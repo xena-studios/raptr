@@ -1,6 +1,8 @@
 //! The API's methods: each reads its parameters as the type in [`crate::protocol`] and
 //! returns that method's result type, so the wire always matches the contract.
 
+use std::time::Duration;
+
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -192,6 +194,7 @@ pub(super) async fn dispatch(
                 protocol: p::VERSION,
                 // The desktop app has a window; `raptr serve` and `raptr run` don't.
                 window: ctx.on_show.is_some(),
+                guest: ctx.guest.as_ref().map(|g| g.name.clone()),
                 pid: std::process::id(),
                 // Where the data folder is says who the computer's user is: not for
                 // Raptr Cloud callers.
@@ -221,6 +224,10 @@ pub(super) async fn dispatch(
                     "this Raptr has no window (it's `raptr serve` or `raptr run`)",
                 )),
             }
+        }
+        "handoff" => {
+            parse::<p::NoParams>(params)?;
+            handoff(ctx, caller).await
         }
         "list_servers" => {
             parse::<p::NoParams>(params)?;
@@ -1239,6 +1246,48 @@ fn first_players(
         crate::minecraft::players::check_name(edition, name)?;
     }
     Ok(players)
+}
+
+/// How long `handoff` gives the servers to save and stop.
+const HANDOFF_STOP: Duration = Duration::from_secs(30);
+
+/// A guest engine's servers stop (so they save), are noted to start again with the next
+/// owner (the app's [`Core::start_autostart_servers`] reads the note), and the guest is
+/// told to let go of the folder. Only on this computer, and only a guest: an engine the
+/// person runs themselves (`raptr serve`, often a service) never steps aside.
+async fn handoff(ctx: &Ctx, caller: &super::Caller) -> RpcResult {
+    let Some(guest) = ctx.guest.clone() else {
+        return Err(RpcError::new(
+            RpcError::FAILED,
+            "this Raptr isn't a guest engine: it doesn't hand its servers over",
+        ));
+    };
+    if !caller.is_local() {
+        return Err(RpcError::new(
+            RpcError::FAILED,
+            "only a program on this computer can take the servers over",
+        ));
+    }
+    let core = ctx.core.clone();
+    let resume = tokio::task::spawn_blocking(move || -> crate::Result<Vec<String>> {
+        let running: Vec<String> = core
+            .servers()
+            .into_iter()
+            .filter(|s| s.state.can_stop())
+            .map(|s| s.config.id)
+            .collect();
+        crate::integrations::updates::remember_running(core.paths(), &running)?;
+        core.shutdown(HANDOFF_STOP);
+        Ok(running)
+    })
+    .await
+    .map_err(|e| RpcError::new(RpcError::FAILED, e.to_string()))??;
+    // After this reply is on its way: the guest drops its socket and lock, then exits.
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        (guest.on_handoff)();
+    });
+    reply(p::HandedOff { resume })
 }
 
 async fn create_server(core: &Core, q: p::CreateServer) -> RpcResult {

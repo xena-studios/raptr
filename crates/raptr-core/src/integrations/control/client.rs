@@ -65,7 +65,44 @@ pub fn open_raw(paths: &Paths) -> Result<(RawStream, Option<String>), ControlErr
     open(paths)
 }
 
+/// How long a guest engine gets to let go of the data folder after `handoff`.
+const HANDOFF_RELEASE: Duration = Duration::from_secs(15);
+
 impl Client {
+    /// When a guest engine (`raptr serve --guest <app>`) owns this data folder, asks it
+    /// to hand its servers over and waits until it has let go, so this process can own
+    /// the folder next. Returns the servers it stopped (the next owner starts them
+    /// again), or `None` when no guest owns the folder.
+    pub fn take_over_from_guest(paths: &Paths) -> Result<Option<Vec<String>>, ControlError> {
+        let Ok(mut client) = Client::connect(paths) else {
+            return Ok(None);
+        };
+        if !client.hello["guest"].is_string() {
+            return Ok(None);
+        }
+        let handed = client.call("handoff", json!({}))?;
+        drop(client);
+        let deadline = std::time::Instant::now() + HANDOFF_RELEASE;
+        while Client::connect(paths).is_ok() {
+            if std::time::Instant::now() > deadline {
+                return Err(ControlError::Io(
+                    "the guest engine stopped its servers but didn't let go of the data folder"
+                        .into(),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let resume = handed["resume"]
+            .as_array()
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| id.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Some(resume))
+    }
+
     /// Connects to whoever serves this data folder, or [`ControlError::NotRunning`].
     pub fn connect(paths: &Paths) -> Result<Client, ControlError> {
         let (stream, token) = open(paths)?;

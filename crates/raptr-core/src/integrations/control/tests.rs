@@ -157,6 +157,7 @@ fn ai_tools_read_files_with_database_passwords_hidden() {
         events: broadcast::channel(4).0,
         token: None,
         on_show: None,
+        guest: None,
         uploads: Default::default(),
         link: crate::integrations::link::Link::new(&core, super::Remote(std::sync::Weak::new())),
     };
@@ -207,6 +208,7 @@ fn ai_tools_ask_before_opening_a_database_host() {
         events: broadcast::channel(4).0,
         token: None,
         on_show: None,
+        guest: None,
         uploads: Default::default(),
         link: crate::integrations::link::Link::new(&core, super::Remote(std::sync::Weak::new())),
     };
@@ -327,6 +329,7 @@ fn ai_tools_ask_before_data_leaves_and_cant_pack_passwords() {
         events: broadcast::channel(4).0,
         token: None,
         on_show: None,
+        guest: None,
         uploads: Default::default(),
         link: crate::integrations::link::Link::new(&core, super::Remote(std::sync::Weak::new())),
     };
@@ -440,6 +443,7 @@ fn cloud_callers_cant_change_cloud_settings_and_are_credited() {
         events: broadcast::channel(4).0,
         token: None,
         on_show: None,
+        guest: None,
         uploads: Default::default(),
         link: crate::integrations::link::Link::new(&core, super::Remote(std::sync::Weak::new())),
     };
@@ -496,6 +500,7 @@ fn only_the_owner_imports_from_any_path() {
         events: broadcast::channel(4).0,
         token: None,
         on_show: None,
+        guest: None,
         uploads: Default::default(),
         link: crate::integrations::link::Link::new(&core, super::Remote(std::sync::Weak::new())),
     };

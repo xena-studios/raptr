@@ -1,6 +1,9 @@
 //! `serve`: the engine without a window. It owns this data folder's servers the way the
 //! desktop app does (control socket, schedules, playit.gg sharing, servers set to start
 //! with Raptr), until Ctrl-C or SIGTERM, then stops them so they save.
+//!
+//! `serve --guest <app>` is the engine another app (Amber) starts for itself: the same,
+//! except that it steps aside when the Raptr app opens (`handoff`, decision 0012).
 
 use std::time::Duration;
 
@@ -12,7 +15,12 @@ use raptr_core::{Core, Event};
 /// How long servers get to save and exit when `serve` stops.
 const SHUTDOWN: Duration = Duration::from_secs(30);
 
-pub(crate) fn serve(paths: Paths) -> Result<()> {
+pub(crate) fn serve(paths: Paths, args: &[String]) -> Result<()> {
+    let guest = match args {
+        [] => None,
+        [flag, app] if flag == "--guest" && is_app_name(app) => Some(app.clone()),
+        _ => bail!("usage: raptr serve [--guest <app>] (an app name: letters, digits and -)"),
+    };
     if Client::connect(&paths).is_ok() {
         bail!(already_running(&paths));
     }
@@ -25,7 +33,21 @@ pub(crate) fn serve(paths: Paths) -> Result<()> {
         raptr_core::crash::dismiss(&paths);
     }
     let core = Core::new(paths)?;
-    let control = match control::Server::start(&core, None) {
+    let handed_off = std::sync::Arc::new(tokio::sync::Notify::new());
+    let started = match &guest {
+        Some(name) => {
+            let notify = handed_off.clone();
+            control::Server::start_guest(
+                &core,
+                control::Guest {
+                    name: name.clone(),
+                    on_handoff: std::sync::Arc::new(move || notify.notify_one()),
+                },
+            )
+        }
+        None => control::Server::start(&core, None),
+    };
+    let control = match started {
         Ok(server) => server,
         Err(StartError::AlreadyRunning) => bail!(already_running(core.paths())),
         Err(e) => return Err(e.into()),
@@ -38,13 +60,21 @@ pub(crate) fn serve(paths: Paths) -> Result<()> {
     );
     let events = core.events();
     let checker = core.clone();
-    core.block_on(async move {
+    let handed = core.block_on(async move {
         tokio::select! {
-            _ = shutdown_signal() => {}
-            _ = log_events(events) => {}
-            _ = daily_update_check(checker) => {}
+            _ = shutdown_signal() => false,
+            _ = log_events(events) => false,
+            _ = daily_update_check(checker) => false,
+            _ = handed_off.notified() => true,
         }
     });
+    if handed {
+        // The servers are already stopped and noted; the app starts them again.
+        eprintln!("The Raptr app took over this data folder's servers.");
+        drop(control);
+        raptr_core::crash::clean_exit();
+        return Ok(());
+    }
     eprintln!("Stopping…");
     drop(control);
     core.shutdown(SHUTDOWN);
@@ -66,6 +96,13 @@ pub(crate) fn detach(command: &mut std::process::Command) {
             DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
         );
     }
+}
+
+/// What `--guest` takes: a short name shown in `hello`.
+fn is_app_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 fn already_running(paths: &Paths) -> String {
@@ -127,4 +164,19 @@ async fn shutdown_signal() {
     }
     #[cfg(not(unix))]
     let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_app_name;
+
+    #[test]
+    fn guest_names_are_short_and_plain() {
+        assert!(is_app_name("amber"));
+        assert!(is_app_name("amber-client"));
+        assert!(!is_app_name(""));
+        assert!(!is_app_name("--guest"));
+        assert!(!is_app_name("a b"));
+        assert!(!is_app_name(&"a".repeat(33)));
+    }
 }

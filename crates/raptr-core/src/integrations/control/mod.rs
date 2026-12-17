@@ -813,11 +813,35 @@ impl Drop for Server {
 /// Something the owner does on request, like showing its window.
 pub type Hook = Arc<dyn Fn() + Send + Sync>;
 
+/// An engine another app started for itself (`raptr serve --guest amber`): it owns the
+/// data folder only until the Raptr app opens, then hands its servers over (`handoff`).
+#[derive(Clone)]
+pub struct Guest {
+    /// The app that started it, shown in `hello` ("amber").
+    pub name: String,
+    /// Called once the servers are stopped and noted: the engine should let go of the
+    /// folder (drop its [`Server`]) and exit.
+    pub on_handoff: Hook,
+}
+
 impl Server {
     /// Serves `core` on the data folder's control endpoint. Fails with
     /// [`StartError::AlreadyRunning`] when another live owner answers there.
     /// `on_show` handles `show_window` (the app brings its window forward).
     pub fn start(core: &Core, on_show: Option<Hook>) -> Result<Server, StartError> {
+        Self::start_as(core, on_show, None)
+    }
+
+    /// [`Self::start`] for a guest engine: it answers `handoff` (see [`Guest`]).
+    pub fn start_guest(core: &Core, guest: Guest) -> Result<Server, StartError> {
+        Self::start_as(core, None, Some(guest))
+    }
+
+    fn start_as(
+        core: &Core,
+        on_show: Option<Hook>,
+        guest: Option<Guest>,
+    ) -> Result<Server, StartError> {
         // The lock first: a second owner is refused even if it races this one to the
         // endpoint.
         let lock = core.lock_data_folder().map_err(|e| match e {
@@ -837,6 +861,7 @@ impl Server {
             events: events.clone(),
             token: listener.token.clone(),
             on_show,
+            guest,
             uploads: Arc::default(),
             link: crate::integrations::link::Link::new(core, Remote(me.clone())),
         });
@@ -1082,6 +1107,8 @@ struct Ctx {
     events: broadcast::Sender<proto::Event>,
     token: Option<String>,
     on_show: Option<Hook>,
+    /// Set for a guest engine, which hands over to the app (`handoff`).
+    guest: Option<Guest>,
     /// Chunked uploads in progress.
     uploads: Arc<crate::storage::files::upload::Uploads>,
     /// Raptr Cloud: pairing, and the connection while linked.

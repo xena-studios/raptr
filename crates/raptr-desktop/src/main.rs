@@ -68,6 +68,18 @@ fn main() {
         }
         return;
     }
+    // An engine another app started for itself (Amber's `raptr serve --guest amber`):
+    // its servers stop and save, and this app owns them from here, starting them again
+    // once its engine is up (decision 0012). An engine the person runs themselves stays,
+    // and the dialog below explains it.
+    match Client::take_over_from_guest(&paths) {
+        Ok(Some(resume)) => tracing::info!(
+            "took the data folder over from a guest engine ({} server(s) to start again)",
+            resume.len()
+        ),
+        Ok(None) => {}
+        Err(e) => tracing::warn!("couldn't take over from the guest engine: {e}"),
+    }
 
     let cloud = std::sync::Arc::new(cloud::Cloud::new(paths.clone()));
     let remotes = remote::Remotes::new(paths.clone(), cloud.clone());

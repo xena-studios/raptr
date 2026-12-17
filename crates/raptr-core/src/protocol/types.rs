@@ -164,6 +164,9 @@ pub struct Hello {
     pub protocol: u32,
     /// The desktop app answers (it has a window); `raptr serve` doesn't.
     pub window: bool,
+    /// The app that started this engine for itself (`raptr serve --guest amber`), when
+    /// one did. A guest engine hands its servers over (`handoff`) when the Raptr app opens.
+    pub guest: Option<String>,
     pub pid: u32,
     pub data_dir: String,
     pub methods: Vec<String>,
@@ -249,6 +252,12 @@ impl CallerInfo {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Shown {
     pub shown: bool,
+}
+
+/// What `handoff` did: the servers it stopped, which the next owner starts again.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct HandedOff {
+    pub resume: Vec<String>,
 }
 
 // Servers ----------------------------------------------------------------------------

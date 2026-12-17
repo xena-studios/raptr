@@ -4,7 +4,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use raptr_core::integrations::control::{Client, ControlError, Server, StartError};
+use raptr_core::integrations::control::{Client, ControlError, Guest, Server, StartError};
 use raptr_core::storage::paths::Paths;
 use serde_json::{Value, json};
 
@@ -798,4 +798,76 @@ fn ai_tools_ask_before_what_hands_out_control() {
         .call("send_command", json!({ "id": id, "command": "say hi" }))
         .unwrap_err();
     assert!(!asks(err));
+}
+
+/// A guest engine (another app's `raptr serve --guest amber`) hands its servers over when
+/// the Raptr app opens: they stop and save, are noted, the guest lets go of the folder,
+/// and the next owner starts them again.
+#[test]
+fn a_guest_engine_hands_its_servers_over() {
+    let (dir, core, id) = setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let (told, handed) = std::sync::mpsc::channel();
+    let guest = Server::start_guest(
+        &core,
+        Guest {
+            name: "amber".into(),
+            on_handoff: std::sync::Arc::new(move || {
+                let _ = told.send(());
+            }),
+        },
+    )
+    .unwrap();
+    let mut client = Client::connect(&paths).unwrap();
+    assert_eq!(client.hello["guest"], "amber");
+    assert_eq!(client.hello["window"], false);
+    client.call("start", json!({ "id": id })).unwrap();
+    wait_state(&mut client, &id, "running");
+    drop(client);
+
+    // The guest lets go once told (`raptr serve` exits; here the test drops it).
+    let release = std::thread::spawn(move || {
+        handed.recv_timeout(Duration::from_secs(60)).unwrap();
+        drop(guest);
+    });
+    let resume = Client::take_over_from_guest(&paths).unwrap().unwrap();
+    release.join().unwrap();
+    assert_eq!(resume, vec![id.clone()]);
+    assert!(
+        !core.server(&id).unwrap().state.can_stop(),
+        "it stopped to save"
+    );
+    assert!(matches!(
+        Client::connect(&paths),
+        Err(ControlError::NotRunning(_))
+    ));
+
+    // The app owns the folder now, and starts what the guest ran.
+    let app = raptr_core::Core::new(paths.clone()).unwrap();
+    let _server = Server::start(&app, None).unwrap();
+    app.start_autostart_servers();
+    let mut client = Client::connect(&paths).unwrap();
+    assert!(client.hello["guest"].is_null());
+    wait_state(&mut client, &id, "running");
+    app.shutdown(Duration::from_secs(20));
+}
+
+/// Only a guest steps aside: an engine the person runs (`raptr serve`, the app) refuses,
+/// and taking over finds nothing to take.
+#[test]
+fn other_engines_never_hand_over() {
+    let (dir, core) = setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _server = Server::start(&core, None).unwrap();
+    let mut client = Client::connect(&paths).unwrap();
+    assert!(client.hello["guest"].is_null());
+    match client.call("handoff", json!({})) {
+        Err(ControlError::Remote { message, .. }) => {
+            assert!(message.contains("isn't a guest"), "{message}")
+        }
+        other => panic!("handoff should be refused: {other:?}"),
+    }
+    assert_eq!(Client::take_over_from_guest(&paths).unwrap(), None);
+    // Still serving.
+    assert!(Client::connect(&paths).is_ok());
 }

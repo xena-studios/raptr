@@ -1727,6 +1727,7 @@ export class FakeEngine implements Transport {
       version: this.version,
       protocol: 1,
       window: true,
+      guest: null,
       pid: 0,
       data_dir: "/fake",
       methods: Object.keys(this.handlers),
@@ -1739,6 +1740,12 @@ export class FakeEngine implements Transport {
       caller: OWNER_CALLER,
     }),
     show_window: () => ({ shown: true }),
+    handoff: () => {
+      throw new RpcError(
+        ErrorCode.Failed,
+        "this Raptr isn't a guest engine: it doesn't hand its servers over",
+      );
+    },
     list_servers: () => [...this.servers.values()].map((s) => this.summary(s)),
     server_status: ({ id }) => {
       const s = this.server(id);
