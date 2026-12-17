@@ -8,6 +8,7 @@ mod config;
 mod create;
 pub mod diagnose;
 pub mod doctor;
+pub mod export;
 mod files;
 pub mod game_mods;
 pub mod game_worlds;

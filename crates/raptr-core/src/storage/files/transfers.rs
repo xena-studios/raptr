@@ -1,5 +1,5 @@
-//! Transfers into a server's files that run in the background (downloads from a link,
-//! imports over SFTP): their progress, and a way to cancel them. Kept in memory only;
+//! Transfers into (or out of) a server's files that run in the background (downloads
+//! from a link, imports over SFTP, exports): their progress, and a way to cancel them. Kept in memory only;
 //! finished ones stay listed for a while so the app can show how they ended.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +19,10 @@ pub enum TransferKind {
     Link,
     /// An import from another computer over SFTP.
     Sftp,
+    /// The whole server packed into a `.zip` ("Export server"): `label` is the file's
+    /// name, and `path` once done says where it went (or, for a download, what to pass
+    /// export_download).
+    Export,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]

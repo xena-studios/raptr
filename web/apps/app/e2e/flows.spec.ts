@@ -1424,6 +1424,7 @@ const SCREENS = [
   "/#/servers/smp/activity",
   "/#/servers/smp/settings",
   "/#/servers/kuma/console",
+  "/#/new?mode=modpack",
   "/#/servers/terraria/config",
   "/#/servers/valheim/mods",
   "/#/servers/terraria/worlds",

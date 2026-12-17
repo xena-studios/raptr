@@ -3,7 +3,7 @@
 // lines from the live event stream, deduplicated by their sequence number.
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
-import { ArrowDownToLine, Copy, Eraser, Maximize2, Minimize2, Play } from "lucide-react";
+import { ArrowDownToLine, Copy, Eraser, Maximize2, Minimize2, Play, Share2 } from "lucide-react";
 import type React from "react";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Tip } from "@/components/tip";
@@ -70,6 +70,7 @@ export default function Console({
   idle,
   noCommands,
   toolbar,
+  onShareLog,
   className,
 }: {
   id: string;
@@ -85,6 +86,8 @@ export default function Console({
   noCommands?: string;
   /** Extra things for the toolbar (the console tab's figures when the side panel is hidden). */
   toolbar?: React.ReactNode;
+  /** Opens "Share log" (mclo.gs), when the person may. */
+  onShareLog?: () => void;
   className?: string;
 }) {
   const { raptr, live: events } = useMachine();
@@ -230,6 +233,13 @@ export default function Console({
           </span>
         </span>
         <div className="flex min-w-0 flex-1 items-center gap-3">{toolbar}</div>
+        {onShareLog && (
+          <Tip label="Share the log on mclo.gs…">
+            <button type="button" className={tool} aria-label="Share log" onClick={onShareLog}>
+              <Share2 className="size-3.5" />
+            </button>
+          </Tip>
+        )}
         <Tip label="Copy everything shown">
           <button type="button" className={tool} aria-label="Copy the console" onClick={copyAll}>
             <Copy className="size-3.5" />

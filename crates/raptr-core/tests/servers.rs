@@ -97,6 +97,121 @@ fn export_and_import_round_trip() {
     assert!(!core.server(&new_id).unwrap().config.ask_before_start);
 }
 
+/// A running server that can pause saving (Minecraft's save-off) is exported as it
+/// runs, saving paused meanwhile; one that can't must be stopped first.
+#[test]
+fn a_running_server_exports_with_saving_paused() {
+    let (dir, core, id) = setup();
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    wait_for(&core, ServerState::Running, &mut console);
+    std::fs::write(dir.path().join("servers/fake/world.dat"), b"world").unwrap();
+    let archive = dir.path().join("running.zip");
+    let size = core.block_on(core.export_server(&id, &archive)).unwrap();
+    assert_eq!(size, std::fs::metadata(&archive).unwrap().len());
+    assert!(core.server(&id).unwrap().busy.is_none(), "no longer busy");
+    core.stop(&id).unwrap();
+    wait_for(&core, ServerState::Offline, &mut console);
+    for expected in ["ok: save-off", "Saved the game", "ok: save-on"] {
+        assert!(
+            console.iter().any(|l| l == expected),
+            "missing {expected}: {console:#?}"
+        );
+    }
+    let new_id = core.block_on(core.import_server(&archive)).unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("servers").join(&new_id).join("world.dat")).unwrap(),
+        b"world"
+    );
+}
+
+#[test]
+fn a_running_server_that_cant_pause_saving_is_stopped_first() {
+    let (dir, core, id) = setup_with_egg(|egg| {
+        egg.replace(
+            "  backup:\n    pause: [save-off, save-all flush]\n    wait_for: Saved the game\n    resume: [save-on]\n",
+            "",
+        )
+    });
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    wait_for(&core, ServerState::Running, &mut console);
+    let archive = dir.path().join("running.zip");
+    let err = core
+        .block_on(core.export_server(&id, &archive))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Stop the server"), "{err}");
+    assert!(!archive.exists());
+    core.stop(&id).unwrap();
+    wait_for(&core, ServerState::Offline, &mut console);
+}
+
+/// The app's export: in the background as a transfer with its progress, into the
+/// staging folder, then read back in pieces; what arrives imports as the same server.
+#[test]
+fn a_background_export_downloads_in_pieces_and_imports() {
+    use raptr_core::storage::files::{transfers, upload};
+    let (dir, core, id) = setup();
+    std::fs::write(
+        dir.path().join("servers/fake/world.dat"),
+        vec![3u8; 3_000_000],
+    )
+    .unwrap();
+    let (dest, reference) = upload::new_staged(core.paths(), "Fake.zip").unwrap();
+    let job = core
+        .start_export(&id, dest.clone(), reference.clone(), true)
+        .unwrap();
+    let done = core.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let t = core
+                    .transfers(&id)
+                    .into_iter()
+                    .find(|t| t.job == job)
+                    .unwrap();
+                if t.state != transfers::TransferState::Running {
+                    return t;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap()
+    });
+    assert_eq!(
+        done.state,
+        transfers::TransferState::Done,
+        "{:?}",
+        done.error
+    );
+    assert_eq!(done.kind, transfers::TransferKind::Export);
+    assert_eq!(done.label, "Fake.zip");
+    assert_eq!(done.path.as_deref(), Some(reference.as_str()));
+    assert_eq!(done.total, Some(done.done));
+    assert!(done.done >= 3_000_000);
+    assert!(core.server(&id).unwrap().busy.is_none());
+
+    let mut bytes = Vec::new();
+    loop {
+        let piece =
+            upload::download_staged(core.paths(), &reference, bytes.len() as u64, None).unwrap();
+        bytes.extend_from_slice(&piece.bytes);
+        if piece.eof {
+            break;
+        }
+    }
+    let copy = dir.path().join("downloaded.zip");
+    std::fs::write(&copy, &bytes).unwrap();
+    let new_id = core.block_on(core.import_server(&copy)).unwrap();
+    assert_eq!(
+        std::fs::metadata(dir.path().join("servers").join(&new_id).join("world.dat"))
+            .unwrap()
+            .len(),
+        3_000_000
+    );
+}
+
 /// A `RAPTR.TOML` in an export (one the server wrote into its folder) never stands in
 /// for the settings, on a disk that tells case apart or one that doesn't, and no copy
 /// of it stays in the imported folder.

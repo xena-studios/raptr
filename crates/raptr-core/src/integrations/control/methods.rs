@@ -175,8 +175,10 @@ pub(super) async fn dispatch(
     params: &Value,
 ) -> RpcResult {
     let core = &ctx.core;
-    if matches!(method, "import_server" | "egg_import")
-        && let Some(path) = params.get("path").and_then(Value::as_str)
+    if matches!(
+        method,
+        "import_server" | "egg_import" | "modpack_plan" | "modpack_create"
+    ) && let Some(path) = params.get("path").and_then(Value::as_str)
     {
         staged_only(core, caller, path)?;
     }
@@ -777,6 +779,9 @@ pub(super) async fn dispatch(
         m if super::link::METHODS.contains(&m) => super::link::dispatch(ctx, m, params).await,
         m if super::uninstall::METHODS.contains(&m) => {
             super::uninstall::dispatch(ctx, m, params).await
+        }
+        m if super::share::METHODS.contains(&m) => {
+            super::share::dispatch(ctx, caller, m, params).await
         }
         _ => Err(RpcError::new(
             RpcError::NO_METHOD,

@@ -125,8 +125,10 @@ const newServer = createRoute({
   // `?machine=` makes it on another machine.
   validateSearch: (
     search: Record<string, unknown>,
-  ): { mode?: "import" | "egg"; machine?: string } => ({
-    ...(search.mode === "import" || search.mode === "egg" ? { mode: search.mode } : {}),
+  ): { mode?: "import" | "egg" | "modpack"; machine?: string } => ({
+    ...(search.mode === "import" || search.mode === "egg" || search.mode === "modpack"
+      ? { mode: search.mode }
+      : {}),
     ...(typeof search.machine === "string" && search.machine && search.machine !== "local"
       ? { machine: search.machine }
       : {}),

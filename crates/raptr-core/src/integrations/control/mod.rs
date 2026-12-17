@@ -78,6 +78,7 @@ mod link;
 mod machines;
 mod manage;
 mod methods;
+mod share;
 mod transfer;
 mod uninstall;
 

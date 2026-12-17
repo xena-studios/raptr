@@ -195,3 +195,94 @@ fn overrides_never_go_through_a_planted_symlink() {
     assert!(extract_overrides(&archive, &server).is_err());
     assert!(!outside.join("a.toml").exists());
 }
+
+fn write_pack(path: &Path, index: &str) {
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("modrinth.index.json", options).unwrap();
+    zip.write_all(index.as_bytes()).unwrap();
+    zip.start_file("overrides/config/a.toml", options).unwrap();
+    zip.write_all(b"pack").unwrap();
+    zip.finish().unwrap();
+}
+
+/// A .mrpack from a file is copied into the cache by its hash (once), planned from its
+/// index, and installs from there; the original is left alone.
+#[test]
+fn a_pack_from_a_file_is_kept_and_planned() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().join("data"));
+    let file = dir.path().join("My Pack 1.2.mrpack");
+    write_pack(&file, INDEX);
+
+    let plan = plan_file(&paths, &file).unwrap();
+    assert_eq!(plan.modpack.title, "Test Pack");
+    assert_eq!(plan.modpack.version_number, "1.2.0");
+    assert_eq!(plan.recipe, "minecraft-fabric");
+    assert_eq!(plan.minecraft, "1.21.1");
+    assert_eq!(plan.loader_version, "0.16.5");
+    assert_eq!((plan.server_files, plan.client_only), (2, 1));
+    let name = plan.modpack.file.clone().unwrap();
+    assert!(
+        name.starts_with("file-") && name.ends_with(".mrpack"),
+        "{name}"
+    );
+    let kept = local_pack(&paths, &name).unwrap();
+    assert_eq!(std::fs::read(&kept).unwrap(), std::fs::read(&file).unwrap());
+    assert!(file.exists(), "the original stays");
+
+    // The same file again is the same copy; the settings name it.
+    assert_eq!(plan_file(&paths, &file).unwrap().modpack.file, Some(name));
+    let toml = toml::to_string(&plan.modpack).unwrap();
+    assert!(toml.contains("file = "), "{toml}");
+    // A pack from Modrinth doesn't say "file" at all.
+    let from_modrinth = ModpackRef {
+        file: None,
+        ..plan.modpack.clone()
+    };
+    assert!(!toml::to_string(&from_modrinth).unwrap().contains("file"));
+}
+
+#[test]
+fn a_file_that_isnt_a_pack_is_refused_and_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().join("data"));
+    let text = dir.path().join("notes.mrpack");
+    std::fs::write(&text, "not a zip").unwrap();
+    assert!(plan_file(&paths, &text).is_err());
+    assert!(text.exists());
+
+    // A zip without an index, or a Quilt pack: refused, and nothing cached.
+    let zip = dir.path().join("other.mrpack");
+    let mut writer = zip::ZipWriter::new(std::fs::File::create(&zip).unwrap());
+    writer
+        .start_file("readme.txt", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    writer.finish().unwrap();
+    assert!(plan_file(&paths, &zip).is_err());
+    assert!(zip.exists());
+    let quilt = dir.path().join("quilt.mrpack");
+    write_pack(&quilt, &INDEX.replace("fabric-loader", "quilt-loader"));
+    let err = plan_file(&paths, &quilt).unwrap_err().to_string();
+    assert!(err.contains("Quilt"), "{err}");
+    assert!(
+        plan_file(&paths, dir.path()).is_err(),
+        "a folder isn't a pack"
+    );
+}
+
+#[test]
+fn only_kept_pack_names_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::at(dir.path().to_path_buf());
+    for name in [
+        "../x.mrpack",
+        "file-.mrpack",
+        "file-zz.mrpack",
+        "x.mrpack",
+        "file-ab",
+    ] {
+        assert!(local_pack(&paths, name).is_err(), "{name}");
+    }
+    assert!(local_pack(&paths, "file-ab.mrpack").is_err(), "not there");
+}

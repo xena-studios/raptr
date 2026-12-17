@@ -1,10 +1,11 @@
 // New server: pick what to run (a game, an app, a preset or an imported egg), then
-// configure it; or bring a server or an egg you already have.
+// configure it; start from a Modrinth modpack; or bring a server or an egg you already
+// have.
 
 import type { EggsSearchResult } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate as useRouterNavigate, useSearch } from "@tanstack/react-router";
-import { FolderInput, Layers, Plus, Search, Server, Sparkles } from "lucide-react";
+import { FolderInput, Layers, Package, Plus, Search, Server, Sparkles } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { openAddMachine } from "@/components/machines";
@@ -21,6 +22,7 @@ import { webBuild } from "@/lib/raptr";
 import { FromBlueprintDialog } from "./new/blueprint";
 import { Configure } from "./new/configure";
 import { ImportPanel } from "./new/import";
+import { ModpackPanel } from "./new/modpack";
 
 export type Entry = EggsSearchResult["entries"][number];
 export type Preset = EggsSearchResult["presets"][number];
@@ -149,37 +151,46 @@ function NewServerForm() {
   const [fromBlueprint, setFromBlueprint] = useState(false);
 
   const importing = mode === "import";
+  const modpack = mode === "modpack";
+  const onMachine = machine === LOCAL ? {} : { machine };
+  const goTo = (to: "import" | "modpack" | null) =>
+    void navigate({ to: "/new", search: { ...(to ? { mode: to } : {}), ...onMachine } });
+  const back = (
+    <Button variant="outline" onClick={() => goTo(null)}>
+      <Sparkles data-icon="inline-start" /> Make a new one
+    </Button>
+  );
   const header = (
     <ScreenHeader
-      title={picked ? "New server" : importing ? "Bring a server you have" : "New server"}
+      title={
+        picked
+          ? "New server"
+          : importing
+            ? "Bring a server you have"
+            : modpack
+              ? "New server from a modpack"
+              : "New server"
+      }
       actions={
         !picked && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="ghost" onClick={() => setFromBlueprint(true)}>
               <Layers data-icon="inline-start" /> From a blueprint…
             </Button>
-            <Button
-              variant="outline"
-              onClick={() =>
-                void navigate({
-                  to: "/new",
-                  search: {
-                    ...(importing ? {} : { mode: "import" as const }),
-                    ...(machine === LOCAL ? {} : { machine }),
-                  },
-                })
-              }
-            >
-              {importing ? (
-                <>
-                  <Sparkles data-icon="inline-start" /> Make a new one
-                </>
-              ) : (
-                <>
-                  <FolderInput data-icon="inline-start" /> Import
-                </>
-              )}
-            </Button>
+            {modpack ? (
+              back
+            ) : (
+              <Button variant="outline" onClick={() => goTo("modpack")}>
+                <Package data-icon="inline-start" /> Modrinth modpack
+              </Button>
+            )}
+            {importing ? (
+              back
+            ) : (
+              <Button variant="outline" onClick={() => goTo("import")}>
+                <FolderInput data-icon="inline-start" /> Import
+              </Button>
+            )}
           </div>
         )
       }
@@ -189,7 +200,9 @@ function NewServerForm() {
         ? null
         : importing
           ? "A server folder or archive from another host or computer, or a Pterodactyl egg."
-          : "Games, voice servers and apps. Raptr downloads what each needs."}
+          : modpack
+            ? "Search Modrinth or use a .mrpack file. Raptr installs the loader and every server-side mod."
+            : "Games, voice servers and apps. Raptr downloads what each needs."}
     </ScreenHeader>
   );
 
@@ -211,8 +224,17 @@ function NewServerForm() {
             />
           ) : importing ? (
             <ImportPanel onEggImported={(entry) => setPicked({ entry })} />
+          ) : modpack ? (
+            <ModpackPanel
+              onCreated={(id) =>
+                void navigate({ to: "/servers/$id/$tab", params: { id, tab: "console" } })
+              }
+            />
           ) : (
-            <Picker onPick={(entry, preset) => setPicked({ entry, preset })} />
+            <Picker
+              onPick={(entry, preset) => setPicked({ entry, preset })}
+              onModpack={() => goTo("modpack")}
+            />
           )}
         </div>
       </div>
@@ -220,7 +242,13 @@ function NewServerForm() {
   );
 }
 
-function Picker({ onPick }: { onPick: (entry: Entry, preset?: Preset) => void }) {
+function Picker({
+  onPick,
+  onModpack,
+}: {
+  onPick: (entry: Entry, preset?: Preset) => void;
+  onModpack: () => void;
+}) {
   const { q } = useMachine();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
@@ -301,6 +329,23 @@ function Picker({ onPick }: { onPick: (entry: Entry, preset?: Preset) => void })
         </Empty>
       )}
       <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {/* Minecraft also comes as whole modpacks. */}
+        {category === "minecraft" && !deferred && (
+          <li>
+            <button
+              type="button"
+              onClick={onModpack}
+              className="flex h-full w-full flex-col gap-1.5 rounded-lg border border-dashed bg-card p-3 text-left transition-[border-color,scale] duration-150 ease-out hover:border-brand/50 active:scale-[0.985]"
+            >
+              <span className="flex items-center gap-1.5 font-medium">
+                <Package className="size-4 text-brand" aria-hidden="true" /> Modrinth modpack
+              </span>
+              <span className="line-clamp-2 text-sm text-muted-foreground">
+                A whole pack of mods and settings, from Modrinth or a .mrpack file.
+              </span>
+            </button>
+          </li>
+        )}
         {entries.map((e) => (
           <li key={e.egg}>
             <button

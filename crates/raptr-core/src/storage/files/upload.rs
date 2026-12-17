@@ -341,6 +341,50 @@ pub fn is_staged(paths: &Paths, path: &Path) -> bool {
         .is_some_and(|n| n.to_string_lossy().starts_with("staged-"))
 }
 
+/// A new place in the staging folder for a file called `name` that the engine makes
+/// (an export, to download in pieces): `tmp/staged-<id>/<name>`, removed after a day
+/// like staged uploads. Returns its path and how [`download_staged`] names it.
+pub fn new_staged(paths: &Paths, name: &str) -> Result<(PathBuf, String)> {
+    let name = super::check_name(name)?;
+    let folder_name = format!("staged-{}", new_id());
+    let folder = paths.temp().join(&folder_name);
+    std::fs::create_dir_all(&folder).map_err(Error::io("create folder", &folder))?;
+    let path = super::join_inside(&folder, name)?;
+    Ok((path, format!("{folder_name}/{name}")))
+}
+
+/// The file [`new_staged`] called `reference` ("staged-<id>/<name>"), if it's there.
+fn staged_file(paths: &Paths, reference: &str) -> Result<PathBuf> {
+    let missing = || {
+        Error::InvalidState(
+            "That export isn't there any more (exports are kept for a day). Export it again."
+                .into(),
+        )
+    };
+    let (folder, name) = reference.split_once('/').ok_or_else(missing)?;
+    let id = folder.strip_prefix("staged-").ok_or_else(missing)?;
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(missing());
+    }
+    let name = super::check_name(name).map_err(|_| missing())?;
+    let path = paths.temp().join(folder).join(name);
+    if !is_staged(paths, &path) || !path.is_file() {
+        return Err(missing());
+    }
+    Ok(path)
+}
+
+/// Reads a piece of a file [`new_staged`] made, as [`download`] does.
+pub fn download_staged(
+    paths: &Paths,
+    reference: &str,
+    offset: u64,
+    length: Option<u64>,
+) -> Result<Piece> {
+    let path = staged_file(paths, reference)?;
+    read_piece(&path, offset, length)
+}
+
 /// Removes a staged upload once it's been used (its folder with it).
 pub fn remove_staged(paths: &Paths, path: &Path) {
     if is_staged(paths, path)
@@ -456,13 +500,17 @@ pub fn download(
             "That isn't a file Raptr can download.".into(),
         ));
     }
-    let mut file = std::fs::File::open(&path).map_err(Error::io("read", &path))?;
-    let size = file.metadata().map_err(Error::io("read", &path))?.len();
+    read_piece(&path, offset, length)
+}
+
+fn read_piece(path: &Path, offset: u64, length: Option<u64>) -> Result<Piece> {
+    let mut file = std::fs::File::open(path).map_err(Error::io("read", path))?;
+    let size = file.metadata().map_err(Error::io("read", path))?.len();
     let length = length.unwrap_or(CHUNK_BYTES).min(CHUNK_BYTES);
     let mut bytes = Vec::with_capacity(length.min(size.saturating_sub(offset)) as usize);
     file.seek(SeekFrom::Start(offset.min(size)))
         .and_then(|_| (&mut file).take(length).read_to_end(&mut bytes))
-        .map_err(Error::io("read", &path))?;
+        .map_err(Error::io("read", path))?;
     let eof = offset + bytes.len() as u64 >= size;
     Ok(Piece { bytes, size, eof })
 }
@@ -630,6 +678,35 @@ mod tests {
             .unwrap();
         let big = vec![0u8; CHUNK_BYTES as usize + 1];
         assert!(uploads.chunk(ME, &up, 0, &big).is_err());
+    }
+
+    #[test]
+    fn staged_exports_download_by_their_reference_only() {
+        let (_dir, paths) = setup();
+        let (path, reference) = new_staged(&paths, "smp.zip").unwrap();
+        assert!(reference.starts_with("staged-") && reference.ends_with("/smp.zip"));
+        assert!(
+            download_staged(&paths, &reference, 0, None).is_err(),
+            "not made yet"
+        );
+        std::fs::write(&path, b"zipzip").unwrap();
+        let piece = download_staged(&paths, &reference, 3, None).unwrap();
+        assert_eq!(
+            (piece.bytes.as_slice(), piece.size, piece.eof),
+            (&b"zip"[..], 6, true)
+        );
+        assert!(is_staged(&paths, &path));
+        for bad in [
+            "staged-zz/smp.zip",
+            "staged-/smp.zip",
+            "smp.zip",
+            "../x",
+            &reference.replace("smp.zip", "../smp.zip"),
+            &reference.replace("staged-", "upload-"),
+        ] {
+            assert!(download_staged(&paths, bad, 0, None).is_err(), "{bad}");
+        }
+        assert!(new_staged(&paths, "../x.zip").is_err());
     }
 
     #[test]

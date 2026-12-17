@@ -349,34 +349,6 @@ impl Core {
         self.spawn(blocking(move || files::copy_recursive(&source?, &dest)))
     }
 
-    /// Saves a stopped server, settings and all, as one `.zip` another Raptr
-    /// can import.
-    pub fn export_server(
-        &self,
-        id: &str,
-        dest: &Path,
-    ) -> impl Future<Output = Result<()>> + 'static {
-        let inner = self.inner.clone();
-        let id = id.to_string();
-        let dest = dest.to_path_buf();
-        self.spawn(async move {
-            if inner.state(&id)?.can_kill() {
-                return Err(Error::InvalidState(
-                    "Stop the server before exporting it.".into(),
-                ));
-            }
-            let source = inner.paths.server(&id);
-            let config = store::to_text(&inner.config(&id)?)?;
-            tokio::task::spawn_blocking(move || {
-                // The folder's files, and the settings (kept outside it) as `raptr.toml`.
-                backup::zip_folder(&source, &dest, backup::SKIP)?;
-                add_to_zip(&dest, store::CONFIG_FILE, config.as_bytes())
-            })
-            .await
-            .map_err(|e| Error::Other(e.to_string()))?
-        })
-    }
-
     /// Adds a server from an exported `.zip`. Returns its id.
     pub fn import_server(&self, archive: &Path) -> impl Future<Output = Result<String>> + 'static {
         let inner = self.inner.clone();
@@ -536,7 +508,6 @@ pub(crate) fn untrusted_import(
     Ok(())
 }
 
-/// Adds one file to a finished zip.
 /// The settings an exported `.zip` holds: its last entry named exactly `raptr.toml`
 /// (the export adds them after the folder's files). Read from the zip itself, so a
 /// `RAPTR.TOML` the server wrote into its folder can't stand in for them on a disk
@@ -572,19 +543,4 @@ fn remove_settings_files(folder: &Path) {
             }
         }
     }
-}
-
-fn add_to_zip(zip_path: &Path, name: &str, bytes: &[u8]) -> Result<()> {
-    use std::io::Write;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(zip_path)
-        .map_err(Error::io("open", zip_path))?;
-    let mut zip = zip::ZipWriter::new_append(file).map_err(|e| Error::Other(e.to_string()))?;
-    zip.start_file(name, zip::write::SimpleFileOptions::default())
-        .map_err(|e| Error::Other(e.to_string()))?;
-    zip.write_all(bytes).map_err(Error::io("write", zip_path))?;
-    zip.finish().map_err(|e| Error::Other(e.to_string()))?;
-    Ok(())
 }

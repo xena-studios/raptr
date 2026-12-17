@@ -4,6 +4,7 @@ import { PanelLeft, PanelLeftClose } from "lucide-react";
 import { type CSSProperties, type Ref, type RefObject, useEffect, useRef } from "react";
 import { CrashNotice } from "@/components/crash-notice";
 import { ErrorBoundary } from "@/components/error-boundary";
+import { ExportDialogs } from "@/components/export-server";
 import { MachineDialogs } from "@/components/machines";
 import { SettingsModal } from "@/components/settings-modal";
 import { Sidebar } from "@/components/sidebar";
@@ -136,6 +137,7 @@ export function AppShell() {
       {!bare && <SidebarToggle ref={toggle} />}
       <SettingsModal />
       <MachineDialogs />
+      <ExportDialogs />
     </div>
   );
 }

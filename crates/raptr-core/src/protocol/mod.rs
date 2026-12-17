@@ -16,6 +16,7 @@ mod db_health;
 mod link;
 mod machines;
 mod manage;
+mod modpacks;
 mod mods;
 mod network;
 mod tool_groups;
@@ -34,6 +35,7 @@ pub use db_health::*;
 pub use link::*;
 pub use machines::*;
 pub use manage::*;
+pub use modpacks::*;
 pub use mods::*;
 pub use network::*;
 pub use tool_groups::*;
@@ -309,6 +311,30 @@ pub static METHODS: &[Method] = &[
     .ask_first()
     .needs(Permission::Admin)
     .local_only(),
+    method::<ModpacksSearch, Vec<ModpackHit>>(
+        "modpacks_search",
+        "Search Modrinth for Minecraft modpacks that run on Fabric, Forge or NeoForge (Quilt packs aren't supported). Then modpack_versions for a pack's versions.",
+    )
+    .read_only()
+    .needs(Permission::Status),
+    method::<ModpackVersionsQuery, Vec<ModpackVersion>>(
+        "modpack_versions",
+        "A modpack's versions that Raptr can run, newest first, with the Minecraft versions and loaders each is for. Then modpack_plan or modpack_create with a version's id.",
+    )
+    .read_only()
+    .needs(Permission::Status),
+    method::<ModpackSource, ModpackPlan>(
+        "modpack_plan",
+        "What making a server from a modpack version (or a .mrpack file) takes, before anything is made: its loader and version, Minecraft version, suggested memory, and how many files the server downloads. Downloads the pack into Raptr's cache.",
+    )
+    .read_only()
+    .needs(Permission::Admin),
+    method::<ModpackCreate, Created>(
+        "modpack_create",
+        "Make a Minecraft server from a Modrinth modpack version (or a .mrpack file): the right loader, every server-side mod and the pack's settings. Returns its id at once; it installs in the background (console_tail shows the files arriving). Poll server_status until it's \"stopped\" or \"install_failed\". Show the user the Minecraft EULA and only pass accept_eula when they agree. With path, a pack file can carry mods of its own: ask the user first and pass confirm.",
+    )
+    .asks_sometimes()
+    .needs(Permission::Admin),
     method::<EggImport, EggImported>(
         "egg_import",
         "Import an egg so servers can be made from it: a Pterodactyl or Pelican egg (PTDL_v1/PTDL_v2, JSON or YAML) or a Raptr egg folder, from a path on this computer or an https URL. Returns its egg id for create_server and anything that couldn't be translated. An egg can run commands on this computer: ask the user first and pass confirm.",
@@ -1029,6 +1055,18 @@ pub static METHODS: &[Method] = &[
     .not_a_tool()
     .needs(Permission::Admin)
     .local_only(),
+    method::<ServerExport, JobStarted>(
+        "server_export",
+        "Save a whole server, settings and all, as one .zip that import_server takes on another computer (Export server). Runs in the background: follow its job with transfers_list (done and total in bytes); once done, its path says where the .zip is. A running Minecraft server keeps running with saving paused while it's copied; any other must be stopped first. Caches Minecraft rebuilds by itself are left out.",
+    )
+    .needs(Permission::Admin),
+    method::<ExportDownload, FileChunk>(
+        "export_download",
+        "Read part of a finished export kept in Raptr's staging folder (server_export without a path), up to 1 MiB as base64, to download it in pieces. Exports are kept for a day.",
+    )
+    .read_only()
+    .not_a_tool()
+    .needs(Permission::Admin),
     method::<FilesPull, JobStarted>(
         "files_pull",
         "Start downloading a file from a public http(s) address into a server's folder (up to 10 GB). Returns a job: follow it with transfers_list. A plugin or mod runs on this computer: ask the user first and pass confirm.",
@@ -1037,13 +1075,13 @@ pub static METHODS: &[Method] = &[
     .needs(Permission::FilesWrite),
     method::<ServerId, Vec<crate::storage::files::transfers::Transfer>>(
         "transfers_list",
-        "A server's downloads and SFTP imports, newest first: how far each has got, and how it ended (finished ones stay listed for 10 minutes).",
+        "A server's downloads, SFTP imports and exports, newest first: how far each has got, and how it ended (finished ones stay listed for 10 minutes).",
     )
     .read_only()
     .needs(Permission::FilesRead),
     method::<TransferCancel, TransferCancelled>(
         "transfer_cancel",
-        "Stop a running download or SFTP import. What it had copied of the file in progress is removed.",
+        "Stop a running download, SFTP import or export. What it had copied of the file in progress is removed.",
     )
     .needs(Permission::FilesWrite),
     method::<SftpHostKey, HostKey>(
@@ -1162,6 +1200,18 @@ pub static METHODS: &[Method] = &[
     )
     .read_only()
     .needs(Permission::Status),
+    method::<ShareLogPreview, LogPreview>(
+        "share_log_preview",
+        "The end of a server's log as share_log would upload it to mclo.gs (the last lines of logs/latest.log, or of the console for games without one), with passwords, tokens, IP addresses and the home folder hidden. Nothing is sent. Show the user the text before sharing it.",
+    )
+    .read_only()
+    .needs(Permission::ConsoleRead),
+    method::<ShareLog, LogShared>(
+        "share_log",
+        "Upload a log share_log_preview showed to mclo.gs, exactly as shown, and return its link to paste where someone's helping. Anyone with the link can read it: show the user the preview, ask first and pass confirm.",
+    )
+    .ask_first()
+    .needs(Permission::ConsoleRead),
     method::<ServerId, Done>(
         "apply_fix",
         "Apply the fix server_status's diagnosis suggests (more memory, another Java version, a free port, an add-on…). Start the server afterwards.",

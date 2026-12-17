@@ -5,6 +5,7 @@ import { useParams } from "@tanstack/react-router";
 import {
   Archive,
   Check,
+  FileArchive,
   Folder,
   FolderInput,
   FolderMinus,
@@ -22,6 +23,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useConfirm } from "@/components/confirm";
+import { openExport } from "@/components/export-server";
 import { useAskIfPlaying } from "@/components/power";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
@@ -267,6 +269,11 @@ function ServerMenuItems({ server, groups }: { server: ServerSummary; groups: st
       {maySettings && (
         <DropdownMenuItem onClick={() => void rename()}>
           <Pencil /> Rename…
+        </DropdownMenuItem>
+      )}
+      {can("server_export", id) && (
+        <DropdownMenuItem onClick={() => openExport(machine, server)}>
+          <FileArchive /> Export server…
         </DropdownMenuItem>
       )}
       {mayDelete && (
