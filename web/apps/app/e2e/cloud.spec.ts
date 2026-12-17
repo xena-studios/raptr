@@ -502,6 +502,28 @@ test.describe("the profile and the account", () => {
     expect(errors).toEqual([]);
   });
 
+  test("signing out of the web app closes the settings over its sign-in screen", async ({
+    page,
+  }) => {
+    const errors = watchErrors(page);
+    await page.goto("/signin/email?web#token=fake-email-new");
+    const main = page.getByRole("main");
+    await main.getByLabel("What should people call you?").fill("Nova");
+    await main.getByRole("button", { name: "Make my account" }).click();
+    await expect(main.getByRole("heading", { name: "Machines", exact: true })).toBeVisible();
+    await openSettings(page, "Profile");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Sign out" }).first().click();
+    await page
+      .getByRole("dialog", { name: "Sign out of Raptr Cloud?" })
+      .getByRole("button", { name: "Sign out" })
+      .click();
+    await expect(main.getByRole("heading", { name: "Sign in to Raptr Cloud" })).toBeVisible();
+    await expect(settings).toHaveCount(0);
+    expect(new URL(page.url()).search).not.toContain("settings");
+    expect(errors).toEqual([]);
+  });
+
   test("settings open at a section by address, in the web app too", async ({ page }) => {
     await page.goto("/?web&settings=appearance");
     await expect(

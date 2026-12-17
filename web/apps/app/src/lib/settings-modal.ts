@@ -52,6 +52,15 @@ export function closeSettings(): void {
   });
 }
 
+/** Closes the settings and goes to `to` in place: for when where you were is gone (signing
+ *  out of the web app, which then shows its sign-in screen). */
+export function leaveSettings(to = "/"): void {
+  pushed = false;
+  void import("@/router").then(({ router }) => {
+    void router.navigate({ to, search: {}, replace: true } as never);
+  });
+}
+
 /** The popup closed some other way (back, a link): the next close starts afresh. */
 export function settingsClosed(): void {
   pushed = false;
