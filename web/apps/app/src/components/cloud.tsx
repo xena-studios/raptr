@@ -27,6 +27,7 @@ import {
   lookUpDevice,
   onDesktopSignInFailed,
   type PendingSignIn,
+  type Proof,
   revokeDevice,
   setCloudUrl,
   startDesktopSignIn,
@@ -36,7 +37,7 @@ import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { queryClient } from "@/lib/queries";
 import { type Prefer, setPrefer, usePrefer } from "@/lib/twins";
-import { WebSignIn } from "./sign-in-methods";
+import { ConfirmItsYou, WebSignIn } from "./sign-in-methods";
 
 /** How this app signs in: passkeys in a browser, the system browser from the desktop. */
 function useBackendKind() {
@@ -424,11 +425,14 @@ export function ClaimCodeForm({
  * asking (its name, when and where it started) is shown before Approve.
  */
 export function DeviceApproval() {
+  const me = useCloudMe();
   const [code, setCode] = useState("");
   const [pending, setPending] = useState<PendingSignIn | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ name: string; approved: boolean } | null>(null);
   const [error, setError] = useState("");
+  // With 2FA on, approving asks for it first.
+  const [confirming, setConfirming] = useState(false);
   const failed = (err: unknown) => {
     const c = toCloudError(err);
     setError(
@@ -449,13 +453,19 @@ export function DeviceApproval() {
       setBusy(false);
     }
   };
-  const answer = async (deny: boolean) => {
+  const answer = async (deny: boolean, proof?: Proof) => {
+    if (!deny && !proof && me?.two_factor) {
+      setError("");
+      setConfirming(true);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      setDone(await approveDevice(normalizeCode(code), deny));
+      setDone(await approveDevice(normalizeCode(code), deny, proof));
+      setConfirming(false);
     } catch (err) {
-      failed(err);
+      if (toCloudError(err).code !== "cancelled") failed(err);
     } finally {
       setBusy(false);
     }
@@ -495,19 +505,38 @@ export function DeviceApproval() {
             access to your machines.
           </p>
         </div>
-        {error && (
-          <p role="alert" className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger-text">
-            {error}
-          </p>
+        {confirming && me ? (
+          <ConfirmItsYou
+            me={me}
+            action={`approve ${pending.name}`}
+            busy={busy}
+            error={error}
+            onProof={(proof) => void answer(false, proof)}
+            onCancel={() => {
+              setConfirming(false);
+              setError("");
+            }}
+          />
+        ) : (
+          <>
+            {error && (
+              <p
+                role="alert"
+                className="rounded-md bg-danger/10 px-3 py-2 text-sm text-danger-text"
+              >
+                {error}
+              </p>
+            )}
+            <div className="flex gap-2">
+              <Button onClick={() => void answer(false)} disabled={busy}>
+                Approve
+              </Button>
+              <Button variant="outline" onClick={() => void answer(true)} disabled={busy}>
+                Decline
+              </Button>
+            </div>
+          </>
         )}
-        <div className="flex gap-2">
-          <Button onClick={() => void answer(false)} disabled={busy}>
-            Approve
-          </Button>
-          <Button variant="outline" onClick={() => void answer(true)} disabled={busy}>
-            Decline
-          </Button>
-        </div>
       </div>
     );
   return (

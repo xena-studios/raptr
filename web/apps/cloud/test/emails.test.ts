@@ -185,7 +185,7 @@ describe("invites by email", () => {
     expect(mail.subject).toBe("You're invited to a team on Raptr Cloud");
     expect(mail.text).toContain('"Olive", for the organisation "SMP staff"');
     expect(lastLink(to).url.href).toBe(r.body.url);
-    expect(r.body.url).toMatch(/^https:\/\/cloud\.raptr\.dev\/invite\//);
+    expect(r.body.url).toMatch(/^https:\/\/cloud\.raptr\.dev\/invite#token=/);
 
     for (const email of ["not an email", "a@b", 7, "<x>@example.com"]) {
       const bad = await olive.api.post(`/v1/orgs/${org}/invites`, { role: "viewer", email });

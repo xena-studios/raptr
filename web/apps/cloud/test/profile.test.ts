@@ -7,12 +7,14 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { cleanName, imageSize, providerAvatarUrl, sniffImage } from "../src/profile.ts";
 import { Api, signUp } from "./helpers/api.ts";
 import { lastLink } from "./helpers/mailbox.ts";
+import { Passkey } from "./helpers/passkey.ts";
 import {
   fetchedImages,
   images,
   installProviders,
   jpegBytes,
   oauth,
+  outbound,
   pngBytes,
   webpBytes,
 } from "./helpers/providers.ts";
@@ -28,7 +30,8 @@ const subject = () => String(++subjects);
 let n = 0;
 const uniqueEmail = (tag = "pf") => `${tag}${++n}@example.com`;
 
-const KB200 = 200 * 1024;
+/** The cap: 32 KB (CL-3). */
+const CAP = 32 * 1024;
 
 /** An image response from a picture host. */
 const imageResponse =
@@ -209,14 +212,14 @@ describe("uploading a picture", () => {
     expect(sniffImage(new TextEncoder().encode("RIFF0000WAVE"))).toBeNull();
   });
 
-  it("refuses more than 200 KB, even without a length up front", async () => {
+  it("refuses more than 32 KB, even without a length up front", async () => {
     const ada = await signUp("Ada", { passkey: false });
-    expect((await upload(ada.api, pngBytes(KB200))).status).toBe(200);
-    const big = await upload(ada.api, pngBytes(KB200 + 1));
+    expect((await upload(ada.api, pngBytes(CAP))).status).toBe(200);
+    const big = await upload(ada.api, pngBytes(CAP + 1));
     expect(big.status).toBe(413);
     expect(big.body.error).toBe("payload_too_large");
     // A streamed body with no Content-Length stops at the cap.
-    const chunk = pngBytes(64 * 1024);
+    const chunk = pngBytes(16 * 1024);
     let sent = 0;
     const stream = new ReadableStream<Uint8Array>({
       pull(ctl) {
@@ -291,7 +294,7 @@ describe("a provider's picture", () => {
       avatar: "8342729096ea3675442027381ff50dfe",
     });
     expect((await d.get("/v1/me")).body.identities[0].avatar_url).toBe(
-      `https://cdn.discordapp.com/avatars/${id}/8342729096ea3675442027381ff50dfe.png?size=256`,
+      `https://cdn.discordapp.com/avatars/${id}/8342729096ea3675442027381ff50dfe.webp?size=256`,
     );
     // A Discord "hash" that tries to change the path is dropped.
     const d2 = new Api();
@@ -361,7 +364,7 @@ describe("a provider's picture", () => {
       ["not found", () => new Response("nope", { status: 404 })],
       ["HTML", imageResponse(pngBytes(), "text/html")],
       ["no type", () => new Response(pngBytes())],
-      ["too big, said up front", imageResponse(pngBytes(KB200 + 1))],
+      ["too big, said up front", imageResponse(pngBytes(CAP + 1))],
       [
         "too big, streamed without a length",
         () =>
@@ -600,5 +603,69 @@ describe("serving pictures (review L3)", () => {
       const res = await exports.default.fetch(`https://cloud.raptr.dev${path}`);
       expect(res.headers.get("x-content-type-options"), path).toBe("nosniff");
     }
+  });
+});
+
+describe("outgoing calls (CL-17)", () => {
+  it("give up after a timeout: providers, their pictures", async () => {
+    outbound.length = 0;
+    const api = new Api();
+    const url = "https://avatars.githubusercontent.com/u/4242?v=4&s=256";
+    images.set(url, imageResponse(pngBytes()));
+    await oauth(api, "github", {
+      subject: subject(),
+      email: uniqueEmail("timeouts"),
+      avatar: "https://avatars.githubusercontent.com/u/4242?v=4",
+    });
+    expect((await api.post("/v1/me/avatar/from-provider", { provider: "github" })).status).toBe(
+      200,
+    );
+    // The code exchange, the profile, the emails and the picture: every one with a signal.
+    expect(outbound.map((o) => new URL(o.url).host)).toEqual(
+      expect.arrayContaining(["github.com", "api.github.com", "avatars.githubusercontent.com"]),
+    );
+    expect(outbound.filter((o) => !o.signal)).toEqual([]);
+  });
+
+  it("copies a Discord picture saved as a PNG link as a WebP (it fits the cap)", async () => {
+    const api = new Api();
+    const id = "80351110224678999";
+    const hash = "8342729096ea3675442027381ff50dfe";
+    await oauth(api, "discord", { subject: id, email: uniqueEmail("dpng"), avatar: hash });
+    const me = (await api.get("/v1/me")).body;
+    // As stored before Cloud asked for WebP.
+    await env.DB.prepare("UPDATE identities SET avatar_url = ? WHERE user_id = ?")
+      .bind(`https://cdn.discordapp.com/avatars/${id}/${hash}.png?size=256`, me.user.id)
+      .run();
+    const webp = `https://cdn.discordapp.com/avatars/${id}/${hash}.webp?size=256`;
+    images.set(webp, imageResponse(webpBytes(), "image/webp"));
+    expect((await api.post("/v1/me/avatar/from-provider", { provider: "discord" })).status).toBe(
+      200,
+    );
+    expect(fetchedImages.at(-1)).toBe(webp);
+    expect(fetchedImages.some((u) => u.endsWith(".png?size=256"))).toBe(false);
+  });
+});
+
+describe("passkey names (CL-14)", () => {
+  it("are checked before the ceremony is used up: they reach security notices", async () => {
+    const ada = await signUp("Ada", { passkey: false });
+    const opts = await ada.api.post("/v1/auth/passkeys/options");
+    const bad = await ada.api.post("/v1/auth/passkeys", {
+      flow_id: opts.body.flow_id,
+      response: {},
+      name: "Sign in at evil.example.com",
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.body.message).toBe("A passkey's name can't be a web address or a domain.");
+    // The flow is still there to finish with a good name.
+    const pk = await Passkey.create();
+    const ok = await ada.api.post("/v1/auth/passkeys", {
+      flow_id: opts.body.flow_id,
+      response: await pk.register(opts.body.options),
+      name: "  Chrome on macOS ",
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body.name).toBe("Chrome on macOS");
   });
 });

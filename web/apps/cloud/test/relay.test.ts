@@ -5,7 +5,7 @@ import { env } from "cloudflare:workers";
 import { engineAuthMessage, importPublicKey, importSeed, signText } from "@raptr/protocol/link";
 import { describe, expect, it } from "vitest";
 import { MAX_SESSIONS, REVOCATION_TTL } from "../src/relay.ts";
-import { Api, mustOpen, nowSec, openSocket, pair, signUp } from "./helpers/api.ts";
+import { Api, mustOpen, nowSec, openSocket, pair, proof, signUp } from "./helpers/api.ts";
 import {
   connectEngine,
   engineAcceptOpen,
@@ -411,7 +411,10 @@ describe("authorising client sockets", () => {
       name: "Mac",
       public_key: vectors.e2e.device.pub,
     });
-    await ada.api.post("/v1/device/approve", { user_code: code.body.user_code });
+    await ada.api.post("/v1/device/approve", {
+      user_code: code.body.user_code,
+      ...(await proof(ada)),
+    });
     const tok = await desktop.post("/v1/device/token", { device_code: code.body.device_code });
     desktop.bearer = tok.body.token;
     const client = await mustOpen(`/v1/machines/${machine.id}/session`, {

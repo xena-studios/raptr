@@ -15,6 +15,7 @@ import {
   type Role,
   readGrants,
   requireManager,
+  revokeTokensMadeBy,
   revokeUser,
   roleIn,
 } from "../teams.ts";
@@ -279,6 +280,8 @@ orgRoutes.patch("/orgs/:id/members/:user", requireAuth, async (c) => {
     }),
   ]);
   await revokeUser(c, await orgMachines(c, orgId), [target.user_id]);
+  // Below admin, they can't manage tokens any more: the ones they made stop working.
+  if (!canManage(role)) await revokeTokensMadeBy(c, target.user_id, orgId);
   return c.json(memberJson(c, { ...target, role }, p.userId));
 });
 
@@ -321,6 +324,8 @@ orgRoutes.delete("/orgs/:id/members/:user", requireAuth, async (c) => {
     }),
   ]);
   await revokeUser(c, await orgMachines(c, orgId), [target.user_id]);
+  // The API tokens they made go with them.
+  await revokeTokensMadeBy(c, target.user_id, orgId);
   return c.json({ ok: true });
 });
 

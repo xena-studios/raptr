@@ -175,16 +175,48 @@ describe("pairing", () => {
     }
     expect(status).toBe(429);
 
-    // Many accounts guessing together hit the shared cap.
+    // Thousands of accounts guessing together hit the shared breaker.
     const window = Math.floor(nowSec() / 600) * 600;
     await env.DB.prepare(
-      "INSERT INTO rate_limits (key, window, count) VALUES ('pair-claim-failed:all', ?, 1000) ON CONFLICT (key, window) DO UPDATE SET count = 1000",
+      "INSERT INTO rate_limits (key, window, count) VALUES ('pair-claim-failed:all', ?, 20000) ON CONFLICT (key, window) DO UPDATE SET count = 20000",
     )
       .bind(window)
       .run();
     const bob = await signUp();
     expect((await bob.api.post("/v1/pair/claim", { code: "AAAA-AAAA" })).status).toBe(429);
     await env.DB.prepare("DELETE FROM rate_limits WHERE key = 'pair-claim-failed:all'").run();
+  });
+});
+
+describe("wrong pairing codes (CL-6)", () => {
+  it("stop one account after 10, wherever it guesses from, and others can still pair", async () => {
+    const eve = await signUp("Eve");
+    for (let i = 0; i < 10; i++) {
+      eve.api.ip = `198.51.${100 + i}.7`;
+      expect((await eve.api.post("/v1/pair/claim", { code: "AAAA-AAAA" })).status).toBe(404);
+    }
+    eve.api.ip = "198.51.120.7";
+    expect((await eve.api.post("/v1/pair/claim", { code: "AAAA-AAAA" })).status).toBe(429);
+    // Nobody else is held back by Eve's guessing.
+    const ada = await signUp();
+    expect((await pair(ada, "box")).id).toMatch(/^mch_/);
+  });
+
+  it("stop one network (IPv6 /48) across accounts and addresses in it", async () => {
+    let last = 0;
+    for (let a = 0; a < 4; a++) {
+      const who = await signUp(`Net${a}`);
+      for (let i = 0; i < 9; i++) {
+        // A different /64 each time, all in 2001:db8:77::/48.
+        who.api.ip = `2001:db8:77:${a * 16 + i}::1`;
+        last = (await who.api.post("/v1/pair/claim", { code: "AAAA-AAAA" })).status;
+      }
+    }
+    // 36 tries, 30 allowed per /48 in 10 minutes.
+    expect(last).toBe(429);
+    const other = await signUp("Elsewhere");
+    other.api.ip = "2001:db8:78::1";
+    expect((await other.api.post("/v1/pair/claim", { code: "AAAA-AAAA" })).status).toBe(404);
   });
 });
 

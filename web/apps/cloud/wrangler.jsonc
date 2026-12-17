@@ -31,7 +31,10 @@
     // RESEND_API_KEY as a secret (without it, email sign-in answers 503). Replies go to
     // EMAIL_REPLY_TO, a monitored address.
     "EMAIL_FROM": "Raptr Cloud <notifications@cloud.raptr.dev>",
-    "EMAIL_REPLY_TO": "support@raptr.dev"
+    "EMAIL_REPLY_TO": "support@raptr.dev",
+    // The whole Cloud's emails a day, below Resend's quota (100 a day on the free plan); a
+    // fifth is held for security notices. Raise it with the plan.
+    "EMAIL_DAILY_LIMIT": "90"
     // Optional providers, each off until set (docs/link-protocol.md, "Deploying"):
     // "GITHUB_CLIENT_ID", "GOOGLE_CLIENT_ID", "DISCORD_CLIENT_ID" here or as secrets, with
     // GITHUB_CLIENT_SECRET, GOOGLE_CLIENT_SECRET and DISCORD_CLIENT_SECRET as secrets

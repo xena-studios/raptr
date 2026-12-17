@@ -99,6 +99,7 @@ export async function sendEmail(env: Env, email: Email): Promise<void> {
         ...(env.EMAIL_REPLY_TO ? { reply_to: env.EMAIL_REPLY_TO } : {}),
         tags: [{ name: "type", value: type }],
       }),
+      signal: AbortSignal.timeout(10_000),
     });
   } catch (e) {
     console.error(`resend: unreachable (${type}): ${e instanceof Error ? e.name : "error"}`);

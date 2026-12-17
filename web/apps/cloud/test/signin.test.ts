@@ -201,10 +201,12 @@ describe("email links", () => {
     const b = await api.post("/v1/auth/email/start", { email: unknown });
     expect(a.status).toBe(200);
     expect(a.body).toEqual(b.body);
-    expect(sent.slice(-2).map((m) => m.subject)).toEqual([
-      "Sign in to Raptr Cloud",
-      "Sign in to Raptr Cloud",
-    ]);
+    expect(
+      sent
+        .filter((m) => m.to === known || m.to === unknown)
+        .slice(-2)
+        .map((m) => m.subject),
+    ).toEqual(["Sign in to Raptr Cloud", "Sign in to Raptr Cloud"]);
     // The token rides in the fragment.
     const link = lastLink(unknown);
     expect(link.url.origin + link.url.pathname).toBe("https://cloud.raptr.dev/signin/email");
@@ -349,7 +351,10 @@ describe("changing the email", () => {
     const ok = await api.post("/v1/auth/email/confirm", { token: link.token });
     expect(ok.body).toEqual({ email });
     expect((await api.get("/v1/me")).body.user.email).toBe(email);
-    expect(lastEmail(me.user.email).subject).toBe("Your Raptr Cloud email was changed");
+    // Sent after the answer.
+    await vi.waitFor(() =>
+      expect(lastEmail(me.user.email).subject).toBe("Your Raptr Cloud email was changed"),
+    );
     expect(lastEmail(me.user.email).text).toContain(email);
     // Links to the new address sign in to it.
     expect((await emailSignIn(email)).res.body.user_id).toBe(me.user.id);

@@ -9,7 +9,7 @@ import {
   importPublicKey,
   newApiTokenKey,
 } from "@raptr/protocol/link";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { verifyLinkToken } from "../src/link/token.ts";
 import {
   Api,
@@ -18,6 +18,7 @@ import {
   nowSec,
   openSocket,
   pair,
+  proof,
   signUp,
   type User,
 } from "./helpers/api.ts";
@@ -45,7 +46,7 @@ async function join(
   const inv = await by.api.post(`/v1/orgs/${orgId}/invites`, { role, grants });
   if (inv.status !== 200) throw new Error(`invite: ${JSON.stringify(inv.body)}`);
   const user = await signUp(name);
-  const acc = await user.api.post(`/v1/invites/${inv.body.token}/accept`);
+  const acc = await user.api.post("/v1/invites/accept", { token: inv.body.token });
   if (acc.status !== 200) throw new Error(`accept: ${JSON.stringify(acc.body)}`);
   return user;
 }
@@ -181,7 +182,8 @@ describe("invites", () => {
       grants: [{ machine_id: machine.id, target: "server:smp", permissions: ["console.read"] }],
     });
     expect(inv.status).toBe(200);
-    expect(inv.body.url).toBe(`https://cloud.raptr.dev/invite/${inv.body.token}`);
+    // The token rides in the fragment, never a path (CL-13).
+    expect(inv.body.url).toBe(`https://cloud.raptr.dev/invite#token=${inv.body.token}`);
     expect(inv.body.expires_at - nowSec()).toBeGreaterThan(7 * 86400 - 10);
     const stored = await env.DB.prepare("SELECT token_hash FROM invites WHERE id = ?")
       .bind(inv.body.id)
@@ -198,16 +200,21 @@ describe("invites", () => {
       }),
     ]);
 
-    const preview = await new Api().get(`/v1/invites/${inv.body.token}`);
+    const preview = await new Api().post("/v1/invites/lookup", { token: inv.body.token });
     expect(preview.body).toEqual({
       org: { id: orgId, name: "SMP staff" },
       role: "guest",
       inviter: { name: "Olive", avatar_url: null },
       expires_at: inv.body.expires_at,
     });
+    // Links from before (the token in the path) still work.
+    expect((await new Api().get(`/v1/invites/${inv.body.token}`)).body).toEqual(preview.body);
+    expect((await new Api().post("/v1/invites/lookup", { token: "nope" })).body.error).toBe(
+      "invalid_invite",
+    );
 
     const bob = await signUp("Bob");
-    const acc = await bob.api.post(`/v1/invites/${inv.body.token}/accept`);
+    const acc = await bob.api.post("/v1/invites/accept", { token: inv.body.token });
     expect(acc.body).toEqual({ org: { id: orgId, name: "SMP staff" }, role: "guest" });
     // Both may have joined within the same second: don't rely on the order.
     const members = await bob.api.get(`/v1/orgs/${orgId}/members`);
@@ -554,12 +561,17 @@ describe("grants and token perms", () => {
       machine: ["status", "console.read"],
       protected: false,
     });
-    // A guest with no grants sees no machines and gets no token.
+    // A guest with no grants sees no machines, gets no token or ticket, and isn't told the
+    // machine exists (CL-15).
     const guest = await join(owner, orgId, "guest");
     expect((await guest.api.get("/v1/machines")).body).toEqual([]);
     const none = await perms(guest, machine);
-    expect(none.status).toBe(403);
-    expect(none.body.error).toBe("forbidden");
+    expect(none.status).toBe(404);
+    expect(none.body.error).toBe("not_found");
+    expect((await guest.api.post(`/v1/machines/${machine.id}/ticket`)).status).toBe(404);
+    expect((await guest.api.post(`/v1/machines/${machine.id}/token`)).body).toEqual(
+      (await guest.api.post("/v1/machines/mch_nosuchmachine/token")).body,
+    );
   });
 
   it("gives a guest exactly their grants, with groups left for the engine", async () => {
@@ -623,7 +635,7 @@ describe("grants and token perms", () => {
       grants: [],
     });
     expect(cleared.body).toEqual([]);
-    expect((await perms(guest, machine)).status).toBe(403);
+    expect((await perms(guest, machine)).status).toBe(404);
     expect(await auditActions(orgId)).toContain("grants_changed");
   });
 
@@ -955,7 +967,7 @@ describe("service accounts and API tokens", () => {
     const { owner, orgId, machine } = await team();
     const { sa, tok, api } = await serviceToken(owner, orgId, "guest", { expires_in_days: 1 });
     expect((await api.get("/v1/machines")).body).toEqual([]);
-    expect((await api.post(`/v1/machines/${machine.id}/token`)).status).toBe(403);
+    expect((await api.post(`/v1/machines/${machine.id}/token`)).status).toBe(404);
     await owner.api.put(`/v1/orgs/${orgId}/grants`, {
       user_id: sa.id,
       machine_id: machine.id,
@@ -1036,5 +1048,193 @@ describe("audit log", () => {
       [],
     );
     expect((await owner.api.get(`/v1/orgs/${orgId}/audit?format=xml`)).status).toBe(400);
+  });
+});
+
+describe("API tokens outlive no one (CL-2)", () => {
+  /** A service account made by `maker` in `orgId`, and a token for it. */
+  async function token(maker: User, orgId: string, role = "admin", body: object = {}) {
+    const sa = await maker.api.post(`/v1/orgs/${orgId}/service-accounts`, { name: "CI", role });
+    if (sa.status !== 200) throw new Error(JSON.stringify(sa.body));
+    const key = await newApiTokenKey();
+    const tok = await maker.api.post(`/v1/service-accounts/${sa.body.id}/tokens`, {
+      name: "deploy",
+      public_key: key.publicKey,
+      ...body,
+    });
+    if (tok.status !== 200) throw new Error(JSON.stringify(tok.body));
+    const api = new Api();
+    api.origin = undefined;
+    api.bearer = `${tok.body.token}.${key.key}`;
+    return { sa: sa.body, tok: tok.body, api };
+  }
+
+  it("the audit's probe: a removed admin's admin token stops minting machine tokens", async () => {
+    const { owner, orgId, machine } = await team();
+    const engine = await connectEngine(machine);
+    const admin = await join(owner, orgId, "admin", undefined, "Adam");
+    const { tok, api } = await token(admin, orgId);
+    expect((await perms({ api }, machine)).claims?.perms).toEqual({
+      machine: ["*"],
+      protected: true,
+    });
+    // Who made it shows in the list.
+    const listed = (await owner.api.get(`/v1/orgs/${orgId}/service-accounts`)).body[0].tokens[0];
+    expect(listed).toMatchObject({ id: tok.id, created_by: admin.userId, created_by_name: "Adam" });
+
+    expect((await owner.api.del(`/v1/orgs/${orgId}/members/${admin.userId}`)).status).toBe(200);
+    expect((await api.post(`/v1/machines/${machine.id}/token`)).status).toBe(401);
+    expect((await api.get("/v1/machines")).status).toBe(401);
+    // The engine hears of it, and the audit log says why.
+    let frame = await engine.next("revoke");
+    while (frame.device !== tok.id) frame = await engine.next("revoke");
+    expect(frame).toEqual({ t: "revoke", device: tok.id, at: nearNow() });
+    const row = await env.DB.prepare(
+      "SELECT detail FROM audit WHERE org_id = ? AND action = 'api_token_revoked' AND target = ?",
+    )
+      .bind(orgId, tok.id)
+      .first<{ detail: string }>();
+    expect(row?.detail).toContain("its maker can no longer manage tokens");
+    // Gone from the list.
+    expect((await owner.api.get(`/v1/orgs/${orgId}/service-accounts`)).body[0].tokens).toEqual([]);
+  });
+
+  it("goes when its maker drops below admin, not when they stay an admin or owner", async () => {
+    const { owner, orgId, machine } = await team();
+    const admin = await join(owner, orgId, "admin", undefined, "Adam");
+    const { api } = await token(admin, orgId, "viewer");
+    const ownerMade = await token(owner, orgId, "viewer");
+    // Owner to admin and back: still manages tokens, nothing is revoked.
+    await owner.api.patch(`/v1/orgs/${orgId}/members/${admin.userId}`, { role: "owner" });
+    await owner.api.patch(`/v1/orgs/${orgId}/members/${admin.userId}`, { role: "admin" });
+    expect((await perms({ api }, machine)).status).toBe(200);
+    await owner.api.patch(`/v1/orgs/${orgId}/members/${admin.userId}`, { role: "operator" });
+    expect((await api.post(`/v1/machines/${machine.id}/token`)).status).toBe(401);
+    // Someone else's token is untouched.
+    expect((await perms({ api: ownerMade.api }, machine)).status).toBe(200);
+  });
+
+  it("goes when its maker deletes their account", async () => {
+    const { owner, orgId, machine } = await team();
+    const admin = await join(owner, orgId, "admin", undefined, "Adam");
+    const { api } = await token(admin, orgId);
+    const del = await admin.api.del("/v1/me", { email: admin.email, ...(await proof(admin)) });
+    expect(del.status).toBe(200);
+    expect((await api.post(`/v1/machines/${machine.id}/token`)).status).toBe(401);
+    // The service account stays for the org's other admins to give new tokens.
+    const list = (await owner.api.get(`/v1/orgs/${orgId}/service-accounts`)).body;
+    expect(list).toHaveLength(1);
+    expect(list[0].tokens).toEqual([]);
+  });
+
+  it("counts a token from before Cloud kept its maker as its service account's maker's", async () => {
+    const { owner, orgId, machine } = await team();
+    const admin = await join(owner, orgId, "admin", undefined, "Adam");
+    const { tok, api } = await token(admin, orgId);
+    // As the rows live from before 0002 are.
+    await env.DB.prepare("UPDATE api_tokens SET created_by = NULL WHERE id = ?").bind(tok.id).run();
+    expect(
+      (await owner.api.get(`/v1/orgs/${orgId}/service-accounts`)).body[0].tokens[0],
+    ).toMatchObject({ created_by: null, created_by_name: null });
+    expect((await owner.api.del(`/v1/orgs/${orgId}/members/${admin.userId}`)).status).toBe(200);
+    expect((await api.post(`/v1/machines/${machine.id}/token`)).status).toBe(401);
+  });
+
+  it("expires in 90 days unless its maker picks a number of days, or never", async () => {
+    const { owner, orgId } = await team();
+    const near = (at: number, days: number) =>
+      Math.abs(at - (nowSec() + days * 86400)) <= 5 || `${at} isn't ${days} days away`;
+    expect(near((await token(owner, orgId)).tok.expires_at, 90)).toBe(true);
+    expect(
+      near((await token(owner, orgId, "viewer", { expires_in_days: 7 })).tok.expires_at, 7),
+    ).toBe(true);
+    const never = await token(owner, orgId, "viewer", { expires_in_days: null });
+    expect(never.tok.expires_at).toBeNull();
+    expect(never.tok).toMatchObject({ created_by: owner.userId, created_by_name: "Olive" });
+    const sa = (await owner.api.get(`/v1/orgs/${orgId}/service-accounts`)).body[0];
+    const key = await newApiTokenKey();
+    for (const bad of [0, 3651, 1.5, "30"]) {
+      const r = await owner.api.post(`/v1/service-accounts/${sa.id}/tokens`, {
+        public_key: key.publicKey,
+        expires_in_days: bad,
+      });
+      expect(r.status, String(bad)).toBe(400);
+    }
+  });
+});
+
+describe("names (CL-14)", () => {
+  it("checks service account, token and machine names; a machine may be a hostname", async () => {
+    const { owner, orgId, machine } = await team();
+    const sa = (name: string) =>
+      owner.api.post(`/v1/orgs/${orgId}/service-accounts`, { name, role: "viewer" });
+    for (const bad of [
+      "",
+      "   ",
+      "https://evil.example",
+      "evil.example.com",
+      "a‮b",
+      "x".repeat(101),
+    ])
+      expect((await sa(bad)).status, bad).toBe(400);
+    const ok = await sa("  Deploy bot ");
+    expect(ok.body.name).toBe("Deploy bot");
+    const key = await newApiTokenKey();
+    const tok = (name: string) =>
+      owner.api.post(`/v1/service-accounts/${ok.body.id}/tokens`, {
+        name,
+        public_key: key.publicKey,
+      });
+    expect((await tok("see evil.example.com")).status).toBe(400);
+    expect((await tok("ci\u0000")).status).toBe(400);
+    expect((await tok("GitHub Actions")).body.name).toBe("GitHub Actions");
+
+    const rename = (name: string) => owner.api.patch(`/v1/machines/${machine.id}`, { name });
+    expect((await rename("mc.example.net")).body.name).toBe("mc.example.net");
+    expect((await rename("box​")).status).toBe(400);
+    expect((await rename("ㅤ")).status).toBe(400);
+    expect((await rename("")).status).toBe(400);
+  });
+
+  it("cleans the hostname an engine sends instead of refusing it", async () => {
+    const engine = new Api();
+    engine.origin = undefined;
+    const { importSeed, publicKeyOf, randomBytes } = await import("@raptr/protocol/link");
+    const key = await importSeed(randomBytes(32));
+    const start = await engine.post("/v1/pair/start", {
+      machine_public_key: await publicKeyOf(key),
+      name: "box.local‮",
+      os: "linux",
+      arch: "x86_64",
+      version: "0.1.0",
+    });
+    expect(start.status).toBe(200);
+    const row = await env.DB.prepare("SELECT name FROM pair_codes WHERE pair_id = ?")
+      .bind(start.body.pair_id)
+      .first<{ name: string }>();
+    expect(row?.name).toBe("box.local");
+  });
+});
+
+describe("a link token's iat (CL-21)", () => {
+  it("is when the request came in, before the role was read", async () => {
+    const { owner, machine } = await team();
+    // Each read of the clock moves it on a second, as a slow request crossing seconds would.
+    const real = Date.now();
+    let calls = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real + 1000 * calls++);
+    let res: Awaited<ReturnType<Api["post"]>>;
+    try {
+      res = await owner.api.post(`/v1/machines/${machine.id}/token`);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(res.status).toBe(200);
+    const claims = JSON.parse(
+      new TextDecoder().decode(fromB64url(res.body.token.split(".")[1] as string)),
+    );
+    // The very first reading, taken as the request came in.
+    expect(claims.iat).toBe(Math.floor(real / 1000));
+    expect(claims.exp - claims.iat).toBe(600);
   });
 });

@@ -92,8 +92,14 @@ const device = createRoute({
   validateSearch: codeSearch,
 });
 
-// An invite link into someone's organisation (`/invite/<token>`).
+// An invite link into someone's organisation: `/invite#token=<token>` (main.tsx keeps the
+// token), or from before tokens left the path, `/invite/<token>`.
 const invite = createRoute({
+  getParentRoute: () => root,
+  path: "/invite",
+  component: InvitePage,
+});
+const inviteByPath = createRoute({
   getParentRoute: () => root,
   path: "/invite/$token",
   component: InvitePage,
@@ -267,6 +273,7 @@ const tree = root.addChildren([
   pair,
   device,
   invite,
+  inviteByPath,
   newServer,
   server.addChildren([serverIndex, addonPage, serverTab]),
   machine.addChildren([

@@ -11,6 +11,7 @@ import { report } from "@/lib/errors";
 import { startLive } from "@/lib/live";
 import { queryClient } from "@/lib/queries";
 import { webBuild } from "@/lib/raptr";
+import { holdInvite } from "@/lib/teams";
 import { applySavedTheme } from "@/lib/theme";
 import { router } from "@/router";
 import "./styles.css";
@@ -21,7 +22,12 @@ import "./styles.css";
 // `/device?code=…`, `/signin`, `/invite/<token>`) move into the hash, where the router
 // reads its address.
 const emailed = /^#(token|confirm)=([A-Za-z0-9_-]{1,100})$/.exec(location.hash);
-if (/^\/signin\/email\/?$/.test(location.pathname)) {
+// An invite link (`/invite#token=…`) does the same with its token.
+const invited = /^#token=([A-Za-z0-9_-]{1,200})$/.exec(location.hash);
+if (/^\/invite\/?$/.test(location.pathname)) {
+  if (invited) holdInvite(invited[1] as string);
+  history.replaceState(null, "", `${webBuild ? "" : "/#"}/invite${location.search}`);
+} else if (/^\/signin\/email\/?$/.test(location.pathname)) {
   if (emailed)
     holdEmailLink({ kind: emailed[1] as "token" | "confirm", token: emailed[2] as string });
   history.replaceState(null, "", `${webBuild ? "" : "/#"}/signin/email${location.search}`);

@@ -12,7 +12,8 @@ import {
   rawPublic,
   signText,
 } from "@raptr/protocol/link";
-import { lastLink } from "./mailbox.ts";
+import { vi } from "vitest";
+import { lastLink, sent } from "./mailbox.ts";
 import { ORIGIN, Passkey } from "./passkey.ts";
 
 export const BASE = "https://cloud.raptr.dev";
@@ -28,9 +29,12 @@ export interface Res {
 }
 
 let ipCounter = 0;
-/** A fresh client IP, so rate limits from one test never reach another. */
-export const freshIp = () =>
-  `10.${(ipCounter >> 16) & 255}.${(ipCounter >> 8) & 255}.${ipCounter++ & 255}`;
+/** A fresh client IP in a /24 of its own, so rate limits (per address and per network)
+ *  from one test never reach another. */
+export const freshIp = () => {
+  const n = ipCounter++;
+  return `10.${(n >> 8) & 255}.${n & 255}.1`;
+};
 
 export class Api {
   cookie: string | undefined;
@@ -125,7 +129,15 @@ export async function signUp(name = "Ada", opts: { passkey?: boolean } = {}): Pr
   if (verify.status !== 200) throw new Error(`email/verify: ${JSON.stringify(verify.body)}`);
   const passkey = await Passkey.create();
   let recoveryCodes: string[] = [];
-  if (opts.passkey !== false) recoveryCodes = await addPasskey(api, passkey);
+  if (opts.passkey !== false) {
+    recoveryCodes = await addPasskey(api, passkey);
+    // Its security notice goes after the answer: wait for it, so it can't land in a test's
+    // own count of emails later.
+    await vi.waitFor(() => {
+      if (!sent.some((m) => m.to === email && m.type === "security_notice"))
+        throw new Error("no notice yet");
+    });
+  }
   return {
     api,
     userId: verify.body.user_id,

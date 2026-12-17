@@ -1,13 +1,17 @@
-// Invite links: `<app>/invite/<token>`, single use, 7 days, carrying a role and any grants,
-// shared by hand or (with `email`) emailed by Cloud.
+// Invite links: `<app>/invite#token=<token>`, single use, 7 days, carrying a role and any
+// grants, shared by hand or (with `email`) emailed by Cloud. The token rides in the
+// fragment and in request bodies, never in a path, so it stays out of server logs and
+// Referer headers. (Links from before, `<app>/invite/<token>`, and their GET and accept
+// routes still work.)
 // The token is stored hashed; taking the invite deletes it, so only one accept can win.
 // An invite is only as good as its maker: it goes when they leave or are demoted, and
 // accepting checks they may still give that role.
 
 import { type Context, Hono } from "hono";
 import { requireAuth } from "../auth.ts";
-import { emailConfigured, inviteEmail, sendEmail } from "../email.ts";
+import { emailConfigured, inviteEmail } from "../email.ts";
 import type { AppEnv } from "../env.ts";
+import { send } from "../outbox.ts";
 import { avatarUrl } from "../profile.ts";
 import { grantsText, isRole, readGrants, requireManager } from "../teams.ts";
 import {
@@ -25,6 +29,7 @@ import {
   now,
   rateLimit,
   readBody,
+  reqStr,
 } from "../util.ts";
 import { checkCanGiveRole } from "./orgs.ts";
 
@@ -169,7 +174,7 @@ inviteRoutes.post("/orgs/:id/invites", requireAuth, async (c) => {
       detail: `${grants.length ? `${role}; ${grantsText(grants)}` : role}${to ? "; emailed" : ""}`,
     }),
   ]);
-  const url = `${appOrigins(c.env)[0]}/invite/${token}`;
+  const url = `${appOrigins(c.env)[0]}/invite#token=${token}`;
   // The invite stands even if the email doesn't go: `emailed: false` says to share the link.
   let emailed = false;
   if (to) {
@@ -178,7 +183,7 @@ inviteRoutes.post("/orgs/:id/invites", requireAuth, async (c) => {
     )
       .bind(p.userId, orgId)
       .first<{ inviter: string; org: string }>();
-    emailed = await sendEmail(
+    emailed = await send(
       c.env,
       inviteEmail({
         to,
@@ -250,10 +255,13 @@ async function inviteFor(c: Context<AppEnv>, token: string): Promise<InviteRow> 
   return row;
 }
 
-/** What an invite is for, before signing in: no auth. */
-inviteRoutes.get("/invites/:token", async (c) => {
-  const i = await inviteFor(c, c.req.param("token"));
-  return c.json({
+/** The token from a request body. */
+const tokenOf = async (c: Context<AppEnv>): Promise<string> =>
+  reqStr(await readBody(c), "token", 200);
+
+/** What an invite is for: `{ org, role, inviter, expires_at }`. */
+function previewJson(c: Context<AppEnv>, i: InviteRow) {
+  return {
     org: { id: i.org_id, name: i.org_name },
     role: i.role,
     inviter: {
@@ -261,12 +269,33 @@ inviteRoutes.get("/invites/:token", async (c) => {
       avatar_url: i.inviter_id ? avatarUrl(c.env, i.inviter_id, i.inviter_avatar) : null,
     },
     expires_at: i.expires_at,
-  });
+  };
+}
+
+/** What an invite is for, before signing in (no auth): `{ token }`. */
+inviteRoutes.post("/invites/lookup", async (c) => {
+  await rateLimit(c.env, LIMITS.auth, ipBucket(clientIp(c)));
+  return c.json(previewJson(c, await inviteFor(c, await tokenOf(c))));
 });
 
-inviteRoutes.post("/invites/:token/accept", requireAuth, async (c) => {
+/** The same, for links from before tokens left the path. */
+inviteRoutes.get("/invites/:token", async (c) => {
+  await rateLimit(c.env, LIMITS.auth, ipBucket(clientIp(c)));
+  return c.json(previewJson(c, await inviteFor(c, c.req.param("token"))));
+});
+
+/** Joins the invite's org: `{ token }`. */
+inviteRoutes.post("/invites/accept", requireAuth, async (c) =>
+  c.json(await accept(c, await inviteFor(c, await tokenOf(c)))),
+);
+
+/** The same, for links from before tokens left the path. */
+inviteRoutes.post("/invites/:token/accept", requireAuth, async (c) =>
+  c.json(await accept(c, await inviteFor(c, c.req.param("token")))),
+);
+
+async function accept(c: Context<AppEnv>, i: InviteRow) {
   const p = c.get("principal");
-  const i = await inviteFor(c, c.req.param("token"));
   const db = c.env.DB;
   const member = await db
     .prepare("SELECT role FROM org_members WHERE org_id = ? AND user_id = ?")
@@ -307,5 +336,5 @@ inviteRoutes.post("/invites/:token/accept", requireAuth, async (c) => {
       detail: i.role,
     }),
   ]);
-  return c.json({ org: { id: i.org_id, name: i.org_name }, role: i.role });
-});
+  return { org: { id: i.org_id, name: i.org_name }, role: i.role };
+}

@@ -110,24 +110,30 @@ All under `/v1`. Rules for every endpoint:
 | 409 | `org_not_empty` | Deleting an org that still has machines |
 | 409 | `sole_owner` | `DELETE /me` while the account is the only owner of an org with other members |
 | 409 | `device_key_missing` | The device has no E2E key yet, so no link token can be minted |
-| 413 | `payload_too_large` | Body over 64 KiB, or a picture over 200 KB |
+| 413 | `payload_too_large` | Body over 64 KiB, or a picture over 32 KB |
 | 415 | `unsupported_media_type` | `PUT /me/avatar` without `Content-Type: image/webp`, `image/png` or `image/jpeg` |
 | 426 | `upgrade_required` | A WebSocket endpoint called without `Upgrade: websocket` |
 | 429 | `rate_limited` | Too many tries; see `Retry-After` (seconds) |
 | 500 | `internal` | Our fault |
-| 502 | `avatar_fetch_failed` | Copying a provider's picture failed (not an allowed host, a redirect, not an image, over 200 KB, or over 5 seconds) |
+| 502 | `avatar_fetch_failed` | Copying a provider's picture failed (not an allowed host, a redirect, not an image, over 32 KB, or over 5 seconds) |
 | 503 | `email_not_configured` | Email sign-in on a Cloud with no sender (`RESEND_API_KEY`, `EMAIL_FROM`) |
-| 503 | `email_unavailable` | The sender can't send right now (Resend's quota or rate limit, or any other failure); the app suggests trying again soon or another sign-in method |
+| 503 | `email_unavailable` | The sender can't send right now (Cloud's daily email budget, Resend's quota or rate limit, or any other failure); the app suggests trying again soon or another sign-in method |
 
 ### Rate limits
 
 Fixed windows counted in D1, per client address (`CF-Connecting-IP`; IPv6 by its /64),
-and for signed-in calls per account too:
+some per network too (IPv4 /24, IPv6 /48: one customer of a host usually holds a whole
+/48), and for signed-in calls per account. A row goes in the hourly cleanup once its
+window has ended, so an address-keyed row (an hour's window at most) is kept under two
+hours; rows keyed by an account, an org or a hashed email address, with day-long windows,
+at most about 25 hours.
 
 | Bucket | Endpoints | Limit |
 |---|---|---|
 | auth | `auth/login/*`, `auth/oauth/*`, `auth/email/verify`, `auth/mfa/*` | 30 per 10 min per address |
 | email-start | `auth/email/start` (per address); `auth/email/change` (per account) | 10 per hour |
+| email-start-net | `auth/email/start` | 30 per hour per network (/48, /24) |
+| email-global | every email Cloud sends | `EMAIL_DAILY_LIMIT` a day in all (90 by default, below Resend's 100); sign-in links, email changes and invites stop at four fifths of it, the last fifth is for security notices. Past it: `503 email_unavailable`, logged as `email budget exhausted` |
 | email-target | `auth/email/start`, `auth/email/change` | 5 per hour per email address (counted by its hash), wherever asked from |
 | invite-email | `POST /orgs/:id/invites` with `email` | 20 per hour per account; 5 per day for an account under a day old (invite-email-new) |
 | invite-email-ip | `POST /orgs/:id/invites` with `email` | 20 per hour per address |
@@ -138,7 +144,9 @@ and for signed-in calls per account too:
 | pair-start | `pair/start` | 10 per hour per address |
 | pair-claim | `pair/claim` (every attempt, right or wrong) | 10 per 10 min per address |
 | pair-claim-user | `pair/claim` | 20 per 10 min per account |
-| pair-claim-failed | wrong or expired codes on `pair/claim`, from everyone | 1000 per 10 min in all; past it, every claim gets 429 |
+| pair-claim-failed-user | wrong or expired codes on `pair/claim` | 10 per 10 min per account |
+| pair-claim-failed-net | wrong or expired codes on `pair/claim` | 30 per 10 min per network (/48, /24) |
+| pair-claim-failed | wrong or expired codes on `pair/claim`, from everyone | 20,000 per 10 min in all, a breaker far above what one account or network can reach; past it, every claim gets 429 |
 | pair-poll | `pair/poll`, `pair/confirm` | 600 per 10 min per address (plus `slow_down`) |
 | device-code | `device/code` | 10 per hour per address |
 | device-approve | `device/lookup`, `device/approve` | 20 per 10 min per address |
@@ -285,7 +293,7 @@ required (and the response must carry the UV flag).
 | `POST /auth/login/options` | – | `{}` | `{ flow_id, options }` |
 | `POST /auth/login/verify` | – | `{ flow_id, response, device_id?, device? }` | `{ user_id, device_id }` and the cookie |
 | `POST /auth/passkeys/options` | yes | `{ code? \| passkey? }` | `{ flow_id, options }` (existing passkeys excluded); with 2FA on, a fresh check first |
-| `POST /auth/passkeys` | yes | `{ flow_id, response, name? }` | `{ id, name, recovery_codes }` (`recovery_codes` only with the first second factor, else null) |
+| `POST /auth/passkeys` | yes | `{ flow_id, response, name? }` | `{ id, name, recovery_codes }` (`recovery_codes` only with the first second factor, else null); `name` follows the name rules (up to 100 characters; it reaches the security notice), checked before the ceremony is used |
 | `DELETE /auth/passkeys/:id` | yes | `{ code? \| passkey? }` (a fresh check) | `{ ok: true, two_factor }`. Deleted only while another factor stays; otherwise it's the last, 2FA goes off and the recovery codes with it, so removals racing each other can't skip that |
 | `POST /auth/reauth/options` | yes | `{}` | `{ flow_id, options }`: an assertion over the account's own passkeys, for a fresh check |
 
@@ -364,16 +372,17 @@ colour from the user id.
   same rules, up to 100 characters. A personal org still named after its person follows
   a rename. Names from providers and email addresses are cleaned to fit instead of refused
   (an address's dots become spaces), falling back to "Raptr user".
-- **Uploads** are at most 200 KB (`413`), read as a stream and never past that; the type
+- **Uploads** are at most 32 KB (`413`), read as a stream and never past that; the type
   comes from the magic bytes (`89 50 4E 47 0D 0A 1A 0A`, `FF D8 FF`, `RIFF…WEBP`) and must
   match `Content-Type`, and the header's size (PNG IHDR, JPEG SOFn, WebP VP8, VP8L or
   VP8X) must be readable and at most 1024×1024 pixels (`400 bad_image`; other types
-  `415`). The app resizes to a 256×256 WebP first.
+  `415`). The app resizes to a 256×256 WebP first (a few KB; a busy photo steps down in
+  quality, then to 160 px, until it fits).
 - **Copying a provider's picture** fetches the identity's stored `avatar_url` only if it's
   HTTPS on `avatars.githubusercontent.com`, `lh3.googleusercontent.com` or
   `cdn.discordapp.com` (no port, no credentials), with no redirects, a 5-second timeout,
-  an `image/*` content type and at most 200 KB (read as a stream), then checks it like an
-  upload (size in pixels included). Nothing a client sends is fetched.
+  an `image/*` content type and at most 32 KB (read as a stream), then checks it like an
+  upload (size in pixels included). Providers are asked for 256 px (Discord's as WebP). Nothing a client sends is fetched.
 - **`GET /avatars/:user_id`** needs no auth: teammates see pictures, and they're
   low-sensitivity. It answers with the stored type, `X-Content-Type-Options: nosniff`,
   `Content-Security-Policy: default-src 'none'` and `Cross-Origin-Resource-Policy:
@@ -408,15 +417,20 @@ user id only.
    what's asking: `POST /device/lookup { user_code }` (session) →
    `{ name, created_at, ip, location }`, where `ip` and `location` (Cloudflare's rough
    "City, CC") are where `device/code` was called from. Then
-   `POST /device/approve { user_code, deny? }` (session) → `{ ok: true, name, approved }`,
-   or `404 invalid_code`. `deny: true` declines. Both answer only a code that's still
+   `POST /device/approve { user_code, deny?, code? | passkey? }` (session) →
+   `{ ok: true, name, approved }`, or `404 invalid_code`. `deny: true` declines. With 2FA
+   on, approving takes a fresh check (`code`, or `passkey: { flow_id, response }`, as for
+   other sensitive changes; else `403 second_factor_required`); declining never does. Both answer only a code that's still
    waiting: the update is conditional (`approved_by IS NULL AND denied = 0`), so a code is
    answered once.
 3. The desktop polls `POST /device/token { device_code }` every `interval` seconds:
    `400 authorization_pending` while waiting, `400 slow_down` when polling faster than
    every 4 s (add 5 s to the interval), `400 access_denied` if declined, and
    `400 expired_token` after 10 minutes or once used. On approval:
-   `{ token: "rdt_…", device_id, user_id }`, once.
+   `{ token: "rdt_…", device_id, user_id }`, once, and the account gets a security notice
+   ("A desktop app ("<name>") signed in"; the name left out if it reads as a link). The
+   desktop's name is cleaned of control and invisible characters, never refused. Desktop
+   tokens don't expire yet (expiry and rotation come later).
 
 The token is long-lived, stored hashed (SHA-256) by Cloud and 0600 by the desktop, sent as
 `Authorization: Bearer`, and ends when the device is revoked.
@@ -488,8 +502,14 @@ when it last connected or disconnected; `version` is updated from the engine's `
 frame. `public_key` is the machine's Ed25519 key, which clients use to check the engine's
 E2E hello (and should pin per machine). `role` is the caller's role in the machine's org,
 and `org_name` that org's name. The list holds every linked machine of the caller's orgs,
-except that a `guest` sees only machines they hold a grant on; an API token sees its own
-org's.
+except that a `guest` sees only machines they hold a grant on (any other machine of the
+org is `404 not_found` to them, as if it weren't there); an API token sees its own org's.
+A machine's name follows the name rules but may be a hostname (`mc.example.net`); the
+name an engine sends with `pair/start` is cleaned instead of refused.
+
+A link token's `iat` is when the request came in, before the caller, their role and
+grants were read, so a revocation that lands while it's being made (`at`, taken after the
+change) always covers it.
 
 **Unlinking** marks the machine unlinked (it disappears from lists; tokens can't be
 minted), sends a connected engine `{"t":"unlink"}` and closes everything with 4004. An
@@ -563,7 +583,10 @@ every machine of the org.
 
 ### Invites
 
-A link, `<app>/invite/<token>`, single use, valid 7 days, carrying a role and any grants.
+A link, `<app>/invite#token=<token>`, single use, valid 7 days, carrying a role and any
+grants. The token rides in the fragment and in request bodies, never a path, so it stays
+out of server logs and Referer headers. Links made before (`<app>/invite/<token>`) and the
+`GET /invites/:token` and `POST /invites/:token/accept` routes still work.
 Cloud keeps only the SHA-256 of `token`. With `email`, Cloud also emails the link there;
 `emailed` says whether it went, and the invite stands either way. The `invite` email's
 subject never holds a name ("You're invited to a team on Raptr Cloud"); the body quotes
@@ -575,8 +598,8 @@ the [rate limits](#rate-limits)).
 | `GET /orgs/:id/invites` | owner/admin | | `[{ id, role, grants, created_by_name, created_by_avatar_url, created_at, expires_at }]` (pending) |
 | `POST /orgs/:id/invites` | owner/admin | `{ role, grants?: [{ machine_id, target, permissions }], email? }` | `{ id, url, token, expires_at, emailed }`; with `email` on a Cloud without a sender, `503 email_not_configured` |
 | `DELETE /orgs/:id/invites/:id` | owner/admin | | `{ ok: true }` |
-| `GET /invites/:token` | – | | `{ org: { id, name }, role, inviter: { name, avatar_url }, expires_at }` |
-| `POST /invites/:token/accept` | a signed-in person | `{}` | `{ org: { id, name }, role }` |
+| `POST /invites/lookup` | – | `{ token }` | `{ org: { id, name }, role, inviter: { name, avatar_url }, expires_at }`; rate-limited like `auth` |
+| `POST /invites/accept` | a signed-in person | `{ token }` | `{ org: { id, name }, role }` |
 
 Only owners invite owners. Each grant's machine must be a linked machine of the org
 (`404` otherwise); at most 100 grants. Accepting deletes the invite in the same step that
@@ -586,7 +609,8 @@ accepting it also checks that whoever made it is still in the org as an owner (a
 invite) or an admin (any but an owner invite), else `404 invalid_invite`. Someone already
 in the org gets `409 already_member` and the
 invite stays usable. Grants on machines that left the org since are skipped. The app's
-`/invite/<token>` page shows the preview, then signs in or up (by email) and accepts.
+`/invite` page takes the token out of the address (kept for the tab), shows the preview,
+then signs in or up (by email) and accepts.
 
 ### Grants
 
@@ -619,15 +643,21 @@ Its API tokens work like devices.
 
 | Method and path | Who | Request | Response |
 |---|---|---|---|
-| `GET /orgs/:id/service-accounts` | owner/admin | | `[{ id, name, role, created_by_name, created_at, tokens: [{ id, name, created_at, last_used_at, expires_at }] }]` |
+| `GET /orgs/:id/service-accounts` | owner/admin | | `[{ id, name, role, created_by_name, created_at, tokens: [{ id, name, created_by, created_by_name, created_at, last_used_at, expires_at }] }]` |
 | `POST /orgs/:id/service-accounts` | owner/admin | `{ name, role }` | the service account (`tokens: []`) |
 | `DELETE /service-accounts/:id` | owner/admin | | `{ ok: true }`: deletes it, its grants and its tokens |
-| `POST /service-accounts/:id/tokens` | owner/admin | `{ name?, expires_in_days?, public_key }` | `{ id, name, token: "rat_<id>.<secret>", created_at, expires_at }` |
+| `POST /service-accounts/:id/tokens` | owner/admin | `{ name?, expires_in_days?, public_key }` | `{ id, name, token: "rat_<id>.<secret>", created_by, created_by_name, created_at, expires_at }` |
 | `DELETE /api-tokens/:id` | owner/admin | | `{ ok: true }`: revokes it |
 
-`created_by_name` is the name of the person who created the service account (`null` if
-they deleted their account). `expires_in_days` is 1 to 3650; without it the token never
-expires (`expires_at: null`). A full API token is `rat_<id>.<secret>.<key>`, where `<id>`
+`created_by_name` is the name of the person who created the service account, or token
+(`null` if they deleted their account, or for a token made before Cloud kept its maker).
+**A token is only as good as its maker:** when they leave the org, drop below admin there
+or delete their account, the tokens they made are revoked (audited as
+`api_token_revoked`, and every machine of the org is told); a token from before Cloud
+kept its maker counts as its service account's maker's. Service account and token names
+follow the name rules (up to 100 characters). `expires_in_days` is 1 to 3650; without it
+the token expires in 90 days, and `null` makes one that never expires
+(`expires_at: null`). A full API token is `rat_<id>.<secret>.<key>`, where `<id>`
 is the token id (`apt_…`), `<secret>` 32 random bytes and `<key>` the 32-byte P-256
 private scalar, both base64url. **The client makes the key pair**, not Cloud: it sends
 only `public_key` (required; the raw 65-byte point, base64url, checked like a
@@ -1018,7 +1048,8 @@ Where the plan left room, these are the choices, kept simple and standard:
   ([0007](decisions/0007-stack.md) named them): fewer dependencies, and the schema is
   small. One SQL migration file per change in `web/apps/cloud/migrations/`.
 - **Rate limits** are fixed-window counters in D1, per IP; an hourly cron drops expired
-  codes, challenges, sessions, invites and old windows, and audit rows past 90 days.
+  codes, challenges, sessions, invites and ended windows, and audit rows past 90 days.
+  Each step runs on its own and a failure is logged as `cleanup failed (<step>)`.
 - **Accounts are email-based:** an emailed link makes and signs in to an account (Resend's
   HTTP API behind one `sendEmail`; logged instead of sent in tests and local
   development). GitHub, Google and Discord are optional (OAuth with PKCE and a `__Host-`
@@ -1077,9 +1108,20 @@ first). One `wrangler deploy` from `web/apps/cloud` uploads both.
    - **Sender and replies:** `EMAIL_FROM` (`Raptr Cloud <notifications@cloud.raptr.dev>`)
      and `EMAIL_REPLY_TO` (`support@raptr.dev`, a monitored Workspace group: Resend counts
      no-reply addresses against trust and deliverability) are vars in `wrangler.jsonc`.
-   - **Limits:** Resend's free plan sends 100 emails a day and 3,000 a month. Past them,
-     Resend answers 429 and Cloud `503 email_unavailable` (logged as
-     `resend: 429 daily_quota_exceeded` and the like).
+   - **Limits:** Resend's free plan sends 100 emails a day and 3,000 a month. Cloud keeps
+     its own daily budget below that, `EMAIL_DAILY_LIMIT` in `wrangler.jsonc` (90; raise
+     it with a paid plan), with a fifth held for security notices so they still go when
+     sign-in links are spent. Past the budget Cloud answers `503 email_unavailable` and
+     logs `email budget exhausted`; past Resend's quota, Resend answers 429 and Cloud logs
+     `resend: 429 daily_quota_exceeded` and the like. Alert on both strings (Workers
+     Observability → an alert on a log search).
+   - **Abuse in front of the Worker (optional, recommended once it's busy):** Cloudflare
+     can drop floods before they reach the Worker and D1. In the `raptr.dev` zone, a WAF
+     rate-limiting rule on `cloud.raptr.dev/v1/auth/email/start` and `/v1/pair/claim`
+     (say 20 requests a minute per IP, blocking for 10 minutes) costs nothing on the free
+     plan. For sign-up spam, Turnstile on the email form is the next step: a widget on the
+     sign-in page and a check of its token in `email/start` (not built yet). Neither
+     changes the API.
    - **"The email never came":** check Resend's suppression list. An address that bounced
      or marked an email as spam is suppressed and gets nothing until it's removed there.
 

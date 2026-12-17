@@ -1,8 +1,9 @@
 // The desktop sign-in (device authorization flow), the device list and revoking.
 import { env } from "cloudflare:workers";
 import { generateP256, rawPublic } from "@raptr/protocol/link";
-import { describe, expect, it } from "vitest";
-import { Api, signUp } from "./helpers/api.ts";
+import { describe, expect, it, vi } from "vitest";
+import { Api, proof, signUp } from "./helpers/api.ts";
+import { sent } from "./helpers/mailbox.ts";
 
 /** Lets the next poll through without slow_down. */
 const rewindPoll = (code: string) =>
@@ -43,8 +44,15 @@ describe("desktop sign-in", () => {
     const fast = await desktop.post("/v1/device/token", { device_code: code });
     expect(fast.body.error).toBe("slow_down");
 
+    // 2FA is on (Ada has a passkey): approving takes a fresh check.
+    const unproven = await ada.api.post("/v1/device/approve", {
+      user_code: res.body.user_code.toLowerCase(),
+    });
+    expect(unproven.status).toBe(403);
+    expect(unproven.body.error).toBe("second_factor_required");
     const approved = await ada.api.post("/v1/device/approve", {
       user_code: res.body.user_code.toLowerCase(),
+      ...(await proof(ada)),
     });
     expect(approved.status).toBe(200);
     expect(approved.body).toEqual({ ok: true, name: "Ada's Mac", approved: true });
@@ -150,5 +158,70 @@ describe("desktop sign-in", () => {
     const ada = await signUp();
     const bob = await signUp("Bob");
     expect((await bob.api.del(`/v1/devices/${ada.deviceId}`)).status).toBe(404);
+  });
+});
+
+describe("desktop sign-in and 2FA (CL-4)", () => {
+  it("approves without a check when 2FA is off, and emails the account either way", async () => {
+    const bo = await signUp("Bo", { passkey: false });
+    const { desktop, res } = await startDesktop("Raptr on bos-mac");
+    const ok = await bo.api.post("/v1/device/approve", { user_code: res.body.user_code });
+    expect(ok.status).toBe(200);
+    await rewindPoll(res.body.user_code);
+    const from = sent.length;
+    const done = await desktop.post("/v1/device/token", { device_code: res.body.device_code });
+    expect(done.status).toBe(200);
+    // Sent after the answer (waitUntil).
+    await vi.waitFor(() =>
+      expect(
+        sent.slice(from).filter((m) => m.to === bo.email && m.type === "security_notice"),
+      ).toHaveLength(1),
+    );
+    const notice = sent.slice(from).find((m) => m.to === bo.email);
+    // "bos-mac" isn't a domain: the name goes in. One that reads as a link wouldn't.
+    expect(notice?.text).toContain('A desktop app ("Raptr on bos-mac") signed in');
+  });
+
+  it("takes a recovery code, and leaves out a name that reads as a link", async () => {
+    const ada = await signUp();
+    const { desktop, res } = await startDesktop("Raptr on evil.example.com");
+    const wrong = await ada.api.post("/v1/device/approve", {
+      user_code: res.body.user_code,
+      code: "000000",
+    });
+    expect(wrong.body.error).toBe("wrong_code");
+    // Declining never needs a check; a recovery code works for approving.
+    const ok = await ada.api.post("/v1/device/approve", {
+      user_code: res.body.user_code,
+      code: ada.recoveryCodes[0],
+    });
+    expect(ok.status).toBe(200);
+    await rewindPoll(res.body.user_code);
+    const from = sent.length;
+    expect(
+      (await desktop.post("/v1/device/token", { device_code: res.body.device_code })).status,
+    ).toBe(200);
+    await vi.waitFor(() =>
+      expect(sent.slice(from).some((m) => m.to === ada.email && m.type === "security_notice")).toBe(
+        true,
+      ),
+    );
+    const notice = sent.slice(from).find((m) => m.to === ada.email && m.type === "security_notice");
+    expect(notice?.text).toContain("A desktop app signed in");
+    expect(notice?.text).not.toContain("evil.example.com");
+  });
+
+  it("cleans the name a desktop sends instead of refusing it", async () => {
+    const { res } = await startDesktop("Raptr on \u202emy-pc\u0007");
+    expect(res.status).toBe(200);
+    const row = await env.DB.prepare("SELECT name FROM device_codes WHERE user_code = ?")
+      .bind(res.body.user_code.replace("-", ""))
+      .first<{ name: string }>();
+    expect(row?.name).toBe("Raptr on my-pc");
+    const blank = await startDesktop("\u200b\u200b");
+    const row2 = await env.DB.prepare("SELECT name FROM device_codes WHERE user_code = ?")
+      .bind(blank.res.body.user_code.replace("-", ""))
+      .first<{ name: string }>();
+    expect(row2?.name).toBe("Raptr desktop");
   });
 });

@@ -136,6 +136,19 @@ export function ipBucket(ip: string): string {
     .join(":")}::/64`;
 }
 
+/**
+ * The network a rate limit counts as one sender: IPv4 by its /24, IPv6 by its /48 (one
+ * customer of a host or ISP usually holds a whole /48, so /64s alone are cheap to rotate).
+ */
+export function netBucket(ip: string): string {
+  if (!ip.includes(":")) {
+    const parts = ip.split(".");
+    return parts.length === 4 ? `${parts.slice(0, 3).join(".")}.0/24` : ip;
+  }
+  const groups = ipBucket(ip).replace("::/64", "").split(":");
+  return `${groups.slice(0, 3).join(":")}::/48`;
+}
+
 // --- Rate limits ---------------------------------------------------------------------------
 
 export interface Limit {
@@ -155,13 +168,20 @@ export const LIMITS = {
   /** Per account: claiming codes and approving sign-ins, wherever the tries come from. */
   pairClaimUser: { bucket: "pair-claim-user", max: 20, window: 600 },
   deviceApproveUser: { bucket: "device-approve-user", max: 20, window: 600 },
-  /** Wrong pairing codes from everyone together: guessing from many addresses and
-   *  accounts stops here (the alphabet has 31^8 codes, a few hundred live at once). */
-  pairClaimFailed: { bucket: "pair-claim-failed", max: 1000, window: 600 },
+  /** Wrong pairing codes per account and per network (/48 or /24): one sender's guessing
+   *  stops here. The alphabet has 31^8 codes, a few hundred live at once. */
+  pairClaimFailedUser: { bucket: "pair-claim-failed-user", max: 10, window: 600 },
+  pairClaimFailedNet: { bucket: "pair-claim-failed-net", max: 30, window: 600 },
+  /** Wrong pairing codes from everyone together: a breaker for guessing spread over
+   *  thousands of accounts and networks, far above what one sender can reach. */
+  pairClaimFailed: { bucket: "pair-claim-failed", max: 20000, window: 600 },
   deviceToken: { bucket: "device-token", max: 600, window: 600 },
   /** Email sign-in links per address (and email changes per account); and emails to one
    *  address, wherever they're asked from (keyed by a hash of it). */
   emailStart: { bucket: "email-start", max: 10, window: 3600 },
+  /** Email sign-in links per network (IPv6 /48, IPv4 /24): rotating addresses within one
+   *  doesn't give more. */
+  emailStartNet: { bucket: "email-start-net", max: 30, window: 3600 },
   emailTarget: { bucket: "email-target", max: 5, window: 3600 },
   /** Authenticator and recovery codes per account: signing in, and changing 2FA. */
   mfaUser: { bucket: "mfa-user", max: 10, window: 600 },
@@ -176,6 +196,17 @@ export const LIMITS = {
   inviteEmailOrg: { bucket: "invite-email-org", max: 50, window: 86400 },
   inviteTarget: { bucket: "invite-target", max: 3, window: 86400 },
 } satisfies Record<string, Limit>;
+
+/** The longest window of any limit: the cleanup's fallback for buckets it doesn't know. */
+export const LONGEST_WINDOW = 86400;
+
+/** The limits' buckets grouped by window length, for the cleanup: a row goes once its
+ *  window has ended. */
+export function bucketsByWindow(limits: Limit[] = Object.values(LIMITS)): Map<number, string[]> {
+  const out = new Map<number, string[]>();
+  for (const l of limits) out.set(l.window, [...(out.get(l.window) ?? []), l.bucket]);
+  return out;
+}
 
 /** Throws 429 if `limit` for `who` is already full, without counting a hit. */
 export async function checkLimit(env: Env, limit: Limit, who: string): Promise<void> {
@@ -295,10 +326,19 @@ export function normalizeEmail(input: string): string | null {
   return email.toLowerCase();
 }
 
+/** Gmail ignores dots in the local part, and googlemail.com is the same mailbox. */
+const GMAIL = new Set(["gmail.com", "googlemail.com"]);
+
 /** The mailbox an address delivers to, for counting emails to it: `a+tag@x.y` is `a@x.y`,
- *  so plus-addressing can't get around the per-address limit. */
+ *  and at Gmail `a.d.a@gmail.com` is `ada@gmail.com`, so neither plus-addressing nor dots
+ *  get around the per-address limit. */
 export function mailboxKey(email: string): string {
   const at = email.lastIndexOf("@");
-  const local = email.slice(0, at).split("+")[0] || email.slice(0, at);
-  return `${local}@${email.slice(at + 1)}`;
+  let local = email.slice(0, at).split("+")[0] || email.slice(0, at);
+  let domain = email.slice(at + 1);
+  if (GMAIL.has(domain)) {
+    local = local.replaceAll(".", "") || local;
+    domain = "gmail.com";
+  }
+  return `${local}@${domain}`;
 }
