@@ -255,6 +255,21 @@ fn only_one_core_holds_the_data_folder_lock() {
     assert!(guest.lock_data_folder().is_ok());
 }
 
+/// A child process being started as the lock is let go (between its fork and its exec)
+/// holds a copy of the lock's file for a moment. Letting go still lets go: the next take
+/// gets it, rather than finding it "already held" through that copy.
+#[test]
+fn a_lock_let_go_is_free_even_while_a_child_holds_a_copy() {
+    let (dir, owner) = core_with_server();
+    let guest = Core::new(Paths::at(dir.path().to_path_buf())).unwrap();
+    let lock = owner.lock_data_folder().unwrap();
+    // What fork gives the child: the same open file, lock and all.
+    let child = lock.0.try_clone().unwrap();
+    drop(lock);
+    assert!(guest.lock_data_folder().is_ok());
+    drop(child);
+}
+
 #[test]
 fn a_lock_that_cant_be_taken_isnt_ownership() {
     let (dir, core) = core_with_server();

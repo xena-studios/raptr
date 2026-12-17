@@ -235,10 +235,10 @@ fn move_legacy(old: &Path, new: &Path) -> PathBuf {
         .write(true)
         .open(old.join("owner.lock"))
     {
-        match file.try_lock() {
-            Ok(()) => drop(file),
-            Err(std::fs::TryLockError::WouldBlock) => return old.to_path_buf(),
-            Err(std::fs::TryLockError::Error(_)) => {}
+        match crate::server::FolderLock::take(file) {
+            Ok(Some(lock)) => drop(lock),
+            Ok(None) => return old.to_path_buf(),
+            Err(_) => {}
         }
     }
     // Its database hosts' containers and volumes are named after the folder's path:

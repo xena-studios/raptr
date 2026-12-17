@@ -148,8 +148,30 @@ pub(crate) enum LockError {
     Failed(String),
 }
 
-/// The data folder's lock, held by its owner (see [`Core::lock_data_folder`]).
-pub(crate) struct FolderLock(#[allow(dead_code)] std::fs::File);
+/// The data folder's lock, held by its owner (see [`Core::lock_data_folder`]), and by
+/// anything else that takes `owner.lock` for a moment. Unlocked when dropped, not just
+/// closed: a child process this one is starting at that moment (between its fork and its
+/// exec) holds a copy of the file for a while, and closing ours alone would leave the
+/// lock held through that copy, so the next take, here or in another Raptr, would find
+/// it "already held".
+pub(crate) struct FolderLock(std::fs::File);
+
+impl FolderLock {
+    /// Locks `file` if nothing else holds it; `None` while something does.
+    pub(crate) fn take(file: std::fs::File) -> Result<Option<FolderLock>, std::io::Error> {
+        match file.try_lock() {
+            Ok(()) => Ok(Some(FolderLock(file))),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => Err(e),
+        }
+    }
+}
+
+impl Drop for FolderLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 
 impl Inner {
     /// Whether this core owns the data folder (see [`Core::start_owner_jobs`]).
@@ -399,10 +421,10 @@ impl Core {
             .truncate(false)
             .open(&path)
             .map_err(cant)?;
-        match file.try_lock() {
-            Ok(()) => Ok(FolderLock(file)),
-            Err(std::fs::TryLockError::WouldBlock) => Err(LockError::Held),
-            Err(std::fs::TryLockError::Error(e)) => Err(cant(e)),
+        match FolderLock::take(file) {
+            Ok(Some(lock)) => Ok(lock),
+            Ok(None) => Err(LockError::Held),
+            Err(e) => Err(cant(e)),
         }
     }
 

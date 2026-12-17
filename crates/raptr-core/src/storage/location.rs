@@ -144,7 +144,7 @@ fn owns(root: &Path) -> bool {
     else {
         return false;
     };
-    file.try_lock().is_ok()
+    matches!(crate::server::FolderLock::take(file), Ok(Some(_)))
 }
 
 /// Removes what a move put in (or left in) `place`: the parts, `tmp/` and the mark, and
