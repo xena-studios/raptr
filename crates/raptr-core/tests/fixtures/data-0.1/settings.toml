@@ -13,6 +13,7 @@ webhook_db_down = true
 webhook_db_disk = true
 webhook_db_connections = true
 webhook_db_backups = true
+mcp_tools = []
 prefer_containers = false
 keep_awake = true
 look_up_internet_address = true
