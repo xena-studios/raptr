@@ -5,10 +5,24 @@ body:
   - type: textarea
     attributes: { label: What happened, description: "What you did, what you expected, what happened instead." }
     validations: { required: true }
+  - type: dropdown
+    attributes:
+      label: Where
+      description: Where you saw it.
+      options:
+        - Desktop app
+        - Web app (cloud.raptr.dev)
+        - The raptr command (CLI)
+        - Raptr Cloud (accounts, sign-in, sharing)
+      multiple: true
+    validations: { required: true }
   - type: input
     attributes: { label: Raptr version and OS, placeholder: "0.1.0 on macOS 26 (Apple Silicon)" }
     validations: { required: true }
   - type: input
-    attributes: { label: Server type, placeholder: "Paper 1.21 / Valheim / an imported egg / …" }
+    attributes: { label: Server type, placeholder: "Paper 1.21 / Valheim / an imported server / …" }
   - type: textarea
-    attributes: { label: Logs, description: "Settings → Copy report, or the console output.", render: text }
+    attributes:
+      label: Logs
+      description: "After a crash: Settings → About → Copy the last crash report. Otherwise, the server's console output."
+      render: text
