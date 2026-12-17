@@ -11,7 +11,8 @@ use super::{b64d, b64e};
 
 pub const FILE: &str = "link.toml";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Its `Debug` leaves the machine's private key out.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkFile {
     /// The Cloud this machine dials (`https://cloud.raptr.dev`, or a self-hosted one).
     pub cloud_url: String,
@@ -30,6 +31,21 @@ pub struct LinkFile {
     /// The account its owner confirmed linking to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<crate::protocol::LinkAccount>,
+}
+
+impl std::fmt::Debug for LinkFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LinkFile")
+            .field("cloud_url", &self.cloud_url)
+            .field("issuer", &self.issuer)
+            .field("machine_id", &self.machine_id)
+            .field("org_id", &self.org_id)
+            .field("cloud_public_key", &self.cloud_public_key)
+            .field("machine_key", &"‹hidden›")
+            .field("linked_at", &self.linked_at)
+            .field("account", &self.account)
+            .finish()
+    }
 }
 
 impl LinkFile {

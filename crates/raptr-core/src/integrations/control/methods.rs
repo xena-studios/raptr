@@ -704,6 +704,16 @@ pub(super) async fn dispatch(
             super::manage::dispatch(core, caller, m, params).await
         }
         m if super::databases::METHODS.contains(&m) => {
+            // save_to writes a file on this computer: only for someone at it.
+            if m == "db_host_ca"
+                && !caller.is_local()
+                && params.get("save_to").is_some_and(|v| !v.is_null())
+            {
+                return Err(RpcError::new(
+                    RpcError::FORBIDDEN,
+                    "save_to works only at the computer itself, not through Raptr Cloud",
+                ));
+            }
             super::databases::dispatch(core, m, params).await
         }
         m if super::db_health::METHODS.contains(&m) => {

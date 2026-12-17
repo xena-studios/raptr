@@ -23,7 +23,8 @@ const DEFAULT_PREFIX: &str = "raptr";
 /// Reading, changing and writing the file never interleave.
 static WRITE: Mutex<()> = Mutex::new(());
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Its `Debug` leaves the encryption key and the S3 secret out.
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Saved {
     pub id: String,
     pub name: String,
@@ -40,7 +41,7 @@ pub(crate) struct Saved {
     pub key_file: Option<KeyFile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct S3Saved {
     pub endpoint: String,
     pub region: String,
@@ -49,6 +50,34 @@ pub(crate) struct S3Saved {
     pub access_key_id: String,
     pub secret_access_key: String,
     pub path_style: bool,
+}
+
+impl std::fmt::Debug for Saved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Saved")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("folder", &self.folder)
+            .field("s3", &self.s3)
+            .field("key", &self.key.as_ref().map(|_| "‹hidden›"))
+            .field("key_file", &self.key_file.is_some())
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for S3Saved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("S3Saved")
+            .field("endpoint", &self.endpoint)
+            .field("region", &self.region)
+            .field("bucket", &self.bucket)
+            .field("prefix", &self.prefix)
+            .field("access_key_id", &self.access_key_id)
+            .field("secret_access_key", &"‹hidden›")
+            .field("path_style", &self.path_style)
+            .finish()
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -662,6 +691,22 @@ mod tests {
             ..s.clone()
         };
         s3_client(&virtual_hosted).unwrap();
+        // Debug output (logs, panics) never shows the secret or the encryption key.
+        let saved = Saved {
+            id: "b2".into(),
+            name: "B2".into(),
+            kind: DestinationKind::S3,
+            folder: None,
+            s3: Some(s.clone()),
+            key: Some("the-encryption-key".into()),
+            key_file: None,
+        };
+        let shown = format!("{saved:?}");
+        assert!(shown.contains("my-bucket"), "{shown}");
+        assert!(
+            !shown.contains("secret\"") && !shown.contains("the-encryption-key"),
+            "{shown}"
+        );
 
         // Leaving the secret out keeps the saved one; a new one has to give it.
         let mut input = s3_input();

@@ -376,6 +376,12 @@ fn link_toml_is_private_and_round_trips() {
             email: None,
         }),
     };
+    // Debug output (logs, panics) never shows the machine's private key.
+    let shown = format!("{link:?}");
+    assert!(
+        shown.contains("mch_1") && !shown.contains(&link.machine_key),
+        "{shown}"
+    );
     file::save(&paths, &link).unwrap();
     let loaded = file::load(&paths).unwrap().unwrap();
     assert_eq!(loaded, link);
