@@ -3,9 +3,11 @@
 // certificate, and closing it again.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./settle.ts";
 
-/** Accessibility problems on the page as it is now. */
+/** Accessibility problems on the page once it has settled. */
 async function violations(page: Page): Promise<string[]> {
+  await settled(page);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .exclude("[data-base-ui-focus-guard]")
@@ -53,7 +55,6 @@ test("databases: open a host to the local network, then the internet, then close
   await expect(access.getByText(/Refused a connection from 192\.168\.1\.77/)).toBeVisible({
     timeout: 10_000,
   });
-  await page.waitForTimeout(500);
   expect(await violations(page)).toEqual([]);
 
   // The internet, for everyone: warned, and only after typing it.

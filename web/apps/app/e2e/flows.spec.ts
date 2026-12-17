@@ -1,5 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { localImages, settled } from "./settle.ts";
+
+// Player heads from a local image: no outside server in any flow.
+test.beforeEach(({ page }) => localImages(page));
 
 /** Every console error on the page, so a flow fails on one. */
 function watchErrors(page: Page): string[] {
@@ -1437,7 +1441,6 @@ for (const scheme of ["dark", "light"] as const) {
     test(`no accessibility violations: ${url} (${scheme})`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(url);
-      await page.waitForLoadState("networkidle");
       // The theme is applied (lib/theme.ts sets <html data-theme>) and painted: axe must
       // never measure the page before its colours are the scheme's.
       await expect(page.locator("html")).toHaveAttribute("data-theme", scheme);
@@ -1451,8 +1454,8 @@ for (const scheme of ["dark", "light"] as const) {
         const light = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.5;
         return dark ? !light : light;
       }, scheme === "dark");
-      // Let fonts, the theme and transitions settle before measuring contrast.
-      await page.waitForTimeout(1200);
+      // Loaded, fonts in, images drawn and transitions over before measuring contrast.
+      await settled(page);
       // With a modal open (the settings popup), the page behind it is inert: check the
       // modal itself, not text seen through its translucent backdrop.
       const modal = (await page.locator('[role="dialog"]').count()) > 0;

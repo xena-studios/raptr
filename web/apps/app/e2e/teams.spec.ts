@@ -8,6 +8,7 @@
 // that runs on the computer itself.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./settle.ts";
 
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -20,7 +21,7 @@ function watchErrors(page: Page): string[] {
 
 /** No WCAG A/AA violations in the open dialog. */
 async function accessible(page: Page) {
-  await page.waitForTimeout(800);
+  await settled(page);
   const results = await new AxeBuilder({ page })
     .include('[role="dialog"]')
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])

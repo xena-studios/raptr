@@ -6,6 +6,7 @@
 import { crc32, deflateSync } from "node:zlib";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { settled } from "./settle.ts";
 
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
@@ -44,7 +45,7 @@ async function signIn(page: Page) {
 
 /** No WCAG A/AA violations on the page (or in its open dialog). */
 async function accessible(page: Page) {
-  await page.waitForTimeout(800);
+  await settled(page);
   const modal = (await page.locator('[role="dialog"]').count()) > 0;
   let builder = new AxeBuilder({ page });
   if (modal) builder = builder.include('[role="dialog"]');
