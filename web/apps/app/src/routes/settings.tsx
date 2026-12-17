@@ -58,6 +58,7 @@ import {
   TeamTokens,
 } from "@/components/orgs";
 import { Section } from "@/components/page";
+import { RemoveRaptr } from "@/components/remove-raptr";
 import { StorageSettings } from "@/components/storage-settings";
 import { Tip } from "@/components/tip";
 import { Badge } from "@/components/ui/badge";
@@ -69,7 +70,7 @@ import { cn } from "@/lib/cn";
 import { message } from "@/lib/errors";
 import { copyText } from "@/lib/hooks";
 import { q, queryClient } from "@/lib/queries";
-import { inDesktop, raptr, webBuild } from "@/lib/raptr";
+import { inDesktop, raptr, usingFake, webBuild } from "@/lib/raptr";
 import { openSettings } from "@/lib/settings-modal";
 import { runs, teamQ, useCurrentOrg, usesTeams } from "@/lib/teams";
 import { applyTheme, type ThemeChoice, type ThemeStyle } from "@/lib/theme";
@@ -1150,6 +1151,7 @@ function About({ dataDir }: { dataDir: string }) {
           Third-party licences
         </a>
       </p>
+      {(inDesktop || usingFake) && <RemoveRaptr />}
     </div>
   );
 }

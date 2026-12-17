@@ -250,3 +250,90 @@ pub enum StorageFolder {
 pub struct StorageOpen {
     pub folder: StorageFolder,
 }
+
+/// What removing Raptr from this computer takes away (Settings → About).
+#[derive(Debug, Clone, Default, Serialize, JsonSchema)]
+pub struct UninstallPlan {
+    /// Removed either way.
+    pub remove: Vec<UninstallItem>,
+    /// Removed only with delete_data: servers, backups, settings, databases.
+    pub data: Vec<UninstallItem>,
+    /// What the data folder and the servers folder take on disk, in bytes.
+    pub data_bytes: u64,
+    /// How to delete the app itself afterwards, on this computer.
+    pub app: String,
+}
+
+/// One thing Raptr put on this computer.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct UninstallItem {
+    pub kind: UninstallKind,
+    /// What it is, in a few words.
+    pub what: String,
+    /// Its file or folder, when it has one.
+    pub path: Option<String>,
+    /// A folder's size, in bytes.
+    pub bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UninstallKind {
+    /// Running servers, stopped first.
+    Servers,
+    /// This machine's link to Raptr Cloud.
+    Cloud,
+    /// This computer signed in to Raptr Cloud.
+    Device,
+    /// The `raptr serve` service install.sh set up.
+    Service,
+    /// Opening at login.
+    LoginItem,
+    /// Raptr in an AI tool's MCP settings.
+    AiTool,
+    /// The `raptr` command, or a link to it.
+    Command,
+    /// The app's window data and caches.
+    AppData,
+    /// The data folder: settings, keys, logs and (usually) servers and backups.
+    DataFolder,
+    /// The folder servers and backups were moved to (Settings → Storage).
+    ServersFolder,
+    /// Raptr's containers, volumes and networks (databases, servers) and its images.
+    Containers,
+}
+
+/// Remove Raptr from this computer.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UninstallParams {
+    /// Also delete the data folder, the servers folder (servers, backups, settings) and
+    /// Raptr's database containers and volumes. Off: they stay.
+    #[serde(default)]
+    pub delete_data: bool,
+    /// Must be true. Ask the user first.
+    #[serde(default)]
+    #[schemars(extend("const" = true))]
+    pub confirm: bool,
+}
+
+/// What removing Raptr did.
+#[derive(Debug, Clone, Default, Serialize, JsonSchema)]
+pub struct UninstallReport {
+    /// Each thing done, in order.
+    pub steps: Vec<UninstallStep>,
+    /// Folders left in place (the data, unless it was deleted).
+    pub kept: Vec<String>,
+    /// What's left to do by hand.
+    pub notes: Vec<String>,
+    /// How to delete the app itself.
+    pub app: String,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct UninstallStep {
+    pub what: String,
+    pub ok: bool,
+    /// Why it didn't work.
+    pub error: Option<String>,
+}

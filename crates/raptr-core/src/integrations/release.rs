@@ -131,13 +131,21 @@ pub async fn download(http: &reqwest::Client, release: &Release) -> Result<Vec<u
     extract_raptr(&archive)
 }
 
-/// Whether `exe` is the `raptr` inside the desktop app (which updates itself).
+/// Whether `exe` is the `raptr` inside the desktop app (which updates itself): in a
+/// `.app`, or beside the app's own program. Names are compared exactly, as a Mac's
+/// disk would find `Raptr` beside any `raptr`.
 pub fn bundled_with_app(exe: &Path) -> bool {
+    const APP: [&str; 3] = ["raptr-desktop", "raptr-desktop.exe", "Raptr"];
     exe.components()
         .any(|c| c.as_os_str().to_string_lossy().ends_with(".app"))
         || exe
             .parent()
-            .is_some_and(|dir| dir.join("raptr-desktop").exists() || dir.join("Raptr").exists())
+            .and_then(|dir| std::fs::read_dir(dir).ok())
+            .is_some_and(|entries| {
+                entries
+                    .flatten()
+                    .any(|e| APP.iter().any(|name| e.file_name() == *name))
+            })
 }
 
 /// Puts `bytes` in place of the program at `exe`: written beside it under a name of
@@ -255,5 +263,17 @@ mod tests {
             "/Applications/Raptr.app/Contents/MacOS/raptr"
         )));
         assert!(!bundled_with_app(Path::new("/home/me/.local/bin/raptr")));
+        // Beside the app's program (Windows' install folder, Linux's /usr/bin).
+        let dir = tempfile::tempdir().unwrap();
+        let raptr = dir.path().join("raptr.exe");
+        std::fs::write(&raptr, "").unwrap();
+        assert!(!bundled_with_app(&raptr));
+        std::fs::write(dir.path().join("raptr-desktop.exe"), "").unwrap();
+        assert!(bundled_with_app(&raptr));
+        // A `raptr` alone, on a disk that ignores case (macOS): not the app's.
+        let alone = tempfile::tempdir().unwrap();
+        let raptr = alone.path().join("raptr");
+        std::fs::write(&raptr, "").unwrap();
+        assert!(!bundled_with_app(&raptr));
     }
 }

@@ -149,7 +149,7 @@ fn owns(root: &Path) -> bool {
 
 /// Removes what a move put in (or left in) `place`: the parts, `tmp/` and the mark, and
 /// `place` itself once empty. Never the data folder itself.
-fn remove_parts(place: &Path, data: &Path) {
+pub(crate) fn remove_parts(place: &Path, data: &Path) {
     for part in PARTS.iter().chain([&TEMP]) {
         let dir = place.join(part);
         if let Err(e) = std::fs::remove_dir_all(&dir)

@@ -15,4 +15,5 @@ pub mod schedules;
 pub mod serve;
 pub mod share;
 pub mod tools;
+pub mod uninstall;
 pub mod update;

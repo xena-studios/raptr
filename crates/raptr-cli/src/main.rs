@@ -37,6 +37,10 @@ Usage:
                                   `ssh <machine> raptr proxy` (--start starts it first)
   raptr update [--check]          Update this `raptr` to the newest release and restart
                                   its service (headless machines; the app updates itself)
+  raptr uninstall [--purge] [--yes]
+                                  Remove Raptr from this computer: the service, opening at
+                                  login, Raptr in AI tools, the Cloud link and this command.
+                                  Servers and backups stay unless --purge
   raptr machines [add <host> | rename <id> <name> | remove <id>]
                                   Machines this computer reaches over SSH
   raptr link [status] [--cloud <url>] [--name <name>]
@@ -186,7 +190,8 @@ fn main() -> Result<()> {
     let paths = Paths::default_location()?;
     // A data folder a newer Raptr wrote is left alone (`raptr update` still works, to
     // catch up).
-    if machine.is_none() && command != "update" {
+    // (`raptr uninstall` removes one from a newer Raptr too.)
+    if machine.is_none() && command != "update" && command != "uninstall" {
         raptr_core::storage::version::check(paths.root())?;
     }
 
@@ -209,6 +214,7 @@ fn main() -> Result<()> {
         "mcp" => std::process::exit(mcp::run(paths)),
         "proxy" => std::process::exit(commands::proxy::proxy(&paths, &args[1..])),
         "update" => return commands::update::update(&paths, &args[1..]),
+        "uninstall" => return commands::uninstall::uninstall(&paths, &args[1..], json_out),
         "machines" => return commands::machines::machines(&paths, &args[1..], json_out),
         "link" => return commands::link::link(&paths, &args[1..], json_out),
         "unlink" => return commands::link::unlink(&paths),

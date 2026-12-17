@@ -1,6 +1,7 @@
 # Quick checks of the repository itself, on every pull request and push to main:
 # - shellcheck on every shell script: the eggs' install scripts, the yolks, scripts/ and
-#   the site's install.sh;
+#   the site's install.sh, and install.sh --uninstall against a made-up home (dash, and
+#   BusyBox in a container);
 # - the site's game list (web/apps/site/src/data/library.json) matches eggs/;
 # - on pull requests, the two-week rule for new dependency versions in the lockfiles
 #   (scripts/check-lock-age.mjs; the `security-fix` label allows a younger one).
@@ -36,6 +37,12 @@ jobs:
             xargs -0 shellcheck -S warning
       - name: The site's install.sh (POSIX sh)
         run: shellcheck -s sh web/apps/site/public/install.sh
+      - name: install.sh --uninstall (dash, and BusyBox in a container)
+        run: |
+          sh scripts/test-install-sh.sh
+          docker run --rm -v "$PWD:/src:ro" \
+            alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab \
+            sh /src/scripts/test-install-sh.sh
 
   library:
     name: Site game list

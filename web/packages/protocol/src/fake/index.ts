@@ -3029,6 +3029,112 @@ export class FakeEngine implements Transport {
       return this.storageView();
     },
     storage_open: () => ({ opened: "Finder" }),
+    uninstall_plan: () => {
+      const running = [...this.servers.values()].filter(
+        (s) => s.state === "running" || s.state === "starting",
+      ).length;
+      const view = this.storageView();
+      const remove: Result<"uninstall_plan">["remove"] = [];
+      if (running)
+        remove.push({
+          kind: "servers",
+          what:
+            running === 1
+              ? "Stop the running server (it saves first)"
+              : `Stop the ${running} running servers (they save first)`,
+          path: null,
+          bytes: null,
+        });
+      if (this.link.state === "linked")
+        remove.push({
+          kind: "cloud",
+          what: `This machine's link to Raptr Cloud (${this.link.cloud_url ?? "https://cloud.raptr.dev"})`,
+          path: null,
+          bytes: null,
+        });
+      remove.push(
+        {
+          kind: "login_item",
+          what: "Opening at login",
+          path: "/Users/me/Library/LaunchAgents/Raptr.plist",
+          bytes: null,
+        },
+        ...Object.keys(this.aiSetUp).map((tool) => ({
+          kind: "ai_tool" as const,
+          what: `Raptr in ${tool === "claude-code" ? "Claude Code" : tool}`,
+          path: tool === "claude-code" ? "/Users/me/.claude.json" : null,
+          bytes: null,
+        })),
+        {
+          kind: "app_data",
+          what: "The app's window data and caches",
+          path: "/Users/me/Library/WebKit/dev.raptr.desktop",
+          bytes: null,
+        },
+      );
+      const data: Result<"uninstall_plan">["data"] = [
+        {
+          kind: "data_folder",
+          what: view.custom
+            ? "The data folder: settings, keys and logs"
+            : "The data folder: servers, backups, settings, keys and logs",
+          path: view.data_dir,
+          bytes: view.custom ? 52_428_800 : 5_421_137_920,
+        },
+      ];
+      if (view.custom)
+        data.push({
+          kind: "servers_folder",
+          what: "Servers, their backups and the trash",
+          path: view.servers_dir,
+          bytes: 5_368_709_120,
+        });
+      data.push({
+        kind: "containers",
+        what: "Raptr's containers: 1 container, 1 volume (database data), 1 network",
+        path: null,
+        bytes: null,
+      });
+      return {
+        remove,
+        data,
+        data_bytes: 5_421_137_920,
+        app: "Drag Raptr from Applications to the Trash.",
+      };
+    },
+    uninstall: ({ delete_data, confirm }) => {
+      this.needsConfirm(confirm, "This removes Raptr from this computer.");
+      for (const s of this.servers.values()) {
+        if (s.state === "running" || s.state === "starting") s.state = "stopped";
+      }
+      const steps: Result<"uninstall">["steps"] = [];
+      if (this.link.state === "linked") {
+        this.link = { ...this.link, state: "not_linked", machine_id: null, connection: null };
+        steps.push({ what: "Unlinked from Raptr Cloud", ok: true, error: null });
+      }
+      steps.push({ what: "Stopped opening at login", ok: true, error: null });
+      for (const tool of Object.keys(this.aiSetUp)) {
+        steps.push({
+          what: `Removed Raptr from ${tool === "claude-code" ? "Claude Code" : tool}`,
+          ok: true,
+          error: null,
+        });
+      }
+      this.aiSetUp = {};
+      const view = this.storageView();
+      if (delete_data)
+        steps.push({
+          what: "Deleted Raptr's containers: 1 container, 1 volume (database data), 1 network",
+          ok: true,
+          error: null,
+        });
+      return {
+        steps,
+        kept: delete_data ? [] : [view.data_dir, ...(view.custom ? [view.servers_dir] : [])],
+        notes: [],
+        app: "Drag Raptr from Applications to the Trash.",
+      };
+    },
     crash_dismiss: () => ({ message: "Dismissed." }),
     blueprint_servers: ({ repo }) => {
       if (repo.includes("missing"))
