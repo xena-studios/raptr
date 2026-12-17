@@ -33,7 +33,10 @@ function terminalTheme() {
 }
 
 /** Whether WebGL here runs on a GPU rather than in software (SwiftShader, llvmpipe and
- *  the like, or a context the browser itself calls slow). Asked once. */
+ *  the like, or a context the browser itself calls slow). Asked once. WebKit never names
+ *  the real renderer (it always says "Apple GPU"), which is only sure to be true on Apple's
+ *  own systems: WebKitGTK on Linux (the desktop app there) may well be drawing in
+ *  software, so it gets the DOM renderer. */
 let gpu: boolean | undefined;
 function hardwareWebgl(): boolean {
   if (gpu !== undefined) return gpu;
@@ -47,7 +50,10 @@ function hardwareWebgl(): boolean {
       const renderer = String(
         info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
       );
-      gpu = !/swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer);
+      const apple = /Mac|iPhone|iPad/.test(navigator.platform);
+      gpu =
+        !/swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer) &&
+        (renderer !== "Apple GPU" || apple);
       gl.getExtension("WEBGL_lose_context")?.loseContext();
     }
   } catch {
