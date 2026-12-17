@@ -61,28 +61,23 @@ jobs:
       - name: Unit tests (the fake engine, the client and the app's data layer)
         run: pnpm test
 
-  # The app's flows and accessibility checks (Playwright and axe, on the fake engine), one
-  # job per browser, in Playwright's own image: its browsers and their system libraries are
-  # already there, so nothing is installed. The image's version must match
-  # @playwright/test in web/apps/app/package.json; a step below fails when they differ.
+  # The app's flows and accessibility checks (Playwright and axe, on the fake engine), split
+  # across jobs: Chromium in one, WebKit (the slower) in two shards. Each installs only its
+  # own browser. The frame budget check runs once per browser, on its own, in shard 1.
   e2e:
-    name: App flows (${{ matrix.browser }})
+    name: App flows (${{ matrix.browser }} ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    container:
-      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
-      options: --ipc=host
     strategy:
       fail-fast: false
       matrix:
-        browser: [webkit, chromium]
+        include:
+          - { browser: webkit, shard: 1/2 }
+          - { browser: webkit, shard: 2/2 }
+          - { browser: chromium, shard: 1/1 }
     defaults:
       run:
-        shell: bash
         working-directory: web
-    env:
-      # Root in the container: the browsers want a home they own.
-      HOME: /root
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,16 +91,12 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - name: The image's Playwright is the app's
-        run: |
-          want=$(node -p 'require("./apps/app/package.json").devDependencies["@playwright/test"]')
-          have=$(pnpm --filter @raptr/app exec playwright --version | awk '{print $2}')
-          image=$(grep -oE 'mcr\.microsoft\.com/playwright:v[0-9.]+' ../.github/workflows/web.yml | head -n 1 | sed 's/.*:v//')
-          echo "app $want, installed $have, image $image"
-          [ "$want" = "$image" ] || { echo "::error::Update the Playwright image in web.yml to v$want (and its digest)."; exit 1; }
+      - name: ${{ matrix.browser }} and its system libraries
+        run: pnpm --filter @raptr/app exec playwright install --with-deps ${{ matrix.browser }}
       - name: App flows and accessibility
-        run: pnpm --filter @raptr/app exec playwright test --project=${{ matrix.browser }}
+        run: pnpm --filter @raptr/app exec playwright test --project=${{ matrix.browser }} --shard=${{ matrix.shard }}
       - name: Frame budget under a console flood (on its own, one test at a time)
+        if: startsWith(matrix.shard, '1/')
         run: pnpm --filter @raptr/app exec playwright test --project=perf-${{ matrix.browser }} --no-deps --workers=1
 
   build:
