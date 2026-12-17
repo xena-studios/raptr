@@ -121,7 +121,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
         </tr>
         <tr>
           <td><strong>Add-on and mod sites</strong>: Modrinth, Hangar, Thunderstore, uMod</td>
-          <td>When you search for, install or update add-ons, mods or modpacks, or a blueprint names them</td>
+          <td>When you search for, install or update add-ons, mods or modpacks (including making a server from one), or a blueprint names them</td>
           <td>What you search for, and which add-ons and versions are asked for</td>
         </tr>
         <tr>
@@ -158,8 +158,14 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
         </tr>
         <tr>
           <td><strong>mclo.gs</strong></td>
-          <td>Only when you choose to share a server's log</td>
-          <td>The end of the server's log, which becomes readable by anyone with the link</td>
+          <td>
+            Only when you share a server's log: Raptr shows you the text first, and sends it when you click “Upload to
+            mclo.gs”
+          </td>
+          <td>
+            The log text you chose to share (the last 200, 1,000 or 5,000 lines), with passwords, tokens, players' IP
+            addresses and your home folder hidden. It's public to anyone with the link.
+          </td>
         </tr>
         <tr>
           <td><strong>playit.gg</strong></td>

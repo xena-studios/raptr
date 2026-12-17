@@ -40,12 +40,13 @@ audit's first round of fixes (Phase 1) is in:
 - **The desktop app** (Tauri 2 and React) around the engine, through the design pass:
   every screen below, the tray or menu bar, notifications, signed updates.
 - **The engine and the `raptr` command:** `serve`, `proxy`, `link`, `update`, the control
-  commands, and `mcp` with **175 tools in groups** (a core set of 34 on by default;
+  commands, and `mcp` with **182 tools in groups** (a core set of 36 on by default;
   `games`, `databases`, `blueprints`, `network` and `advanced` opt in with `--tools` or
-  the app's AI tools settings). 216 protocol methods, each with a permission.
+  the app's AI tools settings). 226 protocol methods, each with a permission.
 - **The library:** 352 games and apps from eggs, their yolks, six presets.
-- **Running servers:** the crash explainer and "Ask AI", safe updates, players and
-  worlds, the memory guide, imports, keep-awake and auto-stop, backups with destinations
+- **Running servers:** the crash explainer, "Ask AI" and Share log (mclo.gs), safe
+  updates, players and worlds, the memory guide, imports, modpacks from Modrinth or a
+  `.mrpack`, Export server, keep-awake and auto-stop, backups with destinations
   (folders and S3-compatible storage) and real schedules, playit.gg, databases (MariaDB,
   MySQL, PostgreSQL, Valkey, MongoDB), blueprints.
 - **The data folder** has a version and migrations from 0.1 on, and Settings → Storage
@@ -54,6 +55,8 @@ audit's first round of fixes (Phase 1) is in:
   (accounts by email with GitHub, Google and Discord, passkeys and authenticator apps,
   the web and phone app, end-to-end encrypted sessions); teams with roles, per-server
   grants, invites, protected servers, the audit log, service accounts and API tokens.
+- **Removing it:** `raptr uninstall`, `install.sh --uninstall` and Settings → About →
+  "Remove Raptr from this computer…" (#155).
 - **Around it:** raptr.dev with the docs and the legal pages, fuzz targets, cargo-deny,
   CI, and a release workflow that signs, checks and drafts releases.
 
@@ -150,8 +153,7 @@ Before the protocol, because its types (server types, "run in", create) depend o
       crash diagnosis with fix buttons and "Ask AI"), **Console** (xterm.js, history,
       command input), **Network** (LAN, UPnP, playit.gg), **Players and worlds**,
       **Files** (tree, list, Monaco editor, upload, trash), **Backups** (browser,
-      restore), **Schedules** (editor), **Add-ons** (Modrinth; modpacks from the
-      `raptr` command), **Activity**,
+      restore), **Schedules** (editor), **Add-ons** (Modrinth; modpacks from New server, #154), **Activity**,
       **Settings** (server and Minecraft settings, auto-stop, memory).
 - [x] **App settings**: general, your tools (editors, terminals, "Open in…"), AI tools
       (Claude Code, Codex, Gemini CLI, Cursor, VS Code, Zed, Windsurf, T3 Code; which

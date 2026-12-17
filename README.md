@@ -28,7 +28,8 @@ Fast, light and open source.
   too.
 - **Start right:** presets ("Survival with friends", "Modded: Fabric + performance",
   "Creative build server"), a memory guide that suggests how much RAM to give, and
-  importing an existing server folder or a Pterodactyl backup.
+  importing an existing server folder or a Pterodactyl backup, or a Modrinth modpack
+  (search or a `.mrpack` file). Export server packs one back up as a zip.
 - **Run it well:** a live console, players and worlds (whitelist, ops, bans, upload,
   switch, reset), a file manager with trash, Modrinth add-ons and modpacks, incremental
   backups (also copied to a folder or S3-compatible storage, optionally encrypted) and
@@ -38,12 +39,13 @@ Fast, light and open source.
   (blueprints).
 - **When it breaks:** the crash explainer says what happened in plain words with a
   one-press fix, and **Ask AI** opens your assistant (Claude Code, Codex or Gemini CLI)
-  in the server's folder with the crash in its prompt. Safe updates back up, update, and
+  in the server's folder with the crash in its prompt. **Share log** puts the log on
+  mclo.gs, with passwords and IP addresses hidden, when you want help. Safe updates back up, update, and
   roll back by themselves if the server doesn't come up.
 - **Share it:** your LAN address, UPnP, or one toggle for a public address via playit.gg.
 - **Let AI help:** `raptr mcp` gives Claude Code, Codex, Gemini CLI, Cursor, VS Code,
   Windsurf and Zed tools to create, run, update and fix your servers, and manage their
-  players and worlds: 175 tools in groups, with a small core set on by default.
+  players and worlds: 182 tools in groups, with a small core set on by default.
   Settings → AI tools sets it up.
 - **Other machines and teams:** add a machine over SSH with nothing hosted, or link it to
   Raptr Cloud (optional and free) to reach it from the web and your phone, end-to-end

@@ -23,10 +23,12 @@ notes](docs/releases/v0.1.0.md).
   natively; the rest in a container (Docker, Podman, OrbStack, Colima, Rancher Desktop).
 - **Presets:** Survival with friends (asks who can join), Modded: Fabric + performance,
   Creative build server, Valheim, Palworld and Terraria setups. Memory guide; imports of
-  a server folder or a backup.
-- **Running servers:** crash explainer with one-press fixes and Ask AI; safe updates
-  with automatic rollback; players, whitelists, ops, bans and worlds; Modrinth add-ons;
-  modpacks (`.mrpack`, from the `raptr` command); Thunderstore, uMod and Steam Workshop
+  a server folder or a backup; a Modrinth modpack from New server (search Modrinth, or a
+  `.mrpack` file); Export server to a zip that imports again.
+- **Running servers:** crash explainer with one-press fixes and Ask AI; Share log to
+  mclo.gs (the last 200, 1,000 or 5,000 lines, previewed, secrets and IPs hidden); safe
+  updates with automatic rollback; players, whitelists, ops, bans and worlds; Modrinth
+  add-ons; Thunderstore, uMod and Steam Workshop
   mods; activity log; webhook alerts.
 - **Backups:** incremental and deduplicated, with restore; scheduled every N hours;
   copies at destinations (a folder, or S3-compatible storage, optionally encrypted);
@@ -48,7 +50,7 @@ notes](docs/releases/v0.1.0.md).
 - **Teams:** organisations with Owner, Admin, Operator, Viewer and Guest roles,
   per-server and per-group grants, invites by link or email, protected servers, an
   audit log with CSV export, machine transfers, service accounts and API tokens.
-- **AI tools:** `raptr mcp` with 175 tools in groups (a core set by default,
+- **AI tools:** `raptr mcp` with 182 tools in groups (a core set by default,
   `--tools` for more), set up from Settings → AI tools for Claude Code, Codex, Gemini
   CLI, Cursor, VS Code, Windsurf, Zed and T3 Code; Ask AI; editor and terminal choice.
 - **`raptr` command:** `serve`, `mcp`, `proxy`, `link`, `update` and commands for
@@ -56,7 +58,10 @@ notes](docs/releases/v0.1.0.md).
 - **Data folder:** versioned with migrations; Settings → Storage moves servers, backups
   and the trash elsewhere.
 - **Updates:** signed, stable and beta channels; crash reports kept locally.
-- **Quality:** a typed protocol (216 methods with permissions) shared by the app, CLI and
+- **Uninstall:** Settings → About → "Remove Raptr from this computer…", `raptr
+  uninstall` and `install.sh --uninstall` remove the command, the service, login items,
+  AI tool entries and the Cloud link; data and containers only if asked.
+- **Quality:** a typed protocol (226 methods with permissions) shared by the app, CLI and
   AI tools; Playwright and axe on the fake engine; contract tests; fuzzing; measured
   [performance budgets](docs/PERFORMANCE.md).
 
