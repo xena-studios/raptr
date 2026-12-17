@@ -1,4 +1,4 @@
-//! Raptr's game relay (release 3): gives servers public addresses like
+//! Raptr's game relay (planned for after 1.0): gives servers public addresses like
 //! `name.raptr.games` without opening router ports, as playit.gg does today.
 //!
 //! The plan ([decision 0002](../../docs/decisions/0002-link-and-tunnel.md)): tokio, quinn
@@ -12,7 +12,7 @@
 
 fn main() {
     println!(
-        "raptr-relay {}: the game relay arrives in Raptr 3 (see docs/ROADMAP.md).",
+        "raptr-relay {}: the game relay is planned for after Raptr 1.0 (see docs/ROADMAP.md).",
         env!("CARGO_PKG_VERSION")
     );
 }
