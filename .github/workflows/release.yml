@@ -143,8 +143,8 @@ jobs:
         include:
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-musl, asset: raptr-cli-linux-x64.tar.gz }
           - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-musl, asset: raptr-cli-linux-arm64.tar.gz }
-          - { os: macos-14, target: aarch64-apple-darwin, asset: raptr-cli-macos-arm64.tar.gz }
-          - { os: macos-14, target: x86_64-apple-darwin, asset: raptr-cli-macos-x64.tar.gz }
+          - { os: macos-26, target: aarch64-apple-darwin, asset: raptr-cli-macos-arm64.tar.gz }
+          - { os: macos-26, target: x86_64-apple-darwin, asset: raptr-cli-macos-x64.tar.gz }
     env:
       TARGET: ${{ matrix.target }}
       ASSET: ${{ matrix.asset }}
@@ -274,7 +274,9 @@ jobs:
               bundle.windows = {
                 signCommand: { cmd: "pwsh", args: ["-NoProfile", "-File", process.env.SIGN_SCRIPT, "%1"] },
               };
-            require("node:fs").writeFileSync(process.argv[1], JSON.stringify({ bundle }, null, 2));
+            // Tauri checks the .sig files it makes against this key.
+            const plugins = { updater: { pubkey: process.env.RAPTR_UPDATER_PUBKEY } };
+            require("node:fs").writeFileSync(process.argv[1], JSON.stringify({ bundle, plugins }, null, 2));
           ' "$config"
           cat "$config"
           echo "TAURI_RELEASE_CONFIG=$config" >> "$GITHUB_ENV"
