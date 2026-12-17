@@ -1546,6 +1546,355 @@
         "type": "object"
       }
     },
+    "modpacks_search": {
+      "description": "Search Modrinth for Minecraft modpacks that run on Fabric, Forge or NeoForge (Quilt packs aren't supported). Then modpack_versions for a pack's versions.",
+      "readOnly": true,
+      "destructive": false,
+      "permission": "status",
+      "localOnly": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "description": "Words to search for; empty lists the most downloaded.",
+            "type": "string",
+            "default": ""
+          },
+          "sort": {
+            "description": "The order: relevance (default), downloads or newest.",
+            "anyOf": [
+              {
+                "description": "How modpack search results are ordered.",
+                "oneOf": [
+                  {
+                    "description": "Best match first (most downloaded when there are no words).",
+                    "type": "string",
+                    "const": "relevance"
+                  },
+                  {
+                    "description": "Most downloaded first.",
+                    "type": "string",
+                    "const": "downloads"
+                  },
+                  {
+                    "description": "Newest first.",
+                    "type": "string",
+                    "const": "newest"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "items": {
+          "description": "A modpack on Modrinth that runs on a loader Raptr supports.",
+          "type": "object",
+          "properties": {
+            "project_id": {
+              "description": "Pass it to modpack_versions.",
+              "type": "string"
+            },
+            "slug": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "author": {
+              "type": "string"
+            },
+            "downloads": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "icon_url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "loaders": {
+              "description": "The loaders it uses that Raptr runs: Fabric, Forge, NeoForge.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "project_id",
+            "slug",
+            "title",
+            "description",
+            "author",
+            "downloads",
+            "icon_url",
+            "loaders"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "modpack_versions": {
+      "description": "A modpack's versions that Raptr can run, newest first, with the Minecraft versions and loaders each is for. Then modpack_plan or modpack_create with a version's id.",
+      "readOnly": true,
+      "destructive": false,
+      "permission": "status",
+      "localOnly": false,
+      "params": {
+        "required": [
+          "project"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "project": {
+            "description": "The modpack's project_id, from modpacks_search.",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "items": {
+          "description": "One version of a modpack.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "description": "Pass it to modpack_plan and modpack_create.",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "version_number": {
+              "description": "The pack's own number, like \"1.4.2\".",
+              "type": "string"
+            },
+            "game_versions": {
+              "description": "The Minecraft versions it's for.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "loaders": {
+              "description": "The loaders it uses that Raptr runs: Fabric, Forge, NeoForge.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "version_type": {
+              "description": "release, beta or alpha.",
+              "type": "string"
+            },
+            "date_published": {
+              "description": "When it was published (RFC 3339).",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "version_number",
+            "game_versions",
+            "loaders",
+            "version_type",
+            "date_published"
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "modpack_plan": {
+      "description": "What making a server from a modpack version (or a .mrpack file) takes, before anything is made: its loader and version, Minecraft version, suggested memory, and how many files the server downloads. Downloads the pack into Raptr's cache.",
+      "readOnly": true,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": false,
+      "params": {
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "description": "A version's id, from modpack_versions. Or pass path.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "path": {
+            "description": "A .mrpack file on the machine (through Raptr Cloud: one uploaded with\nstaging_upload_begin). Or pass version.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "result": {
+        "required": [
+          "title",
+          "version_number",
+          "loader",
+          "loader_version",
+          "minecraft",
+          "memory",
+          "server_files",
+          "client_only"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "version_number": {
+            "description": "The pack's own number, like \"1.4.2\" (empty if it has none).",
+            "type": "string"
+          },
+          "loader": {
+            "description": "Fabric, Forge or NeoForge.",
+            "type": "string"
+          },
+          "loader_version": {
+            "type": "string"
+          },
+          "minecraft": {
+            "description": "The Minecraft version it runs.",
+            "type": "string"
+          },
+          "memory": {
+            "description": "Memory suggested, in MB.",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "server_files": {
+            "description": "Files the server downloads.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "client_only": {
+            "description": "Files only players need, which are left out.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "description": "What making a server from a modpack takes.",
+        "type": "object"
+      }
+    },
+    "modpack_create": {
+      "description": "Make a Minecraft server from a Modrinth modpack version (or a .mrpack file): the right loader, every server-side mod and the pack's settings. Returns its id at once; it installs in the background (console_tail shows the files arriving). Poll server_status until it's \"stopped\" or \"install_failed\". Show the user the Minecraft EULA and only pass accept_eula when they agree. With path, a pack file can carry mods of its own: ask the user first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": false,
+      "params": {
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "A name for the server.",
+            "type": "string"
+          },
+          "version": {
+            "description": "A version's id, from modpack_versions. Or pass path.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "path": {
+            "description": "A .mrpack file on the machine (through Raptr Cloud: one uploaded with\nstaging_upload_begin). Or pass version.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "memory": {
+            "description": "Memory in MB; the plan's suggestion if left out.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "accept_eula": {
+            "description": "The user read and accepted the Minecraft EULA (https://aka.ms/MinecraftEULA).",
+            "type": "boolean",
+            "default": false
+          },
+          "confirm": {
+            "description": "Needed with path when an AI tool calls this: a pack file can carry mods of its\nown, which run on the machine. Ask the user first.",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "id",
+          "version",
+          "state",
+          "next"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "state": {
+            "description": "A server's state.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "installing",
+                  "install_failed",
+                  "starting",
+                  "running",
+                  "stopping",
+                  "crashed"
+                ]
+              },
+              {
+                "description": "Installed and not running.",
+                "type": "string",
+                "const": "stopped"
+              }
+            ]
+          },
+          "next": {
+            "description": "What to do next.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
     "egg_import": {
       "description": "Import an egg so servers can be made from it: a Pterodactyl or Pelican egg (PTDL_v1/PTDL_v2, JSON or YAML) or a Raptr egg folder, from a path on this computer or an https URL. Returns its egg id for create_server and anything that couldn't be translated. An egg can run commands on this computer: ask the user first and pass confirm.",
       "readOnly": false,
@@ -13097,6 +13446,114 @@
         "type": "object"
       }
     },
+    "server_export": {
+      "description": "Save a whole server, settings and all, as one .zip that import_server takes on another computer (Export server). Runs in the background: follow its job with transfers_list (done and total in bytes); once done, its path says where the .zip is. A running Minecraft server keeps running with saving paused while it's copied; any other must be stopped first. Caches Minecraft rebuilds by itself are left out.",
+      "readOnly": false,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Where to save the .zip on the machine (an AI tool: always pass it). Leave it out\nto keep it in Raptr's staging folder for a day and download it with\nexport_download (the app does, for a machine elsewhere).",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "description": "Follow it with transfers_list; stop it with transfer_cancel.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "type": "object"
+      }
+    },
+    "export_download": {
+      "description": "Read part of a finished export kept in Raptr's staging folder (server_export without a path), up to 1 MiB as base64, to download it in pieces. Exports are kept for a day.",
+      "readOnly": true,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": false,
+      "params": {
+        "required": [
+          "id",
+          "export"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "export": {
+            "description": "The finished export's path, from transfers_list.",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Where to start reading, in bytes (default 0).",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "default": 0
+          },
+          "length": {
+            "description": "How many bytes to read (default and most: 1 MiB).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "data",
+          "size",
+          "eof"
+        ],
+        "properties": {
+          "data": {
+            "description": "The bytes read, base64.",
+            "type": "string"
+          },
+          "size": {
+            "description": "The whole file's size in bytes.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "eof": {
+            "description": "Whether this chunk reaches the end of the file.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
     "files_pull": {
       "description": "Start downloading a file from a public http(s) address into a server's folder (up to 10 GB). Returns a job: follow it with transfers_list. A plugin or mod runs on this computer: ask the user first and pass confirm.",
       "readOnly": false,
@@ -13155,7 +13612,7 @@
       }
     },
     "transfers_list": {
-      "description": "A server's downloads and SFTP imports, newest first: how far each has got, and how it ended (finished ones stay listed for 10 minutes).",
+      "description": "A server's downloads, SFTP imports and exports, newest first: how far each has got, and how it ended (finished ones stay listed for 10 minutes).",
       "readOnly": true,
       "destructive": false,
       "permission": "files.read",
@@ -13199,6 +13656,11 @@
                   "description": "An import from another computer over SFTP.",
                   "type": "string",
                   "const": "sftp"
+                },
+                {
+                  "description": "The whole server packed into a `.zip` (\"Export server\"): `label` is the file's\nname, and `path` once done says where it went (or, for a download, what to pass\nexport_download).",
+                  "type": "string",
+                  "const": "export"
                 }
               ]
             },
@@ -13294,7 +13756,7 @@
       }
     },
     "transfer_cancel": {
-      "description": "Stop a running download or SFTP import. What it had copied of the file in progress is removed.",
+      "description": "Stop a running download, SFTP import or export. What it had copied of the file in progress is removed.",
       "readOnly": false,
       "destructive": false,
       "permission": "files.write",
@@ -16412,6 +16874,113 @@
           "truncated": {
             "description": "Older entries were left out to keep it under 600 KiB.",
             "type": "boolean"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "share_log_preview": {
+      "description": "The end of a server's log as share_log would upload it to mclo.gs (the last lines of logs/latest.log, or of the console for games without one), with passwords, tokens, IP addresses and the home folder hidden. Nothing is sent. Show the user the text before sharing it.",
+      "readOnly": true,
+      "destructive": false,
+      "permission": "console.read",
+      "localOnly": false,
+      "params": {
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "lines": {
+            "description": "How many of the last lines to share (default 1000, at most 5000).",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "default": null
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "preview",
+          "text",
+          "lines",
+          "source",
+          "cut"
+        ],
+        "properties": {
+          "preview": {
+            "description": "Pass it to share_log, within 30 minutes.",
+            "type": "string"
+          },
+          "text": {
+            "description": "Exactly what would be uploaded, with passwords, tokens, IP addresses and the home\nfolder hidden. Show it to the user.",
+            "type": "string"
+          },
+          "lines": {
+            "description": "How many lines it has.",
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "source": {
+            "description": "logs/latest.log, or console for a game that writes no log file.",
+            "type": "string"
+          },
+          "cut": {
+            "description": "Earlier lines were left out.",
+            "type": "boolean"
+          }
+        },
+        "description": "A log ready to share on mclo.gs. Nothing has been sent yet.",
+        "type": "object"
+      }
+    },
+    "share_log": {
+      "description": "Upload a log share_log_preview showed to mclo.gs, exactly as shown, and return its link to paste where someone's helping. Anyone with the link can read it: show the user the preview, ask first and pass confirm.",
+      "readOnly": false,
+      "destructive": false,
+      "permission": "console.read",
+      "localOnly": false,
+      "params": {
+        "required": [
+          "id",
+          "preview"
+        ],
+        "additionalProperties": false,
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "The server's id, from list_servers.",
+            "type": "string"
+          },
+          "preview": {
+            "description": "The preview's id, from share_log_preview.",
+            "type": "string"
+          },
+          "confirm": {
+            "description": "Must be true when an AI tool calls this: show the user the preview's text and\nask first (anyone with the link can read it).",
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "description": "The log on mclo.gs, for anyone with the link.",
+            "type": "string"
           }
         },
         "type": "object"

@@ -2,9 +2,20 @@
 // machine, a CA certificate): the desktop app asks where and writes it; a browser
 // downloads it.
 import { inDesktop } from "./raptr";
+import { fromBase64 } from "./transfer";
+
+/** Where to save `name` on this computer, from the desktop app's save dialog: the path,
+ *  or null if the person cancelled (or there's no desktop app). For an engine on this
+ *  computer, which can write there itself. */
+export async function pickSavePath(name: string): Promise<string | null> {
+  if (!inDesktop) return null;
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string | null>("download_pick", { name });
+}
 
 /** Where to save `name`, then a writer for its pieces (base64) and a finish; null if
- *  the person cancelled. */
+ *  the person cancelled. In a browser the pieces are kept as bytes (not text) until
+ *  they're whole, then handed to the browser's own download. */
 export async function saveAs(name: string): Promise<{
   write: (data: string, offset: number) => Promise<void>;
   finish: () => string | null;
@@ -18,14 +29,14 @@ export async function saveAs(name: string): Promise<{
       finish: () => to,
     };
   }
-  const parts: string[] = [];
+  const parts: Uint8Array[] = [];
   return {
     write: async (data) => {
-      parts.push(data);
+      parts.push(fromBase64(data));
     },
     finish: () => {
-      const bytes = parts.map((p) => Uint8Array.from(atob(p), (c) => c.charCodeAt(0)));
-      const url = URL.createObjectURL(new Blob(bytes as BlobPart[]));
+      const url = URL.createObjectURL(new Blob(parts as BlobPart[]));
+      parts.length = 0;
       const a = document.createElement("a");
       a.href = url;
       a.download = name;

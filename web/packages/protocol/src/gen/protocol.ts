@@ -697,6 +697,165 @@ export interface ImportServerResult {
   next: string;
 }
 
+/** Search Modrinth for Minecraft modpacks that run on Fabric, Forge or NeoForge (Quilt packs aren't supported). Then modpack_versions for a pack's versions. */
+export interface ModpacksSearchParams {
+  /**
+   * Words to search for; empty lists the most downloaded.
+   */
+  query?: string;
+  /**
+   * The order: relevance (default), downloads or newest.
+   */
+  sort?: ("relevance" | "downloads" | "newest") | null;
+}
+
+/**
+ * Items: A modpack on Modrinth that runs on a loader Raptr supports.
+ */
+export type ModpacksSearchResult = {
+  /**
+   * Pass it to modpack_versions.
+   */
+  project_id: string;
+  slug: string;
+  title: string;
+  description: string;
+  author: string;
+  downloads: number;
+  icon_url: string | null;
+  /**
+   * The loaders it uses that Raptr runs: Fabric, Forge, NeoForge.
+   */
+  loaders: string[];
+}[];
+
+/** A modpack's versions that Raptr can run, newest first, with the Minecraft versions and loaders each is for. Then modpack_plan or modpack_create with a version's id. */
+export interface ModpackVersionsParams {
+  /**
+   * The modpack's project_id, from modpacks_search.
+   */
+  project: string;
+}
+
+/**
+ * Items: One version of a modpack.
+ */
+export type ModpackVersionsResult = {
+  /**
+   * Pass it to modpack_plan and modpack_create.
+   */
+  id: string;
+  name: string;
+  /**
+   * The pack's own number, like "1.4.2".
+   */
+  version_number: string;
+  /**
+   * The Minecraft versions it's for.
+   */
+  game_versions: string[];
+  /**
+   * The loaders it uses that Raptr runs: Fabric, Forge, NeoForge.
+   */
+  loaders: string[];
+  /**
+   * release, beta or alpha.
+   */
+  version_type: string;
+  /**
+   * When it was published (RFC 3339).
+   */
+  date_published: string;
+}[];
+
+/** What making a server from a modpack version (or a .mrpack file) takes, before anything is made: its loader and version, Minecraft version, suggested memory, and how many files the server downloads. Downloads the pack into Raptr's cache. */
+export interface ModpackPlanParams {
+  /**
+   * A version's id, from modpack_versions. Or pass path.
+   */
+  version?: string | null;
+  /**
+   * A .mrpack file on the machine (through Raptr Cloud: one uploaded with
+   * staging_upload_begin). Or pass version.
+   */
+  path?: string | null;
+}
+
+/**
+ * What making a server from a modpack takes.
+ */
+export interface ModpackPlanResult {
+  title: string;
+  /**
+   * The pack's own number, like "1.4.2" (empty if it has none).
+   */
+  version_number: string;
+  /**
+   * Fabric, Forge or NeoForge.
+   */
+  loader: string;
+  loader_version: string;
+  /**
+   * The Minecraft version it runs.
+   */
+  minecraft: string;
+  /**
+   * Memory suggested, in MB.
+   */
+  memory: number;
+  /**
+   * Files the server downloads.
+   */
+  server_files: number;
+  /**
+   * Files only players need, which are left out.
+   */
+  client_only: number;
+}
+
+/** Make a Minecraft server from a Modrinth modpack version (or a .mrpack file): the right loader, every server-side mod and the pack's settings. Returns its id at once; it installs in the background (console_tail shows the files arriving). Poll server_status until it's "stopped" or "install_failed". Show the user the Minecraft EULA and only pass accept_eula when they agree. With path, a pack file can carry mods of its own: ask the user first and pass confirm. */
+export interface ModpackCreateParams {
+  /**
+   * A name for the server.
+   */
+  name: string;
+  /**
+   * A version's id, from modpack_versions. Or pass path.
+   */
+  version?: string | null;
+  /**
+   * A .mrpack file on the machine (through Raptr Cloud: one uploaded with
+   * staging_upload_begin). Or pass version.
+   */
+  path?: string | null;
+  /**
+   * Memory in MB; the plan's suggestion if left out.
+   */
+  memory?: number | null;
+  /**
+   * The user read and accepted the Minecraft EULA (https://aka.ms/MinecraftEULA).
+   */
+  accept_eula?: boolean;
+  /**
+   * Needed with path when an AI tool calls this: a pack file can carry mods of its
+   * own, which run on the machine. Ask the user first.
+   */
+  confirm?: boolean;
+}
+
+export interface ModpackCreateResult {
+  id: string;
+  version: string;
+  /**
+   * A server's state.
+   */
+  state: ("installing" | "install_failed" | "starting" | "running" | "stopping" | "crashed") | "stopped";
+  /**
+   * What to do next.
+   */
+  next: string;
+}
+
 /** Import an egg so servers can be made from it: a Pterodactyl or Pelican egg (PTDL_v1/PTDL_v2, JSON or YAML) or a Raptr egg folder, from a path on this computer or an https URL. Returns its egg id for create_server and anything that couldn't be translated. An egg can run commands on this computer: ask the user first and pass confirm. */
 export interface EggImportParams {
   /**
@@ -6050,6 +6209,62 @@ export interface FilesExportResult {
   paths: string[];
 }
 
+/** Save a whole server, settings and all, as one .zip that import_server takes on another computer (Export server). Runs in the background: follow its job with transfers_list (done and total in bytes); once done, its path says where the .zip is. A running Minecraft server keeps running with saving paused while it's copied; any other must be stopped first. Caches Minecraft rebuilds by itself are left out. */
+export interface ServerExportParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * Where to save the .zip on the machine (an AI tool: always pass it). Leave it out
+   * to keep it in Raptr's staging folder for a day and download it with
+   * export_download (the app does, for a machine elsewhere).
+   */
+  path?: string | null;
+}
+
+export interface ServerExportResult {
+  /**
+   * Follow it with transfers_list; stop it with transfer_cancel.
+   */
+  job: number;
+}
+
+/** Read part of a finished export kept in Raptr's staging folder (server_export without a path), up to 1 MiB as base64, to download it in pieces. Exports are kept for a day. */
+export interface ExportDownloadParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The finished export's path, from transfers_list.
+   */
+  export: string;
+  /**
+   * Where to start reading, in bytes (default 0).
+   */
+  offset?: number;
+  /**
+   * How many bytes to read (default and most: 1 MiB).
+   */
+  length?: number | null;
+}
+
+export interface ExportDownloadResult {
+  /**
+   * The bytes read, base64.
+   */
+  data: string;
+  /**
+   * The whole file's size in bytes.
+   */
+  size: number;
+  /**
+   * Whether this chunk reaches the end of the file.
+   */
+  eof: boolean;
+}
+
 /** Start downloading a file from a public http(s) address into a server's folder (up to 10 GB). Returns a job: follow it with transfers_list. A plugin or mod runs on this computer: ask the user first and pass confirm. */
 export interface FilesPullParams {
   /**
@@ -6081,7 +6296,7 @@ export interface FilesPullResult {
   job: number;
 }
 
-/** A server's downloads and SFTP imports, newest first: how far each has got, and how it ended (finished ones stay listed for 10 minutes). */
+/** A server's downloads, SFTP imports and exports, newest first: how far each has got, and how it ended (finished ones stay listed for 10 minutes). */
 export interface TransfersListParams {
   /**
    * The server's id, from list_servers.
@@ -6101,7 +6316,7 @@ export type TransfersListResult = {
    * The server it copies into.
    */
   id: string;
-  kind: "link" | "sftp";
+  kind: "link" | "sftp" | "export";
   /**
    * Where it comes from: the address, or user@host:path.
    */
@@ -6141,7 +6356,7 @@ export type TransfersListResult = {
   skipped: number | null;
 }[];
 
-/** Stop a running download or SFTP import. What it had copied of the file in progress is removed. */
+/** Stop a running download, SFTP import or export. What it had copied of the file in progress is removed. */
 export interface TransferCancelParams {
   /**
    * The server's id, from list_servers.
@@ -7300,6 +7515,69 @@ export interface ActivityExportResult {
    * Older entries were left out to keep it under 600 KiB.
    */
   truncated: boolean;
+}
+
+/** The end of a server's log as share_log would upload it to mclo.gs (the last lines of logs/latest.log, or of the console for games without one), with passwords, tokens, IP addresses and the home folder hidden. Nothing is sent. Show the user the text before sharing it. */
+export interface ShareLogPreviewParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * How many of the last lines to share (default 1000, at most 5000).
+   */
+  lines?: number | null;
+}
+
+/**
+ * A log ready to share on mclo.gs. Nothing has been sent yet.
+ */
+export interface ShareLogPreviewResult {
+  /**
+   * Pass it to share_log, within 30 minutes.
+   */
+  preview: string;
+  /**
+   * Exactly what would be uploaded, with passwords, tokens, IP addresses and the home
+   * folder hidden. Show it to the user.
+   */
+  text: string;
+  /**
+   * How many lines it has.
+   */
+  lines: number;
+  /**
+   * logs/latest.log, or console for a game that writes no log file.
+   */
+  source: string;
+  /**
+   * Earlier lines were left out.
+   */
+  cut: boolean;
+}
+
+/** Upload a log share_log_preview showed to mclo.gs, exactly as shown, and return its link to paste where someone's helping. Anyone with the link can read it: show the user the preview, ask first and pass confirm. */
+export interface ShareLogParams {
+  /**
+   * The server's id, from list_servers.
+   */
+  id: string;
+  /**
+   * The preview's id, from share_log_preview.
+   */
+  preview: string;
+  /**
+   * Must be true when an AI tool calls this: show the user the preview's text and
+   * ask first (anyone with the link can read it).
+   */
+  confirm?: boolean;
+}
+
+export interface ShareLogResult {
+  /**
+   * The log on mclo.gs, for anyone with the link.
+   */
+  url: string;
 }
 
 /** Apply the fix server_status's diagnosis suggests (more memory, another Java version, a free port, an add-on…). Start the server afterwards. */
@@ -10325,6 +10603,10 @@ export interface Methods {
   versions: { params: VersionsParams; result: VersionsResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
   create_server: { params: CreateServerParams; result: CreateServerResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
   import_server: { params: ImportServerParams; result: ImportServerResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  modpacks_search: { params: ModpacksSearchParams; result: ModpacksSearchResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  modpack_versions: { params: ModpackVersionsParams; result: ModpackVersionsResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  modpack_plan: { params: ModpackPlanParams; result: ModpackPlanResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
+  modpack_create: { params: ModpackCreateParams; result: ModpackCreateResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
   egg_import: { params: EggImportParams; result: EggImportResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
   egg_export: { params: EggExportParams; result: EggExportResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
   delete_server: { params: DeleteServerParams; result: DeleteServerResult; readOnly: false; destructive: true; permission: "delete"; localOnly: false };
@@ -10450,6 +10732,8 @@ export interface Methods {
   file_extract: { params: FileExtractParams; result: FileExtractResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
   files_import: { params: FilesImportParams; result: FilesImportResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
   files_export: { params: FilesExportParams; result: FilesExportResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
+  server_export: { params: ServerExportParams; result: ServerExportResult; readOnly: false; destructive: false; permission: "admin"; localOnly: false };
+  export_download: { params: ExportDownloadParams; result: ExportDownloadResult; readOnly: true; destructive: false; permission: "admin"; localOnly: false };
   files_pull: { params: FilesPullParams; result: FilesPullResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
   transfers_list: { params: TransfersListParams; result: TransfersListResult; readOnly: true; destructive: false; permission: "files.read"; localOnly: false };
   transfer_cancel: { params: TransferCancelParams; result: TransferCancelResult; readOnly: false; destructive: false; permission: "files.write"; localOnly: false };
@@ -10473,6 +10757,8 @@ export interface Methods {
   schedule_run: { params: ScheduleRunParams; result: ScheduleRunResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
   activity_list: { params: ActivityListParams; result: ActivityListResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
   activity_export: { params: ActivityExportParams; result: ActivityExportResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
+  share_log_preview: { params: ShareLogPreviewParams; result: ShareLogPreviewResult; readOnly: true; destructive: false; permission: "console.read"; localOnly: false };
+  share_log: { params: ShareLogParams; result: ShareLogResult; readOnly: false; destructive: false; permission: "console.read"; localOnly: false };
   apply_fix: { params: ApplyFixParams; result: ApplyFixResult; readOnly: false; destructive: false; permission: "settings"; localOnly: false };
   ask_ai: { params: AskAiParams; result: AskAiResult; readOnly: false; destructive: false; permission: "admin"; localOnly: true };
   network_info: { params: NetworkInfoParams; result: NetworkInfoResult; readOnly: true; destructive: false; permission: "status"; localOnly: false };
@@ -10539,13 +10825,13 @@ export interface Methods {
 
 export type MethodName = keyof Methods;
 
-export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_reach","db_host_reach_set","db_host_ca","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","database_tables","database_table","database_rows","database_row_save","database_row_delete","database_query","database_queries","database_query_kill","database_keys","database_key","database_key_set","database_key_delete","database_documents","database_document_save","database_document_delete","database_find","database_reader","database_reader_add","database_reader_password","database_reader_rotate","database_reader_remove","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","storage_get","storage_move","storage_open","uninstall_plan","uninstall","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","unsubscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","activity_export","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings","blueprint_trust","file_upload_begin","staging_upload_begin","file_upload_chunk","file_upload_end","file_upload_abort","file_download","machines_list","machine_add","machine_rename","machine_remove","machine_install","machine_start","machine_update","link_status","link_start","link_confirm","link_cancel","unlink"] as const satisfies readonly MethodName[];
+export const METHOD_NAMES = ["hello","show_window","list_servers","server_status","eggs_search","versions","create_server","import_server","modpacks_search","modpack_versions","modpack_plan","modpack_create","egg_import","egg_export","delete_server","start","start_without_databases","stop","restart","kill","send_command","console_tail","list_files","read_file","write_file","delete_file","addons_search","addon_project","addon_categories","addons_install","addons_list","game_mods_search","game_mods_list","game_mods_install","game_mods_remove","game_worlds_list","game_world_switch","game_world_delete","workshop_list","workshop_set","db_hosts_list","db_host_create","db_host_power","db_host_settings","db_host_delete","db_host_logs","db_host_keep_data","db_host_reach","db_host_reach_set","db_host_ca","db_host_backups","db_host_backup","db_host_restore","db_host_updates","db_host_update","db_host_go_back","databases_list","database_create","database_delete","database_link","database_unlink","database_connection","database_password","database_password_rotate","database_plugins","database_use_plugin","database_backups","database_restore","database_import","database_export","database_jobs","database_job_cancel","db_host_metrics","db_host_activity","database_tables","database_table","database_rows","database_row_save","database_row_delete","database_query","database_queries","database_query_kill","database_keys","database_key","database_key_set","database_key_delete","database_documents","database_document_save","database_document_delete","database_find","database_reader","database_reader_add","database_reader_password","database_reader_rotate","database_reader_remove","backups_list","backup_create","backup_restore","backup_files","backup_restore_files","backups_overview","backup_settings_set","backup_copy","backup_label","backup_destinations_list","backup_destination_test","backup_destination_save","backup_destination_delete","update_check","update_server","settings_get","storage_get","storage_move","storage_open","uninstall_plan","uninstall","players_list","player_action","worlds_list","world_switch","world_reset","subscribe","unsubscribe","world_seed","server_settings","server_settings_set","change_version","reinstall","disk_usage","file_create","file_rename","files_move","file_duplicate","files_compress","file_extract","files_import","files_export","server_export","export_download","files_pull","transfers_list","transfer_cancel","sftp_host_key","files_sftp_import","trash_list","trash_restore","trash_purge","trash_empty","open_path","backup_delete","addon_update","addon_set_enabled","addon_remove","schedules_list","schedule_templates","schedule_preview","schedule_save","schedule_set_enabled","schedule_delete","schedule_run","activity_list","activity_export","share_log_preview","share_log","apply_fix","ask_ai","network_info","connection_test","router_info","playit_share","playit_unshare","network_check","port_check","upnp_mappings","upnp_forward","upnp_unforward","domain_check","server_list_ping","activity_summary","playit_account","playit_link","playit_cancel_link","playit_unlink","settings_set","tools_list","ai_tools_list","ai_tool_setup","container_engines","doctor","crash_report","crash_dismiss","blueprint_servers","blueprint_link","blueprint_unlink","blueprint_status","blueprint_preview","blueprint_sync","blueprint_secret_set","blueprint_save","blueprint_releases","blueprint_pin","blueprint_promote","blueprint_create","blueprint_network","blueprint_network_power","blueprint_dev","blueprint_settings","blueprint_trust","file_upload_begin","staging_upload_begin","file_upload_chunk","file_upload_end","file_upload_abort","file_download","machines_list","machine_add","machine_rename","machine_remove","machine_install","machine_start","machine_update","link_status","link_start","link_confirm","link_cancel","unlink"] as const satisfies readonly MethodName[];
 
 /** What a caller must be allowed to do to call a method (decision 0005's permissions). */
 export type Permission = "addons" | "admin" | "backups" | "backups.restore" | "console.read" | "console.send" | "delete" | "files.read" | "files.write" | "kill" | "power" | "settings" | "status";
 
 /** The permission each method needs. */
-export const PERMISSIONS: { readonly [M in MethodName]: Methods[M]["permission"] } = {"hello":"status","show_window":"admin","list_servers":"status","server_status":"status","eggs_search":"status","versions":"status","create_server":"admin","import_server":"admin","egg_import":"admin","egg_export":"status","delete_server":"delete","start":"power","start_without_databases":"power","stop":"power","restart":"power","kill":"kill","send_command":"console.send","console_tail":"console.read","list_files":"files.read","read_file":"files.read","write_file":"files.write","delete_file":"files.write","addons_search":"status","addon_project":"status","addon_categories":"status","addons_install":"addons","addons_list":"status","game_mods_search":"status","game_mods_list":"status","game_mods_install":"addons","game_mods_remove":"addons","game_worlds_list":"status","game_world_switch":"settings","game_world_delete":"files.write","workshop_list":"status","workshop_set":"addons","db_hosts_list":"admin","db_host_create":"admin","db_host_power":"admin","db_host_settings":"admin","db_host_delete":"admin","db_host_logs":"admin","db_host_keep_data":"admin","db_host_reach":"admin","db_host_reach_set":"admin","db_host_ca":"admin","db_host_backups":"admin","db_host_backup":"admin","db_host_restore":"admin","db_host_updates":"admin","db_host_update":"admin","db_host_go_back":"admin","databases_list":"admin","database_create":"admin","database_delete":"admin","database_link":"admin","database_unlink":"admin","database_connection":"admin","database_password":"admin","database_password_rotate":"admin","database_plugins":"admin","database_use_plugin":"admin","database_backups":"admin","database_restore":"admin","database_import":"admin","database_export":"admin","database_jobs":"admin","database_job_cancel":"admin","db_host_metrics":"admin","db_host_activity":"admin","database_tables":"admin","database_table":"admin","database_rows":"admin","database_row_save":"admin","database_row_delete":"admin","database_query":"admin","database_queries":"admin","database_query_kill":"admin","database_keys":"admin","database_key":"admin","database_key_set":"admin","database_key_delete":"admin","database_documents":"admin","database_document_save":"admin","database_document_delete":"admin","database_find":"admin","database_reader":"admin","database_reader_add":"admin","database_reader_password":"admin","database_reader_rotate":"admin","database_reader_remove":"admin","backups_list":"backups","backup_create":"backups","backup_restore":"backups.restore","backup_files":"backups","backup_restore_files":"backups.restore","backups_overview":"backups","backup_settings_set":"backups","backup_copy":"backups","backup_label":"backups","backup_destinations_list":"admin","backup_destination_test":"admin","backup_destination_save":"admin","backup_destination_delete":"admin","update_check":"status","update_server":"settings","settings_get":"admin","storage_get":"admin","storage_move":"admin","storage_open":"admin","uninstall_plan":"admin","uninstall":"admin","players_list":"status","player_action":"console.send","worlds_list":"status","world_switch":"settings","world_reset":"files.write","subscribe":"status","unsubscribe":"status","world_seed":"settings","server_settings":"settings","server_settings_set":"settings","change_version":"settings","reinstall":"settings","disk_usage":"status","file_create":"files.write","file_rename":"files.write","files_move":"files.write","file_duplicate":"files.write","files_compress":"files.write","file_extract":"files.write","files_import":"admin","files_export":"admin","files_pull":"files.write","transfers_list":"files.read","transfer_cancel":"files.write","sftp_host_key":"files.write","files_sftp_import":"files.write","trash_list":"files.read","trash_restore":"files.write","trash_purge":"files.write","trash_empty":"files.write","open_path":"admin","backup_delete":"backups","addon_update":"addons","addon_set_enabled":"addons","addon_remove":"addons","schedules_list":"status","schedule_templates":"status","schedule_preview":"status","schedule_save":"settings","schedule_set_enabled":"settings","schedule_delete":"settings","schedule_run":"settings","activity_list":"status","activity_export":"status","apply_fix":"settings","ask_ai":"admin","network_info":"status","connection_test":"status","router_info":"admin","playit_share":"settings","playit_unshare":"settings","network_check":"status","port_check":"status","upnp_mappings":"admin","upnp_forward":"settings","upnp_unforward":"settings","domain_check":"status","server_list_ping":"status","activity_summary":"status","playit_account":"admin","playit_link":"admin","playit_cancel_link":"admin","playit_unlink":"admin","settings_set":"admin","tools_list":"admin","ai_tools_list":"admin","ai_tool_setup":"admin","container_engines":"admin","doctor":"admin","crash_report":"admin","crash_dismiss":"admin","blueprint_servers":"status","blueprint_link":"settings","blueprint_unlink":"settings","blueprint_status":"status","blueprint_preview":"status","blueprint_sync":"settings","blueprint_secret_set":"settings","blueprint_save":"admin","blueprint_releases":"status","blueprint_pin":"settings","blueprint_promote":"settings","blueprint_create":"admin","blueprint_network":"status","blueprint_network_power":"power","blueprint_dev":"admin","blueprint_settings":"settings","blueprint_trust":"admin","file_upload_begin":"files.write","staging_upload_begin":"admin","file_upload_chunk":"files.write","file_upload_end":"files.write","file_upload_abort":"files.write","file_download":"files.read","machines_list":"admin","machine_add":"admin","machine_rename":"admin","machine_remove":"admin","machine_install":"admin","machine_start":"admin","machine_update":"admin","link_status":"admin","link_start":"admin","link_confirm":"admin","link_cancel":"admin","unlink":"admin"};
+export const PERMISSIONS: { readonly [M in MethodName]: Methods[M]["permission"] } = {"hello":"status","show_window":"admin","list_servers":"status","server_status":"status","eggs_search":"status","versions":"status","create_server":"admin","import_server":"admin","modpacks_search":"status","modpack_versions":"status","modpack_plan":"admin","modpack_create":"admin","egg_import":"admin","egg_export":"status","delete_server":"delete","start":"power","start_without_databases":"power","stop":"power","restart":"power","kill":"kill","send_command":"console.send","console_tail":"console.read","list_files":"files.read","read_file":"files.read","write_file":"files.write","delete_file":"files.write","addons_search":"status","addon_project":"status","addon_categories":"status","addons_install":"addons","addons_list":"status","game_mods_search":"status","game_mods_list":"status","game_mods_install":"addons","game_mods_remove":"addons","game_worlds_list":"status","game_world_switch":"settings","game_world_delete":"files.write","workshop_list":"status","workshop_set":"addons","db_hosts_list":"admin","db_host_create":"admin","db_host_power":"admin","db_host_settings":"admin","db_host_delete":"admin","db_host_logs":"admin","db_host_keep_data":"admin","db_host_reach":"admin","db_host_reach_set":"admin","db_host_ca":"admin","db_host_backups":"admin","db_host_backup":"admin","db_host_restore":"admin","db_host_updates":"admin","db_host_update":"admin","db_host_go_back":"admin","databases_list":"admin","database_create":"admin","database_delete":"admin","database_link":"admin","database_unlink":"admin","database_connection":"admin","database_password":"admin","database_password_rotate":"admin","database_plugins":"admin","database_use_plugin":"admin","database_backups":"admin","database_restore":"admin","database_import":"admin","database_export":"admin","database_jobs":"admin","database_job_cancel":"admin","db_host_metrics":"admin","db_host_activity":"admin","database_tables":"admin","database_table":"admin","database_rows":"admin","database_row_save":"admin","database_row_delete":"admin","database_query":"admin","database_queries":"admin","database_query_kill":"admin","database_keys":"admin","database_key":"admin","database_key_set":"admin","database_key_delete":"admin","database_documents":"admin","database_document_save":"admin","database_document_delete":"admin","database_find":"admin","database_reader":"admin","database_reader_add":"admin","database_reader_password":"admin","database_reader_rotate":"admin","database_reader_remove":"admin","backups_list":"backups","backup_create":"backups","backup_restore":"backups.restore","backup_files":"backups","backup_restore_files":"backups.restore","backups_overview":"backups","backup_settings_set":"backups","backup_copy":"backups","backup_label":"backups","backup_destinations_list":"admin","backup_destination_test":"admin","backup_destination_save":"admin","backup_destination_delete":"admin","update_check":"status","update_server":"settings","settings_get":"admin","storage_get":"admin","storage_move":"admin","storage_open":"admin","uninstall_plan":"admin","uninstall":"admin","players_list":"status","player_action":"console.send","worlds_list":"status","world_switch":"settings","world_reset":"files.write","subscribe":"status","unsubscribe":"status","world_seed":"settings","server_settings":"settings","server_settings_set":"settings","change_version":"settings","reinstall":"settings","disk_usage":"status","file_create":"files.write","file_rename":"files.write","files_move":"files.write","file_duplicate":"files.write","files_compress":"files.write","file_extract":"files.write","files_import":"admin","files_export":"admin","server_export":"admin","export_download":"admin","files_pull":"files.write","transfers_list":"files.read","transfer_cancel":"files.write","sftp_host_key":"files.write","files_sftp_import":"files.write","trash_list":"files.read","trash_restore":"files.write","trash_purge":"files.write","trash_empty":"files.write","open_path":"admin","backup_delete":"backups","addon_update":"addons","addon_set_enabled":"addons","addon_remove":"addons","schedules_list":"status","schedule_templates":"status","schedule_preview":"status","schedule_save":"settings","schedule_set_enabled":"settings","schedule_delete":"settings","schedule_run":"settings","activity_list":"status","activity_export":"status","share_log_preview":"console.read","share_log":"console.read","apply_fix":"settings","ask_ai":"admin","network_info":"status","connection_test":"status","router_info":"admin","playit_share":"settings","playit_unshare":"settings","network_check":"status","port_check":"status","upnp_mappings":"admin","upnp_forward":"settings","upnp_unforward":"settings","domain_check":"status","server_list_ping":"status","activity_summary":"status","playit_account":"admin","playit_link":"admin","playit_cancel_link":"admin","playit_unlink":"admin","settings_set":"admin","tools_list":"admin","ai_tools_list":"admin","ai_tool_setup":"admin","container_engines":"admin","doctor":"admin","crash_report":"admin","crash_dismiss":"admin","blueprint_servers":"status","blueprint_link":"settings","blueprint_unlink":"settings","blueprint_status":"status","blueprint_preview":"status","blueprint_sync":"settings","blueprint_secret_set":"settings","blueprint_save":"admin","blueprint_releases":"status","blueprint_pin":"settings","blueprint_promote":"settings","blueprint_create":"admin","blueprint_network":"status","blueprint_network_power":"power","blueprint_dev":"admin","blueprint_settings":"settings","blueprint_trust":"admin","file_upload_begin":"files.write","staging_upload_begin":"admin","file_upload_chunk":"files.write","file_upload_end":"files.write","file_upload_abort":"files.write","file_download":"files.read","machines_list":"admin","machine_add":"admin","machine_rename":"admin","machine_remove":"admin","machine_install":"admin","machine_start":"admin","machine_update":"admin","link_status":"admin","link_start":"admin","link_confirm":"admin","link_cancel":"admin","unlink":"admin"};
 
 /** Methods that need the computer the person is sitting at (they open an app or a
  * window there, or take a path on it): hidden for a machine reached over the network. */

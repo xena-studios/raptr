@@ -1,9 +1,7 @@
 //! Making a backup: snapshotting the folder into the chunk store, pruning old
-//! automatic backups, and zipping a folder for export.
+//! automatic backups.
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -644,8 +642,12 @@ pub(crate) fn prune(paths: &Paths, id: &str, keep: &Retention) -> Vec<String> {
     deleted
 }
 
-/// Zips a folder (used for exporting a server). Writes `dest.zip.part` first.
+/// Zips a folder, as backups were once kept (tests make old backups with it). Writes
+/// `dest.zip.part` first. Exports have their own ([`crate::server::export`]).
+#[cfg(test)]
 pub(crate) fn zip_folder(source: &Path, dest: &Path, skip: &[&str]) -> Result<()> {
+    use std::fs::File;
+    use std::io::{Read, Write};
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(Error::io("create folder", parent))?;
     }

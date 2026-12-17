@@ -29,10 +29,21 @@ pub const ICON_FILE: &str = "server-icon.png";
 /// Minecraft only accepts a 64×64 PNG.
 pub const ICON_SIZE: u32 = 64;
 
-/// mclo.gs takes up to 10 MB.
+/// How much of a log is read to share its end (mclo.gs takes up to 10 MB).
 const LOG_LIMIT: u64 = 10 * 1024 * 1024;
 /// …and up to 25,000 lines.
 const LOG_LINES: usize = 25_000;
+
+/// Lines a shared log has unless asked for fewer or more, and the most it can have.
+pub const SHARE_LINES: usize = 1000;
+pub const SHARE_LINES_MAX: usize = 5000;
+/// The most a shared log carries: it's shown in full before it's sent, and a preview
+/// passes through Raptr Cloud in one message.
+pub const SHARE_BYTES: usize = 512 * 1024;
+/// How long a preview can still be shared.
+const PREVIEW_KEEP: Duration = Duration::from_secs(30 * 60);
+/// Previews kept at once; the oldest go first.
+const PREVIEWS_KEPT: usize = 32;
 
 const MCLOGS_URL: &str = "https://api.mclo.gs/1/log";
 const IPIFY_URL: &str = "https://api.ipify.org";
@@ -273,17 +284,63 @@ impl crate::Core {
         }
     }
 
-    /// Uploads the server's `logs/latest.log` to mclo.gs and returns the link.
-    pub fn share_log(&self, id: &str) -> impl Future<Output = Result<String>> + 'static {
+    /// The end of the server's log as it would be shared on mclo.gs: the last `lines`
+    /// lines (at most [`SHARE_LINES_MAX`] and [`SHARE_BYTES`]) of `logs/latest.log`, or
+    /// of `console` (what the console showed) for a game that writes no such log, with
+    /// secrets hidden ([`redact_log`]). Nothing is sent: pass the preview's id to
+    /// [`Core::share_log`] to upload exactly this text.
+    pub fn share_log_preview(
+        &self,
+        id: &str,
+        lines: usize,
+        console: Vec<String>,
+    ) -> impl Future<Output = Result<LogPreview>> + 'static {
         let path = self.inner.paths.server(id).join("logs").join("latest.log");
-        let http = self.inner.http.clone();
+        let id = id.to_string();
         self.spawn(async move {
-            let content = tokio::task::spawn_blocking(move || read_log_tail(&path))
-                .await
-                .map_err(|e| Error::Other(format!("log task failed: {e}")))??;
-            if content.trim().is_empty() {
-                return Err(Error::InvalidState("The log is empty.".into()));
-            }
+            tokio::task::spawn_blocking(move || {
+                let lines = lines.clamp(1, SHARE_LINES_MAX);
+                let (text, source) = match read_log_tail(&path) {
+                    Ok(text) if !text.trim().is_empty() => (text, "logs/latest.log"),
+                    _ => (console.join("\n"), "console"),
+                };
+                if text.trim().is_empty() {
+                    return Err(Error::InvalidState(
+                        "There's nothing in the log yet. Start the server first.".into(),
+                    ));
+                }
+                let (text, shown, cut) = shareable(&text, lines);
+                let preview = previews().keep(&id, text.clone());
+                Ok(LogPreview {
+                    preview,
+                    text,
+                    lines: shown,
+                    source: source.to_string(),
+                    cut,
+                })
+            })
+            .await
+            .map_err(|e| Error::Other(format!("log task failed: {e}")))?
+        })
+    }
+
+    /// Uploads a log [`Core::share_log_preview`] showed to mclo.gs, exactly as shown,
+    /// and returns the link. Anyone with the link can read it.
+    pub fn share_log(
+        &self,
+        id: &str,
+        preview: &str,
+    ) -> impl Future<Output = Result<String>> + 'static {
+        let text = previews().get(id, preview);
+        let http = self.inner.http.clone();
+        let inner = self.inner.clone();
+        let (id, preview) = (id.to_string(), preview.to_string());
+        self.spawn(async move {
+            let content = text.ok_or_else(|| {
+                Error::InvalidState(
+                    "That preview has expired. Look at the log again, then share it.".into(),
+                )
+            })?;
             let text = http
                 .post(MCLOGS_URL)
                 .timeout(Duration::from_secs(60))
@@ -292,7 +349,18 @@ impl crate::Core {
                 .await?
                 .text()
                 .await?;
-            parse_mclogs(&text)
+            let url = parse_mclogs(&text)?;
+            previews().forget(&preview);
+            inner.log(
+                &id,
+                crate::storage::activity::Event::new(
+                    Kind::Files,
+                    format!("Shared the log on mclo.gs: {url}"),
+                )
+                .event("log_shared")
+                .subject(url.as_str()),
+            );
+            Ok(url)
         })
     }
 
@@ -536,6 +604,120 @@ fn log_tail(bytes: &[u8], cut: bool) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.len().saturating_sub(LOG_LINES);
     lines[start..].join("\n")
+}
+
+/// A log ready to share, from [`crate::Core::share_log_preview`].
+#[derive(Debug, Clone)]
+pub struct LogPreview {
+    /// Pass it to [`crate::Core::share_log`].
+    pub preview: String,
+    /// Exactly what would be uploaded.
+    pub text: String,
+    /// How many lines it has.
+    pub lines: usize,
+    /// "logs/latest.log", or "console" for a game that writes no log file.
+    pub source: String,
+    /// Earlier lines were left out.
+    pub cut: bool,
+}
+
+/// Previews waiting to be shared, by id: the server and the text.
+#[derive(Default)]
+struct Previews {
+    kept: Vec<(String, String, String, std::time::Instant)>,
+}
+
+impl Previews {
+    fn keep(&mut self, id: &str, text: String) -> String {
+        self.kept
+            .retain(|(_, _, _, at)| at.elapsed() < PREVIEW_KEEP);
+        if self.kept.len() >= PREVIEWS_KEPT {
+            self.kept.remove(0);
+        }
+        let mut bytes = [0u8; 12];
+        getrandom::fill(&mut bytes).expect("the system has a random number source");
+        let preview = hex::encode(bytes);
+        self.kept.push((
+            preview.clone(),
+            id.to_string(),
+            text,
+            std::time::Instant::now(),
+        ));
+        preview
+    }
+
+    /// The text of server `id`'s preview, while it's kept.
+    fn get(&self, id: &str, preview: &str) -> Option<String> {
+        self.kept
+            .iter()
+            .find(|(p, i, _, at)| p == preview && i == id && at.elapsed() < PREVIEW_KEEP)
+            .map(|(_, _, text, _)| text.clone())
+    }
+
+    fn forget(&mut self, preview: &str) {
+        self.kept.retain(|(p, ..)| p != preview);
+    }
+}
+
+fn previews() -> std::sync::MutexGuard<'static, Previews> {
+    static PREVIEWS: std::sync::LazyLock<std::sync::Mutex<Previews>> =
+        std::sync::LazyLock::new(Default::default);
+    PREVIEWS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Hides what a shared log shouldn't carry: what a crash report hides
+/// ([`crate::crash::redact`]: the home folder, webhooks, passwords and tokens), and
+/// players' IP addresses (Minecraft logs where each player joins from).
+pub fn redact_log(text: &str) -> String {
+    use std::sync::LazyLock;
+    static IPV4: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b")
+            .unwrap()
+    });
+    static IPV6: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}\b|\b(?:[0-9a-f]{1,4}:){1,6}:(?:[0-9a-f]{1,4}:?){1,6}\b")
+            .unwrap()
+    });
+    let text = crate::crash::redact(text);
+    let text = IPV4.replace_all(&text, |c: &regex::Captures| {
+        let ip = &c[0];
+        // Where the server listens isn't anyone's address.
+        if ip == "0.0.0.0" || ip.starts_with("127.") {
+            ip.to_string()
+        } else {
+            "[ip hidden]".to_string()
+        }
+    });
+    IPV6.replace_all(&text, |c: &regex::Captures| {
+        let found = &c[0];
+        // An address has a digit and at least three colons ("Foo::bar" in a stack trace
+        // isn't one).
+        if found.matches(':').count() >= 3 && found.chars().any(|c| c.is_ascii_digit()) {
+            "[ip hidden]".to_string()
+        } else {
+            found.to_string()
+        }
+    })
+    .into_owned()
+}
+
+/// The last `lines` lines of `log`, redacted, within [`SHARE_BYTES`]: the text, how
+/// many lines it has, and whether earlier ones were left out.
+fn shareable(log: &str, lines: usize) -> (String, usize, bool) {
+    let all: Vec<&str> = log.lines().collect();
+    let start = all.len().saturating_sub(lines);
+    let mut kept: Vec<String> = all[start..].iter().map(|l| redact_log(l)).collect();
+    let mut cut = start > 0;
+    let mut size: usize = kept.iter().map(|l| l.len() + 1).sum();
+    let mut drop = 0;
+    while size > SHARE_BYTES && drop < kept.len() {
+        size -= kept[drop].len() + 1;
+        drop += 1;
+        cut = true;
+    }
+    kept.drain(..drop);
+    let shown = kept.len();
+    (kept.join("\n"), shown, cut)
 }
 
 #[derive(Deserialize)]
@@ -790,6 +972,51 @@ mod tests {
         let log = core.activity("smp", 10);
         assert_eq!(log[0].text, "Set Java to 17");
         assert_eq!(log[1].text, "Changed the server list description");
+    }
+
+    #[test]
+    fn shared_logs_hide_secrets_and_addresses() {
+        let log = "[12:00:01] [Server thread/INFO]: Starting Minecraft server on 0.0.0.0:25565\n\
+                   [12:00:02] [Server thread/INFO]: Steve[/203.0.113.9:51234] logged in\n\
+                   rcon.password=hunter2\n\
+                   at java.util.Map::get (Cache::add)\n\
+                   from 2001:db8:85a3::8a2e:370:7334 and 127.0.0.1\n\
+                   token: abc123 on 1.21.4";
+        let out = redact_log(log);
+        assert!(out.contains("0.0.0.0:25565"), "{out}");
+        assert!(out.contains("Steve[/[ip hidden]:51234]"), "{out}");
+        assert!(!out.contains("203.0.113.9"), "{out}");
+        assert!(!out.contains("hunter2") && !out.contains("abc123"), "{out}");
+        assert!(out.contains("Map::get (Cache::add)"), "{out}");
+        assert!(!out.contains("2001:db8"), "{out}");
+        assert!(out.contains("127.0.0.1") && out.contains("1.21.4"), "{out}");
+    }
+
+    #[test]
+    fn a_shared_log_is_its_last_lines_within_the_limit() {
+        let log: String = (0..50).map(|n| format!("line {n}\n")).collect();
+        let (text, lines, cut) = shareable(&log, 10);
+        assert_eq!((lines, cut), (10, true));
+        assert!(text.starts_with("line 40\n") && text.ends_with("line 49"));
+        let (text, lines, cut) = shareable(&log, 100);
+        assert_eq!((lines, cut, text.lines().count()), (50, false, 50));
+        let long = format!("{}\n", "x".repeat(200 * 1024)).repeat(4);
+        let (text, lines, cut) = shareable(&long, 100);
+        assert!(text.len() <= SHARE_BYTES && cut && lines == 2, "{lines}");
+    }
+
+    #[test]
+    fn previews_are_kept_per_server_and_expire() {
+        let mut previews = Previews::default();
+        let a = previews.keep("smp", "hello".into());
+        assert_eq!(previews.get("smp", &a).as_deref(), Some("hello"));
+        assert_eq!(previews.get("other", &a), None, "another server's preview");
+        previews.forget(&a);
+        assert_eq!(previews.get("smp", &a), None);
+        for n in 0..(PREVIEWS_KEPT + 3) {
+            previews.keep("smp", n.to_string());
+        }
+        assert_eq!(previews.kept.len(), PREVIEWS_KEPT);
     }
 
     #[test]

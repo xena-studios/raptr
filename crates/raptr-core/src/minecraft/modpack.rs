@@ -8,7 +8,9 @@
 //! Making a server from one: [`Core::modpack_plan`](crate::Core::modpack_plan) reads the
 //! pack and says which recipe, Minecraft version and loader version it needs; the server
 //! is then created with that recipe and the pinned loader, and `install` puts the
-//! pack's files in once the loader is installed.
+//! pack's files in once the loader is installed. A `.mrpack` from a file
+//! ([`Core::modpack_plan_file`](crate::Core::modpack_plan_file)) is copied into the
+//! cache first, named by its hash, and installs the same way.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -51,6 +53,10 @@ pub struct ModpackRef {
     /// The pack version's number, like "1.4.2".
     #[serde(default)]
     pub version_number: String,
+    /// A pack from a file rather than from Modrinth: its copy in `<data>/cache/modpacks`
+    /// ("file-<hash>.mrpack"), which installs and reinstalls read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// A mod loader a pack can use.
@@ -439,22 +445,29 @@ async fn fetch(
         download::download(http, &file.url, checksum.as_ref(), &path, |_| {}).await?;
     }
     let archive = path.clone();
-    let index = tokio::task::spawn_blocking(move || read_index(&archive))
-        .await
-        .map_err(|e| Error::Other(e.to_string()))??;
+    let index = tokio::task::spawn_blocking(move || {
+        // A broken cached download shouldn't stick around.
+        read_index(&archive).inspect_err(|_| {
+            let _ = std::fs::remove_file(&archive);
+        })
+    })
+    .await
+    .map_err(|e| Error::Other(e.to_string()))??;
     Ok((version, path, index))
 }
 
 fn open_zip(path: &Path) -> Result<zip::ZipArchive<std::fs::File>> {
     let file = std::fs::File::open(path).map_err(Error::io("open", path))?;
-    zip::ZipArchive::new(file).map_err(|e| Error::Other(format!("couldn't open the modpack: {e}")))
+    zip::ZipArchive::new(file).map_err(|_| {
+        Error::InvalidState(
+            "That isn't a Modrinth modpack (.mrpack): Raptr couldn't open it.".into(),
+        )
+    })
 }
 
 fn read_index(path: &Path) -> Result<Index> {
     let mut zip = open_zip(path)?;
     let mut entry = zip.by_name("modrinth.index.json").map_err(|_| {
-        // A broken cached download shouldn't stick around.
-        let _ = std::fs::remove_file(path);
         Error::InvalidState("This isn't a Modrinth modpack (no modrinth.index.json).".into())
     })?;
     let mut json = String::new();
@@ -489,6 +502,100 @@ pub async fn plan(http: &reqwest::Client, paths: &Paths, version_id: &str) -> Re
             } else {
                 index.version_id.clone()
             },
+            file: None,
+        },
+        recipe: needs.loader.recipe().to_string(),
+        loader: needs.loader,
+        minecraft: needs.minecraft,
+        loader_version: needs.loader_version,
+        memory: SUGGESTED_MEMORY,
+        server_files,
+        client_only: index.files.len() - server_files,
+    })
+}
+
+/// Where a pack from a file is kept: `<data>/cache/modpacks/<name>`, for a name
+/// [`cache_file`] gave it ("file-" and hex, ".mrpack").
+fn local_pack(paths: &Paths, name: &str) -> Result<PathBuf> {
+    let ok = name
+        .strip_prefix("file-")
+        .and_then(|rest| rest.strip_suffix(".mrpack"))
+        .is_some_and(|hash| !hash.is_empty() && hash.chars().all(|c| c.is_ascii_hexdigit()));
+    if !ok {
+        return Err(Error::InvalidState(
+            "That isn't a modpack Raptr kept.".into(),
+        ));
+    }
+    let path = paths.root().join("cache").join("modpacks").join(name);
+    if !path.is_file() {
+        return Err(Error::InvalidState(
+            "The modpack's file is gone from Raptr's cache. Make the server again from the \
+             .mrpack."
+                .into(),
+        ));
+    }
+    Ok(path)
+}
+
+/// Copies a `.mrpack` into `<data>/cache/modpacks`, named by its SHA-256 (the same file
+/// is kept once), and reads its index. Returns the name it got.
+fn cache_file(paths: &Paths, file: &Path) -> Result<(String, PathBuf, Index)> {
+    let meta = std::fs::metadata(file).map_err(Error::io("read", file))?;
+    if !meta.is_file() {
+        return Err(Error::InvalidState("Pick a .mrpack file.".into()));
+    }
+    // Checked before copying: a pack Raptr can't run would sit in the cache for nothing.
+    read_index(file)?.requirements()?;
+    let mut hasher = sha2::Sha256::new();
+    let mut source = std::fs::File::open(file).map_err(Error::io("read", file))?;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match source.read(&mut buf).map_err(Error::io("read", file))? {
+            0 => break,
+            n => hasher.update(&buf[..n]),
+        }
+    }
+    let name = format!("file-{}.mrpack", &hex::encode(hasher.finalize())[..32]);
+    let folder = paths.root().join("cache").join("modpacks");
+    let dest = folder.join(&name);
+    if !dest.is_file() {
+        std::fs::create_dir_all(&folder).map_err(Error::io("create folder", &folder))?;
+        let part = folder.join(format!(
+            "{name}.{}.part",
+            crate::storage::files::unique_suffix()
+        ));
+        std::fs::copy(file, &part).map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            Error::io("copy", &part)(e)
+        })?;
+        std::fs::rename(&part, &dest).map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            Error::io("move", &dest)(e)
+        })?;
+    }
+    let index = read_index(&dest)?;
+    Ok((name, dest, index))
+}
+
+/// What a `.mrpack` on this computer needs; it's kept in the cache to install from.
+pub fn plan_file(paths: &Paths, file: &Path) -> Result<ModpackPlan> {
+    let (name, _, index) = cache_file(paths, file)?;
+    let needs = index.requirements()?;
+    let title = if index.name.trim().is_empty() {
+        file.file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Modpack".into())
+    } else {
+        index.name.trim().to_string()
+    };
+    let server_files = index.files.iter().filter(|f| f.for_server()).count();
+    Ok(ModpackPlan {
+        modpack: ModpackRef {
+            project_id: String::new(),
+            version_id: String::new(),
+            title,
+            version_number: index.version_id.clone(),
+            file: Some(name),
         },
         recipe: needs.loader.recipe().to_string(),
         loader: needs.loader,
@@ -591,8 +698,22 @@ pub(crate) async fn install(inner: &Arc<Inner>, id: &str, config: &ServerConfig)
         return Ok(());
     };
     let folder = inner.paths.server(id);
-    inner.say(id, format!("Downloading the modpack {}…", pack.title));
-    let (_, archive, index) = fetch(&inner.http, &inner.paths, &pack.version_id).await?;
+    let (archive, index) = match &pack.file {
+        Some(name) => {
+            inner.say(id, format!("Reading the modpack {}…", pack.title));
+            let archive = local_pack(&inner.paths, name)?;
+            let path = archive.clone();
+            let index = tokio::task::spawn_blocking(move || read_index(&path))
+                .await
+                .map_err(|e| Error::Other(e.to_string()))??;
+            (archive, index)
+        }
+        None => {
+            inner.say(id, format!("Downloading the modpack {}…", pack.title));
+            let (_, archive, index) = fetch(&inner.http, &inner.paths, &pack.version_id).await?;
+            (archive, index)
+        }
+    };
 
     // Check every path and source before writing anything.
     let mut jobs = Vec::new();
@@ -688,6 +809,21 @@ impl crate::Core {
         let (http, paths) = (self.inner.http.clone(), self.inner.paths.clone());
         let version_id = version_id.to_string();
         self.spawn(async move { plan(&http, &paths, &version_id).await })
+    }
+
+    /// Reads a `.mrpack` on this computer and says what a server for it needs. The file
+    /// is copied into Raptr's cache to install from; the original is left alone.
+    pub fn modpack_plan_file(
+        &self,
+        file: &Path,
+    ) -> impl Future<Output = Result<ModpackPlan>> + 'static {
+        let paths = self.inner.paths.clone();
+        let file = file.to_path_buf();
+        self.spawn(async move {
+            tokio::task::spawn_blocking(move || plan_file(&paths, &file))
+                .await
+                .map_err(|e| Error::Other(e.to_string()))?
+        })
     }
 }
 

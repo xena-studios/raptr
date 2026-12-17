@@ -370,7 +370,9 @@ export function TransfersStrip({ id }: { id: string }) {
   const { raptr } = machine;
   const jobs = useQuery({
     queryKey: transfersKey(id),
-    queryFn: () => raptr.call("transfers_list", { id }),
+    // Exports have their own dialog (Export server).
+    queryFn: () =>
+      raptr.call("transfers_list", { id }).then((list) => list.filter((j) => j.kind !== "export")),
     // Every second while one runs; otherwise only when asked (a new one starts).
     refetchInterval: (query) =>
       query.state.data?.some((j) => j.state === "running") ? 1000 : false,

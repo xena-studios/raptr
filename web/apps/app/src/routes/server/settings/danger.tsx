@@ -1,19 +1,22 @@
-// How much room the server takes on its disk, and the things that can't be undone
-// easily: reinstalling and deleting.
+// How much room the server takes on its disk and taking it elsewhere (Export server),
+// and the things that can't be undone easily: reinstalling and deleting.
 import { useQuery } from "@tanstack/react-query";
-import { Trash2, Wrench } from "lucide-react";
+import { FileArchive, Trash2, Wrench } from "lucide-react";
 import { useConfirm } from "@/components/confirm";
+import { openExport } from "@/components/export-server";
 import { Button } from "@/components/ui/button";
 import { useMayGuarded, useNativeLocked, usePerm } from "@/lib/caller";
 import { bytes } from "@/lib/format";
 import { useNavigate } from "@/lib/link";
-import { useMachine } from "@/lib/machine";
+import { useCan, useMachine } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 import { Part, Row } from "./shared";
 
 export function Storage({ server }: { server: ServerDetails }) {
-  const { q } = useMachine();
+  const machine = useMachine();
+  const { q } = machine;
+  const mayExport = useCan()("server_export", server.id);
   const disk = useQuery(q.diskUsage(server.id)).data;
   const total = disk ? disk.used + disk.free : 0;
   const share = disk && total ? disk.used / total : 0;
@@ -46,6 +49,18 @@ export function Storage({ server }: { server: ServerDetails }) {
           <p className="text-sm text-muted-foreground">Measuring…</p>
         )}
       </div>
+      {mayExport && (
+        <div className="rounded-lg border bg-card">
+          <Row
+            label="Export server"
+            help="One .zip with its folder and settings, to import on another computer."
+          >
+            <Button variant="outline" onClick={() => openExport(machine, server)}>
+              <FileArchive data-icon="inline-start" /> Export…
+            </Button>
+          </Row>
+        </div>
+      )}
     </Part>
   );
 }

@@ -23,6 +23,7 @@ import { FakeAddons } from "./addons";
 import { CATALOG } from "./catalog";
 import { FakeBrowser } from "./database-browser";
 import { FakeDatabases } from "./databases";
+import { filePlan, packPlan, packVersions, redactLog, searchPacks } from "./modpacks";
 import {
   type EntryIn,
   fakeDomain,
@@ -1126,6 +1127,67 @@ export class FakeEngine implements Transport {
   };
 
   private nextJob = 0;
+  /** Finished exports kept for export_download, by what transfers_list's path says. */
+  private readonly exports = new Map<string, string>();
+  /** Logs waiting to be shared, by preview id. */
+  private readonly logPreviews = new Map<string, { id: string; text: string }>();
+  private sharedLogs = 0;
+
+  private modpackPlan(version?: string | null, path?: string | null) {
+    if (version && path)
+      throw new RpcError(ErrorCode.InvalidParams, "pass a version or a path, not both");
+    if (path) {
+      try {
+        return filePlan(path);
+      } catch (e) {
+        throw new RpcError(ErrorCode.Failed, (e as Error).message);
+      }
+    }
+    const found = version ? packPlan(version) : null;
+    if (!found) throw new RpcError(ErrorCode.Failed, "That isn't a Modrinth project.");
+    return found;
+  }
+
+  /** A modpack server: made like create_server's, installing the pack's files. */
+  private makeModpackServer(
+    name: string,
+    egg: string,
+    plan: Result<"modpack_plan">,
+  ): Result<"modpack_create"> {
+    if (!name.trim()) throw new RpcError(ErrorCode.InvalidParams, "give the server a name");
+    let id =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "server";
+    while (this.servers.has(id)) id += "-2";
+    const server = this.add(id, name.trim(), egg, "Minecraft: Java Edition", plan.minecraft, 25566);
+    server.state = "installing";
+    server.memory = plan.memory;
+    const say = (text: string) => this.say(id, `[raptr] ${text}`, "raptr");
+    say(`Installing ${plan.loader} ${plan.loader_version} for Minecraft ${plan.minecraft}…`);
+    this.emit({ type: "servers_changed" });
+    const total = plan.server_files;
+    this.later(600, () => say(`Downloading the modpack ${plan.title}…`));
+    this.later(900, () => say(`Downloading ${total} modpack files…`));
+    for (let i = 1; i <= 4; i++)
+      this.later(900 + i * 300, () =>
+        say(`Modpack files: ${Math.round((total * i) / 4)} of ${total}`),
+      );
+    this.later(2400, () => say("Copying the modpack's settings…"));
+    this.later(2600, () => {
+      const label = plan.version_number ? `${plan.title} ${plan.version_number}` : plan.title;
+      say(`Installed the modpack ${label}.`);
+      this.record(id, "install", `Installed modpack ${label}`);
+      this.setState(id, "stopped");
+    });
+    return {
+      id,
+      version: plan.minecraft,
+      state: "installing",
+      next: `It's installing ${plan.title}.`,
+    };
+  }
 
   /** Lists a new running transfer. */
   private transfer(
@@ -1800,6 +1862,17 @@ export class FakeEngine implements Transport {
         next: "",
       };
     },
+    modpacks_search: ({ query, sort }) => searchPacks(query ?? "", sort),
+    modpack_versions: ({ project }) => {
+      const versions = packVersions(project);
+      if (!versions) throw new RpcError(ErrorCode.Failed, "That isn't a Modrinth project.");
+      return versions;
+    },
+    modpack_plan: ({ version, path }) => this.modpackPlan(version, path).plan,
+    modpack_create: ({ name, version, path, memory }) => {
+      const { plan, egg } = this.modpackPlan(version, path);
+      return this.makeModpackServer(name, egg, { ...plan, memory: memory ?? plan.memory });
+    },
     egg_import: () => ({ egg: "egg-imported", name: "Imported egg", notes: [] }),
     egg_export: ({ egg }) => ({ name: egg, format: "PTDL_v2", json: "{}" }),
     delete_server: ({ id, confirm }) => {
@@ -2435,6 +2508,58 @@ export class FakeEngine implements Transport {
         }),
       };
     },
+    server_export: ({ id, path }) => {
+      const s = this.server(id);
+      const running = s.state === "running" || s.state === "starting" || s.state === "stopping";
+      if (running && (!s.egg.startsWith("minecraft/") || s.state !== "running"))
+        throw new RpcError(
+          ErrorCode.Failed,
+          "Stop the server before exporting it: its files change while it runs.",
+        );
+      if (s.busy) throw new RpcError(ErrorCode.Failed, `Wait until it's done: ${s.busy}`);
+      const label = `${s.name.replace(/[^\p{L}\p{N} ._()-]/gu, "-").trim() || "server"}.zip`;
+      const content = [...s.files.entries()].map(([file, text]) => `${file}\n${text}`).join("\n");
+      const total = [...s.files.keys()].reduce(
+        (sum, f) => sum + (s.sizes.get(f) ?? s.files.get(f)?.length ?? 0),
+        0,
+      );
+      const job = this.transfer(s, { kind: "export", label, dir: "", total, current: null });
+      s.busy = "Exporting…";
+      this.emit({ type: "busy", id, busy: s.busy });
+      if (running)
+        this.say(id, "[raptr] Exporting: saving is paused while the files are copied.", "raptr");
+      const steps = 8;
+      for (let i = 1; i <= steps; i++) {
+        this.later(i * 250, () => {
+          if (job.state !== "running") return;
+          job.done = Math.round((total * i) / steps);
+          job.current = [...s.files.keys()][i % s.files.size] ?? null;
+          if (i < steps) return;
+          const reference = path ?? `staged-${job.job}/${label}`;
+          this.exports.set(reference, `PK${content}`);
+          job.path = reference;
+          job.current = null;
+          this.finishTransfer(job, "done");
+          s.busy = null;
+          this.emit({ type: "busy", id, busy: null });
+          this.say(id, "[raptr] Exported the server.", "raptr");
+          this.record(id, "files", "Exported the server");
+        });
+      }
+      return { job: job.job };
+    },
+    export_download: ({ id, export: reference, offset, length }) => {
+      this.server(id);
+      const text = this.exports.get(reference);
+      if (text === undefined)
+        throw new RpcError(
+          ErrorCode.Failed,
+          "That export isn't there any more (exports are kept for a day). Export it again.",
+        );
+      const start = offset ?? 0;
+      const piece = text.slice(start, start + Math.min(length ?? 1024 * 1024, 1024 * 1024));
+      return { data: btoa(piece), size: text.length, eof: start + piece.length >= text.length };
+    },
     files_pull: ({ id, dir, url, name }) => {
       const s = this.server(id);
       if (!/^https?:\/\/[^/\s]+/.test(url.trim()))
@@ -2724,6 +2849,40 @@ export class FakeEngine implements Transport {
           ? 1 + (date.charCodeAt(9) % 4)
           : null,
       );
+    },
+    share_log_preview: ({ id, lines }) => {
+      const s = this.server(id);
+      const all = s.lines.map((l) => l.text);
+      if (all.length === 0)
+        throw new RpcError(
+          ErrorCode.Failed,
+          "There's nothing in the log yet. Start the server first.",
+        );
+      const want = Math.min(Math.max(lines ?? 1000, 1), 5000);
+      const shown = all.slice(-want);
+      const preview = `preview-${++this.sharedLogs}`;
+      const text = redactLog(shown.join("\n"));
+      this.logPreviews.set(preview, { id, text });
+      return {
+        preview,
+        text,
+        lines: shown.length,
+        source: s.egg.startsWith("minecraft/") ? "logs/latest.log" : "console",
+        cut: all.length > shown.length,
+      };
+    },
+    share_log: async ({ id, preview }) => {
+      const kept = this.logPreviews.get(preview);
+      if (!kept || kept.id !== id)
+        throw new RpcError(
+          ErrorCode.Failed,
+          "That preview has expired. Look at the log again, then share it.",
+        );
+      await this.wait(400);
+      this.logPreviews.delete(preview);
+      const url = `https://mclo.gs/fAk3${preview.replace(/\D/g, "")}`;
+      this.record(id, "files", `Shared the log on mclo.gs: ${url}`);
+      return { url };
     },
     apply_fix: ({ id }) => {
       const s = this.server(id);

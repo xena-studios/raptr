@@ -105,6 +105,8 @@ const NO_SERVER: &[&str] = &[
     "unsubscribe",
     "sftp_host_key",
     "blueprint_servers",
+    "modpacks_search",
+    "modpack_versions",
     "file_upload_chunk",
     "file_upload_end",
     "file_upload_abort",
@@ -1142,4 +1144,116 @@ fn escalations_through_cloud_are_refused() {
     let hello = call_on(&ctx, &Caller::Owner, "hello", json!({})).unwrap();
     assert!(!hello["data_dir"].as_str().unwrap().is_empty());
     drop(core);
+}
+
+/// Exports, modpack files and shared logs through Raptr Cloud: an export goes to the
+/// staging folder and comes back in pieces (never to a path on the machine), a pack file
+/// must be one the caller uploaded, and a log preview hides secrets and needs only the
+/// console.
+#[test]
+fn exports_packs_and_logs_through_cloud() {
+    let (dir, core, ctx) = engine(&[json!({ "id": "box", "name": "Box", "recipe": "nope",
+                                            "backend": "docker" })]);
+    let admin = link(role_claim("admin"));
+    let viewer = link(role_claim("viewer"));
+    std::fs::write(dir.path().join("servers/box/world.dat"), b"world").unwrap();
+
+    // A path on the machine: the owner's only.
+    let to = dir.path().join("out.zip").display().to_string();
+    let err = call_on(
+        &ctx,
+        &admin,
+        "server_export",
+        json!({ "id": "box", "path": to }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, RpcError::FORBIDDEN, "{}", err.message);
+    let err = call_on(&ctx, &viewer, "server_export", json!({ "id": "box" })).unwrap_err();
+    assert_eq!(err.code, RpcError::FORBIDDEN, "{}", err.message);
+    let job = call_on(&ctx, &admin, "server_export", json!({ "id": "box" })).unwrap()["job"]
+        .as_u64()
+        .unwrap();
+    let done = core.block_on(async {
+        loop {
+            let t = core
+                .transfers("box")
+                .into_iter()
+                .find(|t| t.job == job)
+                .unwrap();
+            if t.state != crate::storage::files::transfers::TransferState::Running {
+                break t;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    });
+    let export = done
+        .path
+        .clone()
+        .unwrap_or_else(|| panic!("{:?}", done.error));
+    assert!(
+        export.starts_with("staged-") && export.ends_with("/Box.zip"),
+        "{export}"
+    );
+    let piece = call_on(
+        &ctx,
+        &admin,
+        "export_download",
+        json!({ "id": "box", "export": export }),
+    )
+    .unwrap();
+    assert_eq!(piece["eof"], true);
+    assert!(piece["size"].as_u64().unwrap() > 0);
+    let err = call_on(
+        &ctx,
+        &viewer,
+        "export_download",
+        json!({ "id": "box", "export": export }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, RpcError::FORBIDDEN);
+    let err = call_on(
+        &ctx,
+        &admin,
+        "export_download",
+        json!({ "id": "box", "export": "staged-00/../../servers/box/world.dat" }),
+    )
+    .unwrap_err();
+    assert_ne!(err.code, RpcError::FORBIDDEN);
+    assert!(err.message.contains("isn't there"), "{}", err.message);
+
+    // A pack file from Cloud is one uploaded to the staging folder, never any path.
+    let pack = dir.path().join("pack.mrpack").display().to_string();
+    for method in ["modpack_plan", "modpack_create"] {
+        let err = call_on(&ctx, &admin, method, json!({ "name": "P", "path": pack })).unwrap_err();
+        assert_eq!(err.code, RpcError::FORBIDDEN, "{method}: {}", err.message);
+    }
+
+    // The log: secrets hidden, for anyone who can read the console; nothing is sent
+    // without a preview.
+    std::fs::create_dir_all(dir.path().join("servers/box/logs")).unwrap();
+    std::fs::write(
+        dir.path().join("servers/box/logs/latest.log"),
+        "Done (3.1s)!\nrcon.password=hunter2\nSteve[/203.0.113.9:5000] logged in\n",
+    )
+    .unwrap();
+    let preview = call_on(&ctx, &viewer, "share_log_preview", json!({ "id": "box" })).unwrap();
+    let text = preview["text"].as_str().unwrap();
+    assert!(text.starts_with("Done (3.1s)!"), "{text}");
+    assert!(
+        !text.contains("hunter2") && !text.contains("203.0.113.9"),
+        "{text}"
+    );
+    assert_eq!(preview["source"], "logs/latest.log");
+    assert_eq!(preview["lines"], 3);
+    let err = call_on(
+        &ctx,
+        &viewer,
+        "share_log",
+        json!({ "id": "box", "preview": "nope" }),
+    )
+    .unwrap_err();
+    assert!(err.message.contains("expired"), "{}", err.message);
+    let guest = link(json!({ "servers": { "box": ["status"] } }));
+    let err = call_on(&ctx, &guest, "share_log_preview", json!({ "id": "box" })).unwrap_err();
+    assert_eq!(err.code, RpcError::FORBIDDEN);
 }

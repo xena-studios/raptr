@@ -23,8 +23,8 @@ pub enum ToolGroup {
     Blueprints,
     /// Addresses, reachability checks, UPnP and playit.gg sharing.
     Network,
-    /// Everything else: more file and backup tools, backup destinations, imports, eggs,
-    /// versions, activity and container engines.
+    /// Everything else: more file and backup tools, backup destinations, imports,
+    /// exports, modpacks, eggs, versions, activity and container engines.
     Advanced,
 }
 
@@ -64,8 +64,8 @@ impl ToolGroup {
             ToolGroup::Blueprints => "servers described in Git",
             ToolGroup::Network => "addresses, reachability checks, UPnP and playit.gg sharing",
             ToolGroup::Advanced => {
-                "more file and backup tools, backup destinations, imports, eggs, game \
-                 versions, activity and container engines"
+                "more file and backup tools, backup destinations, imports and exports, \
+                 modpacks, eggs, game versions, activity and container engines"
             }
         }
     }
@@ -110,6 +110,8 @@ const CORE: &[&str] = &[
     "update_check",
     "update_server",
     "apply_fix",
+    "share_log_preview",
+    "share_log",
     "doctor",
 ];
 

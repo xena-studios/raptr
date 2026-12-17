@@ -2,11 +2,13 @@
 // with their recent history and who's playing. Without the room, the figures ride in the
 // console's toolbar instead.
 import { ArrowRight, Cpu, MemoryStick, Users } from "lucide-react";
+import { useState } from "react";
 import Console from "@/components/console";
+import { ShareLogDialog } from "@/components/share-log";
 import { Stat } from "@/components/stat";
 import { megabytes, playerCount } from "@/lib/format";
 import { Link } from "@/lib/link";
-import { useStats } from "@/lib/machine";
+import { useCan, useStats } from "@/lib/machine";
 import type { ServerDetails } from "@/lib/types";
 import { has } from "./tabs";
 
@@ -18,6 +20,8 @@ export default function ConsoleTab({ server }: { server: ServerDetails }) {
   const memory = running && latest?.memory != null ? megabytes(latest.memory) : "—";
   const hasPlayers = server.players != null || has(server, "players");
   const players = running && server.players ? playerCount(server.players) : "—";
+  const canShare = useCan()("share_log", server.id);
+  const [sharing, setSharing] = useState(false);
 
   return (
     <div className="@container flex h-full gap-4 p-4">
@@ -37,6 +41,7 @@ export default function ConsoleTab({ server }: { server: ServerDetails }) {
             : `${server.game ?? "This game"} takes no console commands. Change it under Settings.`
         }
         className="min-w-0 flex-1"
+        onShareLog={canShare ? () => setSharing(true) : undefined}
         toolbar={
           running && (
             <span className="flex min-w-0 items-center gap-3 overflow-hidden font-mono text-[0.6875rem] whitespace-nowrap text-terminal-dim tabular-nums @4xl:hidden">
@@ -63,6 +68,9 @@ export default function ConsoleTab({ server }: { server: ServerDetails }) {
         />
         {hasPlayers && <Players server={server} />}
       </aside>
+      {canShare && (
+        <ShareLogDialog id={server.id} open={sharing} onClose={() => setSharing(false)} />
+      )}
     </div>
   );
 }

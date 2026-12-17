@@ -70,12 +70,12 @@ day to day. The rest come in groups you turn on:
 <!-- generated: tool-groups (cargo test -p raptr-core protocol; RAPTR_WRITE_PROTOCOL=1 rewrites it) -->
 | Group | What's in it | Tools |
 |---|---|---|
-| `core` | servers, start and stop, console, files, players, add-ons, backups, schedules, settings, updates and crash help (always on) | 34 |
+| `core` | servers, start and stop, console, files, players, add-ons, backups, schedules, settings, updates and crash help (always on) | 36 |
 | `games` | Minecraft worlds, and other games' worlds, mods and Steam Workshop items | 13 |
 | `databases` | database hosts and databases | 55 |
 | `blueprints` | servers described in Git | 16 |
 | `network` | addresses, reachability checks, UPnP and playit.gg sharing | 13 |
-| `advanced` | more file and backup tools, backup destinations, imports, eggs, game versions, activity and container engines | 44 |
+| `advanced` | more file and backup tools, backup destinations, imports and exports, modpacks, eggs, game versions, activity and container engines | 49 |
 <!-- end: tool-groups -->
 
 Turn groups on in **Settings → AI tools** (then click **UPDATE** next to tools you set
@@ -143,7 +143,7 @@ tool to ask you, so you always get to say yes or no first:
 
 <!-- generated: asks-first (cargo test -p raptr-core protocol; RAPTR_WRITE_PROTOCOL=1 rewrites it) -->
 - **Deletes or replaces something:** `delete_server`, `delete_file`, `game_mods_remove`, `game_world_delete`, `db_host_delete`, `db_host_restore`, `db_host_go_back`, `database_delete`, `database_restore`, `database_import`, `database_row_delete`, `database_key_delete`, `database_document_delete`, `database_reader_remove`, `backup_restore`, `backup_restore_files`, `backup_destination_delete`, `world_reset`, `trash_purge`, `trash_empty`, `backup_delete`, `addon_remove`, `schedule_delete`.
-- **Can run code on this computer, open a server to the internet or send data away:** `import_server`, `egg_import`, `db_host_reach_set`, `db_host_update`, `database_password`, `database_use_plugin`, `database_export`, `database_row_save`, `database_query`, `database_query_kill`, `database_key_set`, `database_document_save`, `database_reader_password`, `database_reader_rotate`, `backup_destination_test`, `backup_destination_save`, `files_pull`, `playit_share`, `upnp_forward`, `blueprint_link`, `blueprint_sync`, `blueprint_save`, `blueprint_create`, `blueprint_network_power`, `blueprint_trust`.
+- **Can run code on this computer, open a server to the internet or send data away:** `import_server`, `egg_import`, `db_host_reach_set`, `db_host_update`, `database_password`, `database_use_plugin`, `database_export`, `database_row_save`, `database_query`, `database_query_kill`, `database_key_set`, `database_document_save`, `database_reader_password`, `database_reader_rotate`, `backup_destination_test`, `backup_destination_save`, `files_pull`, `share_log`, `playit_share`, `upnp_forward`, `blueprint_link`, `blueprint_sync`, `blueprint_save`, `blueprint_create`, `blueprint_network_power`, `blueprint_trust`.
 <!-- end: asks-first -->
 
 ## The tools
@@ -160,6 +160,10 @@ one's full description and parameters.
 | `versions` | core | Game versions an egg that runs on this computer offers (Paper, Fabric, Forge, Vanilla, …), newest first; stable only unless include_unstable. |  |
 | `create_server` | core | Make a new server from an egg (or a preset) and start installing it (downloads happen in the background). |  |
 | `import_server` | advanced | Bring an existing server into Raptr: a server folder on this computer, or a .zip/.tar.gz of one (a Pterodactyl backup, a Raptr export). | yes |
+| `modpacks_search` | advanced | Search Modrinth for Minecraft modpacks that run on Fabric, Forge or NeoForge (Quilt packs aren't supported). |  |
+| `modpack_versions` | advanced | A modpack's versions that Raptr can run, newest first, with the Minecraft versions and loaders each is for. |  |
+| `modpack_plan` | advanced | What making a server from a modpack version (or a .mrpack file) takes, before anything is made: its loader and version, Minecraft version, suggested memory, and how many files the server downloads. |  |
+| `modpack_create` | advanced | Make a Minecraft server from a Modrinth modpack version (or a .mrpack file): the right loader, every server-side mod and the pack's settings. |  |
 | `egg_import` | advanced | Import an egg so servers can be made from it: a Pterodactyl or Pelican egg (PTDL_v1/PTDL_v2, JSON or YAML) or a Raptr egg folder, from a path on this computer or an https URL. | yes |
 | `egg_export` | advanced | An egg as Pterodactyl egg JSON (PTDL_v2), which imports into a Pterodactyl or Pelican panel. |  |
 | `delete_server` | core | Delete a stopped server and its whole folder, worlds included. | yes |
@@ -276,9 +280,10 @@ one's full description and parameters.
 | `file_duplicate` | advanced | Copy a file or folder beside itself ("name copy.ext"). |  |
 | `files_compress` | advanced | Pack files or folders of one folder into a .zip or .tar.gz beside them. |  |
 | `file_extract` | advanced | Unpack a .zip, .tar.gz or .tar in its folder. |  |
+| `server_export` | advanced | Save a whole server, settings and all, as one .zip that import_server takes on another computer (Export server). |  |
 | `files_pull` | advanced | Start downloading a file from a public http(s) address into a server's folder (up to 10 GB). | yes |
-| `transfers_list` | advanced | A server's downloads and SFTP imports, newest first: how far each has got, and how it ended (finished ones stay listed for 10 minutes). |  |
-| `transfer_cancel` | advanced | Stop a running download or SFTP import. |  |
+| `transfers_list` | advanced | A server's downloads, SFTP imports and exports, newest first: how far each has got, and how it ended (finished ones stay listed for 10 minutes). |  |
+| `transfer_cancel` | advanced | Stop a running download, SFTP import or export. |  |
 | `trash_list` | advanced | What's in a server's trash (deleted files, kept 7 days). |  |
 | `trash_restore` | advanced | Put something from a server's trash back where it was. |  |
 | `trash_purge` | advanced | Delete something from a server's trash for good. | yes |
@@ -296,6 +301,8 @@ one's full description and parameters.
 | `schedule_run` | advanced | Run a schedule's steps now. |  |
 | `activity_list` | advanced | What happened to a server, newest first: starts, stops, crashes, installs, settings, backups, file and add-on changes, schedule runs. |  |
 | `activity_export` | advanced | Export activity as JSON or CSV (newest first, up to 600 KiB): one server's, or every server's, optionally only since a time. |  |
+| `share_log_preview` | core | The end of a server's log as share_log would upload it to mclo.gs (the last lines of logs/latest.log, or of the console for games without one), with passwords, tokens, IP addresses and the home folder hidden. |  |
+| `share_log` | core | Upload a log share_log_preview showed to mclo.gs, exactly as shown, and return its link to paste where someone's helping. | yes |
 | `apply_fix` | core | Apply the fix server_status's diagnosis suggests (more memory, another Java version, a free port, an add-on…). |  |
 | `network_info` | network | How people reach a server: its address on this network, its ports, whether UPnP forwards them, and its playit.gg address. |  |
 | `connection_test` | network | Test whether a running server can be reached from the internet at this network's public address. |  |

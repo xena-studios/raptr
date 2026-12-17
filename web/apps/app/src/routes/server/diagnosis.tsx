@@ -1,10 +1,11 @@
-import { AlertTriangle, ChevronDown, Network, Sparkles, Wrench } from "lucide-react";
+import { AlertTriangle, ChevronDown, Network, Share2, Sparkles, Wrench } from "lucide-react";
 import { useState } from "react";
+import { ShareLogDialog } from "@/components/share-log";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { message } from "@/lib/errors";
 import { Link } from "@/lib/link";
-import { type Machine, useMachine } from "@/lib/machine";
+import { type Machine, useCan, useMachine } from "@/lib/machine";
 import type { Diagnosis } from "@/lib/types";
 import { useAction } from "@/lib/use-action";
 
@@ -14,6 +15,8 @@ export function DiagnosisBanner({ id, diagnosis }: { id: string; diagnosis: Diag
   const machine = useMachine();
   const { raptr } = machine;
   const [open, setOpen] = useState(false);
+  const canShare = useCan()("share_log", id);
+  const [sharing, setSharing] = useState(false);
   const fix = useAction({
     run: () => raptr.call("apply_fix", { id }),
     done: (r) => r.message,
@@ -54,7 +57,12 @@ export function DiagnosisBanner({ id, diagnosis }: { id: string; diagnosis: Diag
             </>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+          {canShare && (
+            <Button variant="outline" size="sm" onClick={() => setSharing(true)}>
+              <Share2 data-icon="inline-start" /> Share log
+            </Button>
+          )}
           {!machine.remote && (
             <Button variant="outline" size="sm" onClick={() => void askAi(machine, id)}>
               <Sparkles data-icon="inline-start" /> Ask AI
@@ -77,6 +85,7 @@ export function DiagnosisBanner({ id, diagnosis }: { id: string; diagnosis: Diag
           )}
         </div>
       </div>
+      {canShare && <ShareLogDialog id={id} open={sharing} onClose={() => setSharing(false)} />}
     </div>
   );
 }

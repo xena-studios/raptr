@@ -164,6 +164,51 @@ describe("the fake engine", () => {
     expect(files.map((f) => f.name)).toContain("world");
   });
 
+  it("makes a server from a modpack, exports a server and shares a log", async () => {
+    engine = new FakeEngine({ speed: 0 });
+    const raptr = new RaptrClient(engine);
+    // Modpacks: search, a version, its plan, a server that installs.
+    const [top] = await raptr.call("modpacks_search", { query: "" });
+    expect(top?.title).toBe("Cobblemon Official Modpack");
+    const versions = await raptr.call("modpack_versions", { project: "atmpack" });
+    expect(versions[0]?.version_type).toBe("beta");
+    const plan = await raptr.call("modpack_plan", { version: "atm32" });
+    expect(plan).toMatchObject({ loader: "NeoForge", minecraft: "1.21.1", memory: 6144 });
+    await expect(raptr.call("modpack_plan", { path: "/x/notes.txt" })).rejects.toThrow(/mrpack/);
+    const made = await raptr.call("modpack_create", {
+      name: "ATM",
+      version: "atm32",
+      accept_eula: true,
+    });
+    expect(made).toMatchObject({ id: "atm", state: "installing", version: "1.21.1" });
+    for (let i = 0; i < 20; i++) await settle();
+    expect((await raptr.call("server_status", { id: "atm" })).state).toBe("stopped");
+    const lines = (await raptr.call("console_tail", { id: "atm" })).lines.map((l) => l.text);
+    expect(lines).toContain("[raptr] Installed the modpack All the Mods 10 3.2.");
+
+    // Export: a running Minecraft server can; a running Valheim can't.
+    await expect(raptr.call("server_export", { id: "valheim" })).resolves.toBeTruthy();
+    await raptr.call("start", { id: "valheim" });
+    for (let i = 0; i < 20; i++) await settle();
+    await expect(raptr.call("server_export", { id: "valheim" })).rejects.toThrow(/Stop the server/);
+    const { job } = await raptr.call("server_export", { id: "atm" });
+    for (let i = 0; i < 20; i++) await settle();
+    const done = (await raptr.call("transfers_list", { id: "atm" })).find((t) => t.job === job);
+    expect(done).toMatchObject({ kind: "export", state: "done", label: "ATM.zip" });
+    const piece = await raptr.call("export_download", { id: "atm", export: done?.path ?? "" });
+    expect(piece.eof).toBe(true);
+    expect(atob(piece.data).startsWith("PK")).toBe(true);
+
+    // Share log: a preview with secrets hidden, then the link.
+    const preview = await raptr.call("share_log_preview", { id: "smp", lines: 50 });
+    expect(preview.lines).toBeLessThanOrEqual(50);
+    const shared = await raptr.call("share_log", { id: "smp", preview: preview.preview });
+    expect(shared.url).toMatch(/^https:\/\/mclo\.gs\//);
+    await expect(raptr.call("share_log", { id: "smp", preview: preview.preview })).rejects.toThrow(
+      /expired/,
+    );
+  });
+
   it("keeps databases: one for the SMP, a new one, its password and a plugin", async () => {
     engine = new FakeEngine({ speed: 0 });
     const raptr = new RaptrClient(engine);
