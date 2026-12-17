@@ -415,10 +415,11 @@ impl Session {
 
     /// Sends each line from `requests` and hands each line from the engine to `replies`
     /// (control messages like `renewed` aside), renewing the link token as it goes. Ends
-    /// when `requests` closes (`Ok`) or the session does (why).
+    /// when `requests` closes (`Ok`) or the session does (why). `requests` is borrowed so
+    /// the caller can pass on why before senders see it closed.
     pub async fn run(
         mut self,
-        mut requests: mpsc::UnboundedReceiver<String>,
+        requests: &mut mpsc::UnboundedReceiver<String>,
         mut replies: impl FnMut(String) -> bool,
     ) -> Result<(), String> {
         let renew_at =
@@ -507,6 +508,8 @@ pub struct BlockingSession {
     requests: mpsc::UnboundedSender<String>,
     replies: std::sync::mpsc::Receiver<Result<String, String>>,
     machine: Machine,
+    /// Why the session ended, once known.
+    ended: std::sync::Mutex<Option<String>>,
 }
 
 impl BlockingSession {
@@ -538,13 +541,17 @@ impl BlockingSession {
                         }
                     };
                     let _ = ready_tx.send(Ok(session.machine().clone()));
+                    let mut requests_rx = requests_rx;
                     let tx = replies_tx.clone();
                     let ended = session
-                        .run(requests_rx, move |line| tx.send(Ok(line)).is_ok())
+                        .run(&mut requests_rx, move |line| tx.send(Ok(line)).is_ok())
                         .await;
+                    // Why it ended goes out before `requests_rx` drops: a send that finds
+                    // the session closed always finds the reason waiting.
                     if let Err(why) = ended {
                         let _ = replies_tx.send(Err(why));
                     }
+                    drop(requests_rx);
                 });
             })
             .map_err(|e| e.to_string())?;
@@ -555,6 +562,7 @@ impl BlockingSession {
             requests,
             replies,
             machine,
+            ended: Default::default(),
         })
     }
 
@@ -562,25 +570,54 @@ impl BlockingSession {
         &self.machine
     }
 
-    /// Sends one line (a JSON-RPC request).
+    /// Sends one line (a JSON-RPC request). Once the session has ended, says why.
     pub fn send(&self, line: &str) -> Result<(), String> {
-        self.requests
-            .send(line.to_string())
-            .map_err(|_| "the Raptr Cloud session has ended".to_string())
+        if let Some(why) = self.why() {
+            return Err(why);
+        }
+        self.requests.send(line.to_string()).map_err(|_| {
+            // The session thread queues its reason before it stops taking requests, so
+            // it's there to read: replies still unread are moot now.
+            while let Ok(reply) = self.replies.try_recv() {
+                if let Err(why) = reply {
+                    self.remember(&why);
+                }
+            }
+            self.why().unwrap_or_else(|| SESSION_ENDED.into())
+        })
     }
 
     /// The next line from the engine, within `timeout`.
     pub fn recv(&self, timeout: Duration) -> Result<String, SessionRecv> {
+        if let Some(why) = self.why() {
+            return Err(SessionRecv::Closed(why));
+        }
         match self.replies.recv_timeout(timeout) {
             Ok(Ok(line)) => Ok(line),
-            Ok(Err(why)) => Err(SessionRecv::Closed(why)),
+            Ok(Err(why)) => {
+                self.remember(&why);
+                Err(SessionRecv::Closed(why))
+            }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(SessionRecv::Timeout),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(SessionRecv::Closed(
-                "the Raptr Cloud session has ended".into(),
-            )),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Err(SessionRecv::Closed(SESSION_ENDED.into()))
+            }
+        }
+    }
+
+    fn why(&self) -> Option<String> {
+        self.ended.lock().ok()?.clone()
+    }
+
+    fn remember(&self, why: &str) {
+        if let Ok(mut ended) = self.ended.lock() {
+            ended.get_or_insert_with(|| why.to_string());
         }
     }
 }
+
+/// A session that ended without saying why (its thread went away).
+const SESSION_ENDED: &str = "the Raptr Cloud session has ended";
 
 #[cfg(test)]
 mod tests {
@@ -608,6 +645,38 @@ mod tests {
         ] {
             let err = ApiToken::parse(bad).unwrap_err();
             assert!(err.contains("isn't a Raptr API token"), "{bad}: {err}");
+        }
+    }
+
+    /// A session that ends (a revoked token, say) between two requests: the next send
+    /// says why, not just that it's over, and so does everything after.
+    #[test]
+    fn a_closed_session_says_why_on_the_next_send() {
+        let (requests, requests_rx) = mpsc::unbounded_channel();
+        let (replies_tx, replies) = std::sync::mpsc::channel();
+        let session = BlockingSession {
+            requests,
+            replies,
+            machine: Machine {
+                id: "mch_1".into(),
+                name: "Box".into(),
+                public_key: String::new(),
+                online: true,
+            },
+            ended: Default::default(),
+        };
+        // What the session thread does as it ends: a late reply, the reason, then it
+        // stops taking requests.
+        replies_tx.send(Ok("{\"id\":1}".into())).unwrap();
+        replies_tx.send(Err(ended(4014, ""))).unwrap();
+        drop(requests_rx);
+        drop(replies_tx);
+        let why = session.send("{}").unwrap_err();
+        assert!(why.contains("access changed"), "{why}");
+        assert!(session.send("{}").unwrap_err().contains("access changed"));
+        match session.recv(Duration::from_millis(10)) {
+            Err(SessionRecv::Closed(why)) => assert!(why.contains("access changed"), "{why}"),
+            other => panic!("{other:?}"),
         }
     }
 

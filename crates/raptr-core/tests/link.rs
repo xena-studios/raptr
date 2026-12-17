@@ -825,7 +825,11 @@ async fn relay_client(
                 let end = frame["t"] == "close" || frame["t"] == "refused";
                 let _ = sink.send(Message::text(frame.to_string())).await;
                 if end {
+                    // A close handshake, as Cloud's relay does: dropping the socket with
+                    // the client's frames unread would reset it (on Windows, losing the
+                    // reason sent just before).
                     let _ = sink.close().await;
+                    while let Some(Ok(_)) = stream.next().await {}
                     return;
                 }
             }
