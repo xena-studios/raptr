@@ -11,6 +11,11 @@ and [Conventional Commits](https://www.conventionalcommits.org).
   to save and start again in the app, instead of the app saying "already running".
 
 ### Fixed
+- **Raptr stuck on "Raptr is still starting":** when Amber started its guest engine again
+  just as the app took its servers over, the app never got the data folder. It now asks
+  that guest to hand over too, and otherwise works as a client of whichever engine owns
+  the folder (also `raptr serve`, where it used to say "already running" and quit),
+  owning it once that engine goes. The window waits for the engine rather than fail.
 - **A kicked player stayed listed:** a Minecraft server's join and leave lines (a kick or
   a ban included) change who's on at once, rather than at the next ping, up to 10 seconds
   later.

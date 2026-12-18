@@ -37,8 +37,17 @@ its console. So a second owner can't simply attach; one of them has to step asid
   price of one owner.
 - **Nothing else steps aside.** `handoff` fails on the app and on a plain `raptr serve`,
   and only callers on this computer may ask (it's `admin`, `local_only`, and refused for
-  Raptr Cloud callers). If the guest doesn't let go within 15 seconds, the app carries
-  on to its usual "already running" dialog.
+  Raptr Cloud callers).
+- **When the app can't own the folder, it's a client of whoever does**
+  (`control::claim`, the app's `owner` module). A guest's app may start a guest again in
+  the moment between the old one letting go and the app owning the folder (Amber did in
+  packaged QA, and the app sat on "Raptr is still starting"): that guest is asked to
+  hand over too. After two handoffs, or when the owner isn't a guest (`raptr serve`, the
+  service), the app connects to the owner's socket and its window works through that,
+  as any client's would. When that owner goes away, the app claims the folder again,
+  and owns it once nobody else does. While it claims, the window's calls wait (up to 30
+  seconds); once there's an engine, the window reads everything again. An owner that
+  holds the folder without answering is said in a dialog, and the app keeps trying.
 - **Guests start only when nobody owns the folder.** Amber connects to whoever owns it
   (the app or any `raptr serve`) and starts `raptr serve --guest amber` only when
   nothing answers. When the owner goes away (the app quits, or a guest hands over),
@@ -55,5 +64,7 @@ its console. So a second owner can't simply attach; one of them has to step asid
 - Handing over restarts the servers that were running. Keeping them running across
   owners would need the engine to re-adopt server processes and their consoles, which
   it doesn't do today; it's not worth it for a moment's restart when the app opens.
-- An engine the person runs as a service still has to be stopped by hand to open the app
-  as the owner. A later change could make the app a client of such an engine instead.
+- With an engine the person runs as a service, the app is its client: the window works,
+  but the servers stay that engine's (the tray and notifications follow only servers
+  the app's own engine runs). Stopping the service and opening the app again makes the
+  app the owner.

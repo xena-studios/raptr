@@ -4,7 +4,9 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use raptr_core::integrations::control::{Client, ControlError, Guest, Server, StartError};
+use raptr_core::integrations::control::{
+    Claim, Client, ControlError, Guest, HANDOFFS, Server, StartError, claim, claim_with,
+};
 use raptr_core::storage::paths::Paths;
 use serde_json::{Value, json};
 
@@ -870,4 +872,93 @@ fn other_engines_never_hand_over() {
     assert_eq!(Client::take_over_from_guest(&paths).unwrap(), None);
     // Still serving.
     assert!(Client::connect(&paths).is_ok());
+}
+
+/// A guest engine on `paths`, as Amber starts it (`raptr serve --guest amber`): it lets go
+/// of the folder when it hands over, as `raptr serve` exits then.
+fn start_guest(paths: &Paths) -> raptr_core::Core {
+    let core = raptr_core::Core::new(paths.clone()).unwrap();
+    let slot: std::sync::Arc<std::sync::Mutex<Option<Server>>> = Default::default();
+    let release = slot.clone();
+    let server = Server::start_guest(
+        &core,
+        Guest {
+            name: "amber".into(),
+            on_handoff: std::sync::Arc::new(move || {
+                let release = release.clone();
+                std::thread::spawn(move || drop(release.lock().unwrap().take()));
+            }),
+        },
+    )
+    .unwrap();
+    *slot.lock().unwrap() = Some(server);
+    core
+}
+
+/// The race packaged QA found: the app took the folder over from Amber's guest, and Amber
+/// started its guest again before the app owned it. The app asks that one to hand over
+/// too, and owns the folder (it used to stay on "Raptr is still starting").
+#[test]
+fn a_guest_started_again_during_a_take_over_hands_over_too() {
+    let (dir, _core) = setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let mut guests = vec![start_guest(&paths)];
+    let app = raptr_core::Core::new(paths.clone()).unwrap();
+    let claimed = claim_with(&app, None, |paths| {
+        let taken = Client::take_over_from_guest(paths);
+        // Amber saw its engine go and nobody else answer yet: it starts one again.
+        if guests.len() == 1 {
+            guests.push(start_guest(paths));
+        }
+        taken
+    })
+    .unwrap();
+    assert_eq!(guests.len(), 2);
+    let Claim::Owner(_server) = claimed else {
+        panic!("the app should own the folder: {claimed:?}");
+    };
+    let client = Client::connect(&paths).unwrap();
+    assert!(client.hello["guest"].is_null(), "{}", client.hello);
+}
+
+/// A guest its app keeps starting again isn't taken over forever: after [`HANDOFFS`] the
+/// app is its client, and works through it.
+#[test]
+fn a_guest_that_keeps_coming_back_gets_the_app_as_a_client() {
+    let (dir, _core) = setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let mut guests = vec![start_guest(&paths)];
+    let app = raptr_core::Core::new(paths.clone()).unwrap();
+    let mut asked = 0;
+    let claimed = claim_with(&app, None, |paths| {
+        asked += 1;
+        let taken = Client::take_over_from_guest(paths);
+        guests.push(start_guest(paths));
+        taken
+    })
+    .unwrap();
+    assert_eq!(asked, HANDOFFS);
+    match claimed {
+        Claim::Client(hello) => assert_eq!(hello["guest"], "amber"),
+        other => panic!("the app should be a client: {other:?}"),
+    }
+    let mut client = Client::connect(&paths).unwrap();
+    assert_eq!(client.list_servers().unwrap(), json!([]));
+}
+
+/// An engine the person runs (`raptr serve`) isn't asked to hand over: the app is its
+/// client, where it used to say "already running" and quit.
+#[test]
+fn the_app_is_a_client_of_an_engine_the_person_runs() {
+    let (dir, core) = setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _serve = Server::start(&core, None).unwrap();
+    let app = raptr_core::Core::new(paths.clone()).unwrap();
+    match claim(&app, None).unwrap() {
+        Claim::Client(hello) => {
+            assert!(hello["guest"].is_null());
+            assert_eq!(hello["window"], false);
+        }
+        other => panic!("the app should be a client: {other:?}"),
+    }
 }

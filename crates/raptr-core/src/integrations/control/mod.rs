@@ -67,6 +67,7 @@
 mod app;
 mod backups;
 mod blueprints;
+mod claim;
 mod client;
 mod console;
 mod database_browser;
@@ -100,6 +101,7 @@ use crate::storage::paths::Paths;
 use console::{Consoles, event_tap};
 use methods::dispatch;
 
+pub use claim::{Claim, HANDOFFS, claim, claim_with};
 pub use client::{Client, RawStream, Tail, TailLine, open_raw};
 pub use databases::call as call_databases;
 pub use game::call as call_game;
