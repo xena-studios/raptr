@@ -66,7 +66,6 @@ notes](docs/releases/v0.1.0.md).
   [performance budgets](docs/PERFORMANCE.md).
 
 ### Known issues
-- Windows and Linux builds haven't been run on real machines yet.
 - GNOME without the AppIndicator extension has no tray; closing the window quits.
 - WebKitGTK performance on Linux isn't measured yet.
 - The phone app's safe areas on iOS aren't checked on a device yet.
