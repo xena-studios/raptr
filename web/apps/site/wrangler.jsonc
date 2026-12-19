@@ -1,17 +1,44 @@
-// raptr.dev: the site's build (dist/) as a Cloudflare Worker with static assets
-// only, no Worker code. Headers (the CSP among them) are in public/_headers;
-// unknown paths get dist/404.html with a 404 status.
+// raptr.dev: the site's build (dist/) as a Cloudflare Worker with static assets.
+// Headers (the CSP among them) are in public/_headers; unknown paths get dist/404.html
+// with a 404 status.
+//
+// src/worker.ts runs first only for pages and /get/ (run_worker_first below): it
+// serves a campaign's hero for /?c=<id> and counts views and downloads in Workers
+// Analytics Engine (the "raptr_site" dataset, made on the first deploy). Files such as
+// scripts, styles, fonts and images go straight to the assets, without the Worker.
 //
 // Deployed by .github/workflows/site.yml on pushes to main; the custom domain raptr.dev
 // is attached to the "raptr-site" Worker in the dashboard.
 {
   "name": "raptr-site",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
-    "not_found_handling": "404-page"
+    "not_found_handling": "404-page",
+    "run_worker_first": [
+      "/*",
+      "!/_astro/*",
+      "!/assets/*",
+      "!/pagefind/*",
+      "!/email/*",
+      "!/*.css",
+      "!/*.js",
+      "!/*.png",
+      "!/*.jpg",
+      "!/*.webp",
+      "!/*.svg",
+      "!/*.ico",
+      "!/*.woff2",
+      "!/*.xml",
+      "!/*.txt",
+      "!/*.json",
+      "!/*.sh"
+    ]
   },
+  "analytics_engine_datasets": [{ "binding": "COUNTS", "dataset": "raptr_site" }],
   // Only the custom domain, attached once by hand: no workers.dev or preview
   // addresses.
   "workers_dev": false,

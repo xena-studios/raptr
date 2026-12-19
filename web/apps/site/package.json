@@ -9,7 +9,9 @@
     "preview": "astro preview",
     "check": "astro check",
     "og": "node scripts/og.mjs",
-    "library": "node scripts/library.mjs"
+    "library": "node scripts/library.mjs",
+    "test": "vitest run",
+    "stats": "node scripts/stats.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "0.43.2",
@@ -25,6 +27,7 @@
     "@resvg/resvg-js": "2.6.2",
     "starlight-links-validator": "0.27.1",
     "typescript": "6.0.3",
+    "vitest": "5.1.2",
     "yaml": "2.9.1"
   }
 }

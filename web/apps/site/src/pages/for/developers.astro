@@ -1,0 +1,160 @@
+---
+// For developers: the "T3 Code for Minecraft servers" campaign (src/data/messaging.ts).
+// The hero says it, the strip backs it with three things that are true today, and the
+// terminal shows the real `raptr` command (docs/cli).
+import Arrow from "../../components/Arrow.astro";
+import Mark from "../../components/Mark.astro";
+import OsDetect from "../../components/OsDetect.astro";
+import library from "../../data/library.json";
+import { DEVELOPERS, fill } from "../../data/messaging";
+import { REPO_URL, latestRelease } from "../../data/release";
+import Base from "../../layouts/Base.astro";
+
+const c = DEVELOPERS;
+const release = await latestRelease();
+const roughCount = library.count - (library.count % 50);
+const beta = release?.version.startsWith("0.");
+
+// What the terminal shows: real commands from the CLI docs, with made-up names.
+const lines: [kind: "cmd" | "out", text: string][] = [
+  ["cmd", "raptr create smp --preset survival-with-friends --accept-eula"],
+  ["out", "created smp (minecraft/paper 1.21.10)"],
+  ["cmd", "raptr start smp"],
+  ["cmd", "raptr status smp"],
+  ["out", "RUNNING  0/20 players  192.168.1.24:25565"],
+  ["cmd", "raptr open smp --editor zed"],
+  ["cmd", "raptr mcp"],
+  ["out", "# what your AI tool runs to make, fix and run servers"],
+];
+
+const points: { title: string; text: string; href: string; link: string }[] = [
+  {
+    title: "An app, not a panel.",
+    text: "A small native app for macOS, Windows and Linux, with no web panel to host or keep updated. It lives in your menu bar or system tray, so servers keep running with the window closed.",
+    href: "/features/",
+    link: "Every feature",
+  },
+  {
+    title: "Your tools, plugged in.",
+    text: "Open any server's folder in your editor or a terminal from the app. Any AI tool can make, fix and run servers through the built-in MCP server, and asks before anything destructive.",
+    href: "/docs/ai-tools/",
+    link: "AI tools",
+  },
+  {
+    title: "Scriptable and open.",
+    text: "Everything the app does, the raptr command does too, and raptr serve runs the same engine on a spare Linux box over SSH. Free and open source under the AGPL-3.0, with no account needed.",
+    href: "/docs/cli/",
+    link: "The raptr command",
+  },
+];
+---
+
+<Base
+  title={c.shareTitle}
+  fullTitle
+  description={c.shareDescription}
+  ogImage={`/og-${c.id}.png`}
+  ogAlt={`The Raptr logo: ${c.headline.join(" ")}`}
+  campaign={c.id}
+>
+  <!-- Hero: the comparison on the left, the real command on the right -->
+  <section class="relative overflow-hidden" aria-labelledby="hero-title">
+    <div class="grid-field pointer-events-none absolute inset-x-0 top-0 h-[48rem]" aria-hidden="true"></div>
+    <div class="wrap relative grid gap-12 pt-12 pb-20 sm:pt-16 lg:min-h-[min(calc(100svh-4rem),56rem)] lg:grid-cols-2 lg:items-center lg:gap-10 lg:py-16">
+      <div>
+        <h1 id="hero-title" class="h-display hero-title enter">
+          {c.headline[0]}<br class="hidden sm:inline" /> <span class="text-accent">{c.headline[1]}</span>
+        </h1>
+        <p class="lede enter mt-6" style="--d: 80ms">{fill(c.lede, roughCount)}</p>
+        <div class="enter mt-9 flex flex-wrap items-center gap-x-6 gap-y-4" style="--d: 140ms">
+          <a href={`/download/?c=${c.id}`} class="btn btn-primary btn-lg" data-os-href data-os-cta>Download Raptr</a>
+          <a href={REPO_URL} class="link-quiet">Source on GitHub <Arrow /></a>
+        </div>
+        <p class="enter mt-6 font-mono text-xs tracking-wide text-balance text-text-muted uppercase" style="--d: 200ms">
+          {
+            release ? (
+              <>
+                Version {release.version}{beta && <span class="chip ml-2 text-warn">Beta</span>} · <span class="text-text">Free</span> · AGPL-3.0 · {roughCount}+ games and apps
+              </>
+            ) : (
+              <>
+                <span class="chip text-warn">0.1 beta coming soon</span> · Free · AGPL-3.0 · {roughCount}+ games and apps
+              </>
+            )
+          }
+        </p>
+      </div>
+      <div
+        class="term enter flex w-full max-w-xl flex-col overflow-hidden lg:max-w-none"
+        style="--d: 120ms"
+        role="img"
+        aria-label="An example in a terminal: raptr create makes a Minecraft server from the Survival with friends preset, raptr start starts it, raptr status shows it running with 0 of 20 players at 192.168.1.24:25565, raptr open opens its folder in an editor, and raptr mcp is what an AI tool runs to use Raptr."
+      >
+        <div class="flex h-9 items-center gap-2 border-b border-terminal-rule px-3.5" aria-hidden="true">
+          <span class="size-2.5 rounded-full bg-terminal-rule"></span>
+          <span class="size-2.5 rounded-full bg-terminal-rule"></span>
+          <span class="size-2.5 rounded-full bg-terminal-rule"></span>
+          <span class="ml-auto font-mono text-[0.6875rem] text-terminal-dim">~ · zsh</span>
+        </div>
+        <div class="overflow-x-auto p-5 text-[0.8125rem] leading-relaxed" aria-hidden="true">
+          {
+            lines.map(([kind, text]) => (
+              <p class:list={["whitespace-pre", kind === "cmd" ? "mt-3 text-[#e3dedd] first:mt-0" : "mt-1 text-[#8c8584]"]}>
+                {kind === "cmd" && <span class="text-[#f05653]">$ </span>}
+                {kind === "out" && text.startsWith("RUNNING") ? (
+                  <>
+                    <span class="text-[#66da85]">RUNNING</span>
+                    {text.slice("RUNNING".length)}
+                  </>
+                ) : (
+                  text
+                )}
+              </p>
+            ))
+          }
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Three things that make the comparison true: one ruled strip -->
+  <section class="section" aria-labelledby="why-title">
+    <div class="wrap">
+      <h2 id="why-title" class="h-section max-w-3xl">Built like the tools you already like.</h2>
+      <p class="lede mt-5">
+        Fast, local and open, with the simple path first. Minecraft is first-class, and the same app runs {roughCount}+ other
+        games and self-hosted apps.
+      </p>
+      <div class="mt-12 grid overflow-hidden rounded-md border border-rule md:grid-cols-3">
+        {
+          points.map((p, i) => (
+            <div class:list={["border-rule p-6 sm:p-7", i > 0 && "border-t md:border-t-0 md:border-l"]}>
+              <h3 class="text-lg font-bold">{p.title}</h3>
+              <p class="mt-2 text-[0.9375rem] text-text-muted">{p.text}</p>
+              <a href={p.href} class="link-quiet mt-4">
+                {p.link} <Arrow />
+              </a>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <!-- Close -->
+  <section class="section relative overflow-hidden text-center" aria-labelledby="cta-title">
+    <div class="grid-field grid-field-up pointer-events-none absolute inset-x-0 bottom-0 h-[32rem]" aria-hidden="true"></div>
+    <div class="wrap relative">
+      <Mark class="mx-auto h-auto w-14 text-accent sm:w-16" />
+      <h2 id="cta-title" class="h-display mx-auto mt-8 max-w-3xl">Start your first server tonight.</h2>
+      <p class="lede mx-auto mt-6">Free, open source, and a few minutes from download to your first “Done”.</p>
+      <div class="mt-9 flex flex-col justify-center gap-3 xs:flex-row">
+        <a href={`/download/?c=${c.id}`} class="btn btn-primary btn-lg" data-os-href data-os-cta>Download Raptr</a>
+        <a href="/" class="btn btn-lg">See everything Raptr does</a>
+      </div>
+      <p class="mt-10 text-xs text-text-muted">Raptr isn't affiliated with T3 Code.</p>
+    </div>
+  </section>
+
+  <OsDetect />
+</Base>

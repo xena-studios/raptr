@@ -11,24 +11,35 @@ interface Props {
   description: string;
   /** "article" for blog posts. */
   type?: "website" | "article";
-  /** Leave out of search results (the 404 page). */
+  /** Leave out of search results (the 404 page, campaign copies of the home page). */
   noindex?: boolean;
+  /** `title` is already the whole title (the home page's tagline). */
+  fullTitle?: boolean;
+  /** Where search engines should look instead (a campaign copy points at "/"). */
+  canonicalPath?: string;
+  /** The social card, from public/ (scripts/og.mjs draws one per campaign). */
+  ogImage?: string;
+  /** What the social card shows, for screen readers. */
+  ogAlt?: string;
+  /** The campaign this page belongs to (src/data/messaging.ts): download links carry it. */
+  campaign?: string;
 }
 
-const { title, description, type = "website", noindex = false } = Astro.props;
-const canonical = new URL(Astro.url.pathname, Astro.site);
-const fullTitle = title === "Raptr" ? "Raptr: your own game server, in a couple of clicks" : `${title} · Raptr`;
-const og = new URL("/og.png", Astro.site);
+const { title, description, type = "website", noindex = false, fullTitle: whole = false, canonicalPath, ogImage = "/og.png", ogAlt = "The Raptr logo: game servers, minus the admin work.", campaign } = Astro.props;
+const canonical = new URL(canonicalPath ?? Astro.url.pathname, Astro.site);
+const fullTitle = whole ? title : `${title} · Raptr`;
+const og = new URL(ogImage, Astro.site);
 ---
 
 <!doctype html>
-<html lang="en" dir="ltr">
+<html lang="en" dir="ltr" data-campaign={campaign}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
-    {noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonical} />}
+    {noindex && <meta name="robots" content="noindex" />}
+    {(!noindex || canonicalPath) && <link rel="canonical" href={canonical} />}
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -45,7 +56,7 @@ const og = new URL("/og.png", Astro.site);
     <meta property="og:image" content={og} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="The Raptr logo: your own game server, in a couple of clicks." />
+    <meta property="og:image:alt" content={ogAlt} />
     <meta name="twitter:card" content="summary_large_image" />
     <slot name="head" />
   </head>

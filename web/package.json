@@ -15,7 +15,7 @@
     "check": "biome check && pnpm --filter @raptr/tokens check && node ../scripts/brand.mjs --check && pnpm --filter @raptr/protocol check && pnpm --filter @raptr/app check && pnpm --filter @raptr/cloud check && pnpm --filter @raptr/site check",
     "format": "biome check --write",
     "cloud": "pnpm --filter @raptr/cloud dev",
-    "test": "pnpm --filter @raptr/protocol test && pnpm --filter @raptr/app test && pnpm --filter @raptr/cloud test",
+    "test": "pnpm --filter @raptr/protocol test && pnpm --filter @raptr/app test && pnpm --filter @raptr/cloud test && pnpm --filter @raptr/site test",
     "e2e": "pnpm --filter @raptr/app e2e",
     "e2e:build": "pnpm --filter @raptr/app e2e:build",
     "e2e:perf": "pnpm --filter @raptr/app e2e:perf"

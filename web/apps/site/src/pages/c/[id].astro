@@ -1,0 +1,15 @@
+---
+// The home page with another campaign's hero, for raptr.dev/?c=<id> (the site Worker
+// serves these; they're left out of search and point search engines at raptr.dev/).
+import HomePage from "../../components/HomePage.astro";
+import { HOME_VARIANTS, campaign } from "../../data/messaging";
+
+export function getStaticPaths() {
+  return HOME_VARIANTS.map((id) => ({ params: { id } }));
+}
+
+const c = campaign(Astro.params.id);
+if (!c) throw new Error(`no campaign ${Astro.params.id}`);
+---
+
+<HomePage campaign={c} variant />
