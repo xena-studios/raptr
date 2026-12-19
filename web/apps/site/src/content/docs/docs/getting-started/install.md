@@ -24,14 +24,9 @@ look for "Chip: Apple M…" (Apple Silicon) or "Processor: Intel".
 2. Drag **Raptr** into **Applications**.
 3. Open Raptr from Applications.
 
-If macOS says Raptr can't be opened (or "Apple could not verify" it), the build you have
-isn't signed by Apple yet. Press **Done**, then open **System Settings → Privacy &
-Security**, scroll down to the message about Raptr and press **Open Anyway**. You only
-need to do this once. (On macOS 15 and newer, right-click → **Open** no longer skips this.)
-
-If macOS says Raptr "is damaged and can't be opened", it means the download is
-quarantined, not broken. In Terminal, run
-`xattr -cr /Applications/Raptr.app`, then open it again.
+Raptr is signed with a Developer ID and notarised by Apple, so it opens like any other
+app. The first time, macOS asks whether to open an app downloaded from the internet:
+press **Open**.
 
 On Apple Silicon, a few servers are made only for Intel and need Rosetta. Raptr tells you
 when; see [Apple Silicon](/docs/library/#apple-silicon).
