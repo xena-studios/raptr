@@ -9,7 +9,6 @@ import {
   RELEASES_URL,
   REPO_URL,
   type OsId,
-  latestAsset,
   latestRelease,
 } from "../data/release";
 import Base from "../layouts/Base.astro";
@@ -17,11 +16,6 @@ import Base from "../layouts/Base.astro";
 const release = await latestRelease();
 // 0.x releases are betas: say so next to the version.
 const beta = release?.version.startsWith("0.");
-// Windows and Linux builds haven't been tried on real machines yet: say so until they have.
-const early: Partial<Record<OsId, string>> = {
-  windows: "Early: not yet tested on real machines.",
-  linux: "Early: not yet tested on real machines.",
-};
 const oses: OsId[] = ["mac", "windows", "linux"];
 const notes: Record<OsId, string> = {
   mac: "Not sure which Mac you have? Apple menu → About This Mac: “Chip: Apple M…” means Apple Silicon.",
@@ -71,15 +65,14 @@ const notes: Record<OsId, string> = {
               </h2>
               <span class="chip hidden text-accent group-data-[detected]:inline">Your system</span>
             </div>
-            {early[os] && <p class="mt-2 text-sm text-warn">{early[os]}</p>}
             <ul class="mt-5 space-y-2.5">
               {DOWNLOADS.filter((d) => d.os === os).map((d, i) => (
                 <li>
                   {release ? (
                     <a
-                      href={latestAsset(d.file)}
+                      href={`/get/${d.file}`}
                       class:list={["btn w-full justify-between", i === 0 && "btn-primary"]}
-                      download
+                      data-get
                     >
                       <span>{d.label}</span>
                       <Arrow dir="down" class="opacity-80" />

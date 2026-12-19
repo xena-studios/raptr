@@ -7,7 +7,9 @@
 //
 //   pnpm --filter @raptr/site og
 //
-// Both PNGs are committed; re-run this when the marks, colours or line change.
+// The PNGs are committed; re-run this when the marks, colours or a campaign's
+// headline (src/data/messaging.ts) change. Each campaign gets its own card:
+// public/og.png for the home page, public/og-<id>.png for the others.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -15,6 +17,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 import { Resvg } from "@resvg/resvg-js";
+import { CAMPAIGNS, HOME } from "../src/data/messaging.ts";
 
 const site = join(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
@@ -83,7 +86,8 @@ const sans = `font-family="Hanken Grotesk"`;
 // The 500 file names its family "JetBrains Mono Medium".
 const mono = `font-family="JetBrains Mono Medium"`;
 
-const og = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+const esc = (t) => t.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+const card = (headline) => `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <rect width="${W}" height="${H}" fill="${c.bg}"/>
   <rect y="${H - 8}" width="${W}" height="8" fill="${c.accent}"/>
   <g transform="translate(${pad} ${pad - 6}) scale(1.6)">
@@ -92,11 +96,14 @@ const og = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" v
   </g>
   <text x="${W - pad}" y="${pad + 44}" text-anchor="end" ${mono} font-size="22" letter-spacing="0.9" fill="${c.ok}">[ RUNNING ]</text>
   <text x="${pad}" y="330" ${mono} font-size="22" letter-spacing="1.8" fill="${c["text-muted"]}"><tspan fill="${c.accent}">//</tspan> RAPTR.DEV</text>
-  <text x="${pad}" y="412" ${sans} font-weight="700" font-size="76" letter-spacing="-1.1" fill="${c.text}">Your own game server,</text>
-  <text x="${pad}" y="498" ${sans} font-weight="700" font-size="76" letter-spacing="-1.1" fill="${c.accent}">in a couple of clicks.</text>
+  <text x="${pad}" y="412" ${sans} font-weight="700" font-size="76" letter-spacing="-1.1" fill="${c.text}">${esc(headline[0])}</text>
+  <text x="${pad}" y="498" ${sans} font-weight="700" font-size="76" letter-spacing="-1.1" fill="${c.accent}">${esc(headline[1])}</text>
   <text x="${pad}" y="${H - 64}" ${sans} font-size="26" fill="${c["text-muted"]}">${count}+ games and apps  ·  macOS, Windows, Linux  ·  Free and open source</text>
 </svg>`;
-writeFileSync(join(site, "public/og.png"), new Resvg(og, { font }).render().asPng());
+for (const campaign of CAMPAIGNS) {
+  const file = campaign === HOME ? "og.png" : `og-${campaign.id}.png`;
+  writeFileSync(join(site, "public", file), new Resvg(card(campaign.headline), { font }).render().asPng());
+}
 
 // Apple touch icon: the claw R on the red tile, square (iOS rounds it).
 const icon = readFileSync(join(site, "src/assets/brand/icon.svg"), "utf8").replace(/rx="96"/, 'rx="0"');

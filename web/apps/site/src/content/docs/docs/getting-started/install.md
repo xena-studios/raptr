@@ -8,12 +8,6 @@ first: Raptr downloads Java and each server itself.
 
 Get the installer for your computer from the [download page](/download/).
 
-:::caution[Windows and Linux are early]
-The Windows and Linux builds are early: not yet tested on real machines. They should
-work; if something doesn't, please
-[open an issue](https://github.com/xena-studios/raptr/issues).
-:::
-
 ## macOS
 
 Raptr runs on macOS 12.3 (Monterey) or later, on Apple Silicon (M1 and newer) and Intel Macs. Pick
@@ -33,7 +27,7 @@ when; see [Apple Silicon](/docs/library/#apple-silicon).
 
 ## Windows
 
-Early: not yet tested on real machines. Raptr runs on Windows 10 (version 1809 or later) and 11. Run the `.exe` installer. It installs just for you, so
+Raptr runs on Windows 10 (version 1809 or later) and 11. Run the `.exe` installer. It installs just for you, so
 it doesn't ask for an administrator.
 
 If Windows SmartScreen says "Windows protected your PC", the build isn't signed yet.
@@ -44,7 +38,7 @@ network. Allow it on **private networks** so friends on your Wi-Fi can join.
 
 ## Linux
 
-Early: not yet tested on real machines. Raptr runs on 64-bit (x64) Linux with X11 or Wayland and WebKitGTK 4.1: Ubuntu 22.04,
+Raptr runs on 64-bit (x64) Linux with X11 or Wayland and WebKitGTK 4.1: Ubuntu 22.04,
 Debian 12, Fedora 38 or anything newer.
 
 - **Debian, Ubuntu and friends:** install the `.deb`, for example

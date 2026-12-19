@@ -38,7 +38,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   description="What the Raptr app, raptr.dev and Raptr Cloud collect, why, who sees it, how long it's kept, and your rights. The app has no telemetry; Raptr Cloud is end-to-end encrypted."
   heading="Privacy Policy"
   lede="The Raptr app collects nothing about you. Raptr Cloud, which is optional, keeps only what it needs to sign you in and connect you to your machines, and it can't read what you do on them."
-  updated="2026-12-17"
+  updated="2026-12-19"
   toc={toc}
 >
   <Fragment slot="summary">
@@ -215,16 +215,22 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
   <h2 id="website">{n("website")}</h2>
   <ul>
     <li>
-      raptr.dev sets <strong>no cookies</strong> and uses no analytics, trackers, or third-party scripts or fonts. Everything is
-      served from raptr.dev.
+      raptr.dev sets <strong>no cookies</strong> and loads no trackers, or third-party scripts or fonts. Everything is served from
+      raptr.dev.
+    </li>
+    <li>
+      <strong>We count visits and downloads</strong> on our own server, to see which pages and posts bring people to Raptr. Each
+      count holds only the page or file, the campaign in the link (such as <code>?c=t3</code>), the domain of the site you came
+      from (not the full address) and your country. It holds no IP address, browser details, cookie or identifier, so it can't be
+      tied to you or follow you from page to page. The counts are kept in Cloudflare Workers Analytics Engine for 3 months.
     </li>
     <li>
       Our host, <strong>Cloudflare</strong>, processes your IP address and standard request information (such as your browser's
       user agent and the page asked for) to deliver the site and protect it from abuse.
     </li>
     <li>
-      The download page works out your operating system in your browser and stores nothing. The downloads themselves come from
-      GitHub Releases, under GitHub's privacy policy.
+      The download page works out your operating system in your browser and stores nothing. A download goes through raptr.dev
+      (where it's counted, as above) to GitHub Releases, which serves the file under GitHub's privacy policy.
     </li>
     <li>The docs' search runs in your browser. What you search for isn't sent anywhere.</li>
   </ul>
@@ -467,6 +473,7 @@ const n = (id: string) => `${no(id)}. ${toc[no(id) - 1]![1]}`;
           </td>
         </tr>
         <tr><td>Cloudflare request logs</td><td>Up to 7 days</td></tr>
+        <tr><td>raptr.dev's visit and download counts (no personal data)</td><td>3 months</td></tr>
         <tr><td>Database backups (point-in-time recovery)</td><td>Up to 30 days</td></tr>
         <tr><td>Records of sent emails, at Resend</td><td>30 days</td></tr>
         <tr><td>Support correspondence</td><td>Up to 2 years after your last message, unless we need it longer to resolve a dispute or meet a legal duty</td></tr>
