@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails if any commit in <base>..<head> lacks a Signed-off-by line matching its author.
-# Commits by bots (Dependabot, GitHub Actions and other `[bot]` accounts) are exempt:
+# Commits by bots (Renovate, GitHub Actions and other `[bot]` accounts) are exempt:
 # a bot can't certify the DCO, and its changes are reviewed by whoever merges them.
 # Usage: scripts/check-dco.sh <base> <head>
 set -euo pipefail
