@@ -32,7 +32,7 @@ docs/                  ROADMAP, ARCHITECTURE, PLATFORMS, RELEASING, BRAND, PERFO
                        EGG-QA, link-protocol, decisions/, releases/
 scripts/               check-cross, check-dco, check-lock-age, brand, icons and image checks
 .github/               CI (Rust, web, Cloud, site, yolks, fuzz, databases), release, DCO
-                       check, templates, Dependabot
+                       check, templates (Renovate is renovate.json at the root)
 ```
 
 `web/` is a pnpm workspace with its own README.
@@ -192,9 +192,10 @@ any crash as an artifact. `fuzz/Cargo.lock` is committed, like the root one.
 Add one only when it's truly needed, pinned to an exact version that was published
 **at least 14 days ago** (check crates.io or npm). The rule is enforced three ways:
 pnpm refuses younger versions (`minimumReleaseAge` in `web/pnpm-workspace.yaml`),
-Dependabot waits 14 days (`cooldown`), and `scripts/check-lock-age.mjs` fails a pull
-request whose `Cargo.lock` or `pnpm-lock.yaml` adds a younger version. A security fix
-that can't wait gets the `security-fix` label, which turns that failure into a warning.
+Renovate waits 14 days (`minimumReleaseAge` in `renovate.json`), and
+`scripts/check-lock-age.mjs` fails a pull request whose `Cargo.lock` or `pnpm-lock.yaml`
+adds a younger version. A security fix that can't wait gets the `security-fix` label
+(Renovate adds it to its security PRs), which turns that failure into a warning.
 
 ## Developer Certificate of Origin (DCO)
 
@@ -209,7 +210,7 @@ git commit -s -m "feat(console): copy the selection"
 This adds `Signed-off-by: Your Name <you@example.com>`, certifying you wrote the change
 (or have the right to submit it) under the project's licence. The name and email must
 match the commit author; CI checks it on pull requests (`scripts/check-dco.sh`). Commits
-by bots such as Dependabot are exempt.
+by bots such as Renovate are exempt.
 Forgot? `git commit --amend -s`, or `git rebase --signoff main` for a branch.
 
 ## Commits
