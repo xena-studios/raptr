@@ -394,9 +394,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Not "assets": that's the repo's own folder (brand sources, icons), which the
+      # checkout above brings along.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: assets
+          path: release-files
           merge-multiple: true
       - name: Every expected asset is there
         run: |
@@ -404,14 +406,14 @@ jobs:
           # The download page and install.sh link to these names.
           for name in $(grep -oE '"raptr-[^"]+"' web/apps/site/src/data/release.ts | tr -d '"') \
             THIRD-PARTY-NOTICES.txt; do
-            [ -f "assets/$name" ] || { echo "::error::$name is missing"; missing=1; }
+            [ -f "release-files/$name" ] || { echo "::error::$name is missing"; missing=1; }
           done
           # The updater bundles (.github/scripts/updater-manifest.mjs) and their signatures.
           for name in raptr-macos-arm64.app.tar.gz raptr-macos-x64.app.tar.gz \
             raptr-windows-x64-setup.exe raptr-linux-x64.AppImage raptr-linux-x64.deb; do
-            [ -f "assets/$name.sig" ] || { echo "::error::$name.sig is missing"; missing=1; }
+            [ -f "release-files/$name.sig" ] || { echo "::error::$name.sig is missing"; missing=1; }
           done
-          ls -la assets
+          ls -la release-files
           exit "$missing"
       # A signature the app's key can't check would make every update fail.
       - name: Every updater signature matches the app's key
@@ -420,7 +422,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends minisign >/dev/null
           # Tauri's key and signatures are minisign files, base64-encoded once more.
           echo "$PUBKEY" | base64 -d > "$RUNNER_TEMP/updater.pub"
-          for sig in assets/*.sig; do
+          for sig in release-files/*.sig; do
             base64 -d < "$sig" > "$RUNNER_TEMP/updater.minisig"
             minisign -V -q -p "$RUNNER_TEMP/updater.pub" -x "$RUNNER_TEMP/updater.minisig" \
               -m "${sig%.sig}" || { echo "::error::$sig doesn't verify"; exit 1; }
@@ -429,17 +431,17 @@ jobs:
       - name: The update manifest can be written
         run: |
           mkdir -p "$RUNNER_TEMP/sigs"
-          cp assets/*.sig "$RUNNER_TEMP/sigs/"
+          cp release-files/*.sig "$RUNNER_TEMP/sigs/"
           node .github/scripts/updater-manifest.mjs "v0.0.0-check" "$RUNNER_TEMP/sigs" > "$RUNNER_TEMP/latest.json"
           n="$(node -e 'console.log(Object.keys(require(process.argv[1]).platforms).length)' "$RUNNER_TEMP/latest.json")"
           [ "$n" = 6 ] || { echo "::error::the manifest has $n platforms, not 6"; cat "$RUNNER_TEMP/latest.json"; exit 1; }
       - name: Checksums
-        working-directory: assets
+        working-directory: release-files
         run: sha256sum -- * | grep -v '\.sig$' > SHA256SUMS && cat SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
-          path: assets/*
+          path: release-files/*
 
   # Only a pushed v* tag drafts a release; manual runs never do.
   draft:
@@ -456,7 +458,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
-          path: assets
+          path: release-files
       # Fails if a release for this tag already exists (one made in GitHub's UI, say):
       # see docs/RELEASING.md.
       - name: Draft release
@@ -469,7 +471,7 @@ jobs:
           notes="docs/releases/${tag}.md"
           [ -f "$notes" ] || notes=/dev/null
           gh release create "$tag" --draft --verify-tag $prerelease --title "Raptr ${tag#v}" \
-            --notes-file "$notes" assets/*
+            --notes-file "$notes" release-files/*
 
   # When a release is published: the app's update manifests (stable.json for releases,
   # beta.json for everything) on the `updater` release point at it.

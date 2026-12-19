@@ -17,8 +17,7 @@ Fast, light and open source.
 
 > **Status:** `0.1.0` is the first release, a beta: the desktop app, the engine and the
 > `raptr` command, your servers on other machines (SSH and Raptr Cloud, with the web and
-> phone app) and teams. Windows and Linux builds haven't been run on real machines yet.
-> See the [roadmap](docs/ROADMAP.md).
+> phone app) and teams. See the [roadmap](docs/ROADMAP.md).
 
 ## What it does
 - **Make a server in a couple of clicks:** Minecraft (Paper, Purpur, Folia, Fabric, Forge,
