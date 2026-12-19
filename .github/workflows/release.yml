@@ -351,6 +351,31 @@ jobs:
               copy "$(ls "$b"/appimage/*.AppImage)" "raptr-$NAME.AppImage" ;;
           esac
           ls -la out
+      # Tauri notarises the app inside the .dmg; the .dmg itself is notarised and stapled
+      # here, so it opens without a warning even offline. Then Gatekeeper checks both, so
+      # a release can't ship a Mac build that macOS would question. Skipped without the
+      # Apple secrets (dry runs and ad-hoc builds).
+      - name: Notarise the disk image and check Gatekeeper
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$APPLE_ID" ] || [ -z "$APPLE_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "No notarisation secrets: the Mac build is ad-hoc signed."
+            exit 0
+          fi
+          dmg="out/raptr-$NAME.dmg"
+          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" --wait --timeout 30m
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl -a -vv -t open --context context:primary-signature "$dmg"
+          app="$(ls -d "target/$TARGET/release/bundle/macos/"*.app)"
+          xcrun stapler validate "$app"
+          spctl -a -vv -t exec "$app"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ matrix.name }}
