@@ -957,7 +957,7 @@ test("databases: browse a table and edit a row by its primary key", async ({ pag
 
   await page.getByRole("button", { name: "Edit row 1" }).click();
   const dialog = page.getByRole("dialog", { name: "Edit row" });
-  await dialog.getByLabel("username").fill("Notch_2");
+  await dialog.getByRole("textbox", { name: /^username / }).fill("Notch_2");
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(grid.getByText("Notch_2", { exact: true })).toBeVisible();
