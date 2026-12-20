@@ -8,12 +8,13 @@ import { isUsable, type OrgRole, toCloudError } from "@raptr/protocol";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Globe, Lock, Plus, Router, Server, Users } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { Avatar } from "@/components/avatar";
 import { ClaimCodeForm, DeviceApproval, SignIn } from "@/components/cloud";
 import { Empty, Failed, Loading } from "@/components/empty";
 import { Field } from "@/components/form";
 import { Wordmark } from "@/components/logo";
+import "@/components/auth.css";
 import { connectionText, MachineDot, openAddMachine } from "@/components/machines";
 import { ScreenHeader } from "@/components/page";
 import { SecondStepForm, signInErrorText } from "@/components/sign-in";
@@ -66,9 +67,19 @@ const CLOUD_POINTS: [typeof Globe, string, string][] = [
   [Users, "Bring your team", "Invite people with roles, and choose which servers they can reach."],
 ];
 
-/** The sign-in screens' frame. Wide screens: a brand panel on the left (the wordmark with
- *  "Cloud", what it is) and the card on the right. Narrow screens: the wordmark over the card.
- *  The small print sits under the card either way. */
+/** Glossy blocks drifting behind the sign-in screens: [left, top, size, turn, float]. */
+const BLOCKS: [string, string, string, string, string][] = [
+  ["-3rem", "12%", "11rem", "-12deg", "13s"],
+  ["38%", "-4rem", "7rem", "18deg", "16s"],
+  ["4%", "78%", "8rem", "14deg", "15s"],
+  ["calc(100% - 7rem)", "8%", "9rem", "10deg", "14s"],
+  ["calc(100% - 5rem)", "70%", "12rem", "-18deg", "17s"],
+];
+
+/** The sign-in screens' frame, in raptr.dev's look: a red glow from below and a few
+ *  blocks drifting behind. Wide screens: what Cloud is on the left (the wordmark with
+ *  "Cloud", one line, four facts) and the card on the right. Narrow screens: the wordmark
+ *  over the card. The small print sits under the card either way. */
 function AuthCard({
   title,
   lead,
@@ -82,15 +93,20 @@ function AuthCard({
   children: ReactNode;
 }) {
   return (
-    <div className="grid h-full lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+    <div className="auth grid h-full lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="auth-glow" aria-hidden="true" />
+      {BLOCKS.map(([left, top, size, turn, float]) => (
+        <span
+          key={left + top}
+          aria-hidden="true"
+          className="auth-block"
+          style={{ left, top, "--s": size, "--r": turn, "--d": float } as CSSProperties}
+        />
+      ))}
       <aside
         aria-label="About Raptr Cloud"
-        className="relative hidden flex-col justify-between overflow-hidden border-r border-sidebar-border bg-sidebar p-10 text-sidebar-foreground lg:flex xl:p-14"
+        className="relative hidden flex-col justify-between p-10 lg:flex xl:p-16"
       >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 opacity-50 [background-image:linear-gradient(to_right,var(--color-sidebar-border)_1px,transparent_1px),linear-gradient(to_bottom,var(--color-sidebar-border)_1px,transparent_1px)] [background-size:3rem_3rem] [mask-image:radial-gradient(ellipse_80%_60%_at_0%_0%,#000_20%,transparent_70%)]"
-        />
         <a
           href="https://raptr.dev"
           className="relative w-fit rounded-sm"
@@ -98,18 +114,18 @@ function AuthCard({
         >
           <Wordmark size="lg" label="Cloud" />
         </a>
-        <div className="relative max-w-md">
-          <p className="text-3xl leading-tight font-semibold tracking-tight text-balance xl:text-4xl">
-            Your servers, wherever you are.
+        <div className="relative max-w-lg">
+          <p className="auth-title text-4xl xl:text-5xl">
+            Your servers,
+            <br />
+            <span className="text-brand">wherever you are.</span>
           </p>
-          <ul className="mt-8 flex flex-col gap-5">
+          <ul className="mt-10 grid gap-px overflow-hidden rounded-xl border bg-border">
             {CLOUD_POINTS.map(([Icon, head, text]) => (
-              <li key={head} className="flex gap-3.5">
-                <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-md border border-sidebar-border bg-background/60 text-brand">
-                  <Icon className="size-4" aria-hidden="true" />
-                </span>
+              <li key={head} className="flex gap-3.5 bg-background/90 px-4 py-3.5">
+                <Icon className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
                 <span className="flex flex-col gap-0.5">
-                  <span className="text-sm font-medium">{head}</span>
+                  <span className="text-sm font-semibold">{head}</span>
                   <span className="text-sm text-pretty text-muted-foreground">{text}</span>
                 </span>
               </li>
@@ -130,20 +146,18 @@ function AuthCard({
           </a>
         </p>
       </aside>
-      <div className="h-full overflow-y-auto">
+      <div className="relative h-full overflow-y-auto">
         <div className="flex min-h-full flex-col items-center justify-center px-4 py-10 sm:py-16">
-          <div className="flex w-full max-w-sm flex-col gap-6">
-            <div className="flex flex-col items-center gap-2 text-center">
-              <div className="mb-3 lg:hidden">
+          <div className="flex w-full max-w-[26rem] flex-col gap-7">
+            <div className="flex flex-col items-center gap-3 text-center">
+              <div className="mb-4 lg:hidden">
                 <Wordmark size="lg" label="Cloud" />
               </div>
-              <h1 className="text-xl font-semibold tracking-tight text-balance lg:text-2xl">
-                {title}
-              </h1>
+              <h1 className="auth-title text-[1.75rem] lg:text-[2rem]">{title}</h1>
               {lead && (
                 <p
                   className={cn(
-                    "text-sm text-pretty text-muted-foreground",
+                    "text-[0.9375rem] text-pretty text-muted-foreground",
                     wideLead && "lg:hidden",
                   )}
                 >
@@ -151,14 +165,12 @@ function AuthCard({
                 </p>
               )}
               {wideLead && (
-                <p className="hidden text-sm text-pretty text-muted-foreground lg:block">
+                <p className="hidden text-[0.9375rem] text-pretty text-muted-foreground lg:block">
                   {wideLead}
                 </p>
               )}
             </div>
-            <div className="flex flex-col gap-4 rounded-lg border bg-card p-5 shadow-sm sm:p-6">
-              {children}
-            </div>
+            <div className="auth-card flex flex-col gap-4 p-6 sm:p-7">{children}</div>
             <p className="text-center text-xs text-pretty text-muted-foreground">
               By continuing, you agree to Raptr Cloud's{" "}
               <a

@@ -64,12 +64,11 @@ WCAG 2.1 AA: axe clean in both themes, headings in order, landmarks, reduced mot
 respected, no horizontal scroll from 320 px.
 
 ## Marketing
-- **The words:** the home page hero, the page titles and the social cards come from
-  `src/data/messaging.ts`. Change the marketing there.
-- **Campaigns:**
-  - Each campaign has its own social card (`pnpm --filter @raptr/site og`).
-  - A campaign can stand in for the home page's hero at `raptr.dev/?c=<id>`.
-  - `t3` (for developers) has its own page, /for/developers/.
+- **One message:** Raptr is "the T3 Code for Minecraft servers": a fast, open-source desktop
+  app, with Minecraft first and every other game in the same library. The home page's hero
+  (src/pages/index.astro) and the social card (`HEADLINE` in scripts/og.mjs, `pnpm --filter
+  @raptr/site og`) say it; keep them in step. Raptr isn't affiliated with T3 Code, and the
+  page says so.
 - **Counts:**
-  - `src/worker.ts` counts views and downloads per campaign, with no personal data (see the privacy page).
+  - `src/worker.ts` counts views and downloads, with no personal data (see the privacy page).
   - `pnpm --filter @raptr/site stats [days]` prints them. It needs CLOUDFLARE_ACCOUNT_ID, and a CLOUDFLARE_API_TOKEN with "Account Analytics: Read".

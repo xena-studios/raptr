@@ -46,6 +46,10 @@
   --color-brand: var(--raptr-accent);
   --color-brand-strong: var(--raptr-accent-strong);
   --color-brand-wash: var(--raptr-accent-wash);
+  /* Filled red buttons, as on raptr.dev: the deeper brand red (Daylight's accent) in both
+     themes, so their white words pass WCAG AA (5.5:1). */
+  --color-button: #d01025;
+  --color-button-strong: #a50a1c;
   --color-ok: var(--raptr-ok);
   --color-ok-wash: color-mix(in oklab, var(--raptr-ok) 9%, var(--raptr-bg));
   --color-warn: var(--raptr-warn);

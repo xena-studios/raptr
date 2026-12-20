@@ -1,8 +1,9 @@
 ---
-// The web app on a phone: a server on a machine reached through Raptr Cloud, with
-// its console. Drawn in HTML and CSS from the app's own server page (on phones the
-// sidebar is a drawer). Decorative to assistive tech; the figure's label says what
-// it shows.
+// The web app on a phone: a server on a machine reached through Raptr Cloud, with its
+// console. Drawn in HTML and CSS from the app's own server page (on phones the sidebar is
+// a drawer), inside a current iPhone Pro at its real proportions (71.5 × 150 mm): a thin
+// titanium band, side buttons, an even black bezel, the Dynamic Island and the home
+// indicator. Decorative to assistive tech; the figure's label says what it shows.
 interface Props {
   class?: string;
   style?: string;
@@ -10,83 +11,170 @@ interface Props {
 const { class: className, style } = Astro.props;
 
 const lines: [time: string, text: string, tone?: "dim" | "ok"][] = [
+  ["21:30:00", "Saving the game", "dim"],
+  ["21:30:01", "Saved the game", "ok"],
+  ["21:31:44", "alex joined the game"],
+  ["21:32:10", "<alex> evening all"],
+  ["21:33:02", "bea joined the game"],
+  ["21:34:27", "<bea> lobby looks great"],
+  ["21:35:48", "<alex> thanks, took ages"],
+  ["21:37:15", "lee joined the game"],
+  ["21:38:40", "sam joined the game"],
+  ["21:39:05", "<sam> who's up for the arena?"],
   ["21:40:12", "jo joined the game"],
   ["21:40:31", "<jo> is the event still on?"],
   ["21:41:02", "<sam> yes! arena opens at 22:00"],
+  ["21:42:17", "kim joined the game"],
+  ["21:43:50", "<kim> bringing snacks"],
   ["21:45:00", "Saving the game", "dim"],
   ["21:45:01", "Saved the game", "ok"],
 ];
 ---
 
 <figure
-  class:list={["mx-auto w-full max-w-[19rem]", className]}
+  class:list={["mx-auto w-full max-w-[17.5rem]", className]}
   style={style}
   role="img"
   aria-label="Raptr on a phone: the Lobby server on hetzner-1, reached through Raptr Cloud, running with 38 of 200 players, its Stop and Restart buttons, and the live console, end-to-end encrypted."
 >
-  <div aria-hidden="true" class="rounded-[2.25rem] border border-rule bg-raised p-2 shadow-2xl select-none">
-    <div class="overflow-hidden rounded-[1.75rem] border border-rule bg-bg">
-      <div class="flex items-center justify-between px-5 pt-2.5 pb-1 font-mono text-[0.6875rem] text-text-muted">
-        <span>21:46</span>
-        <span class="h-4 w-16 rounded-full bg-sunken"></span>
-        <span>5G</span>
-      </div>
-      <div class="flex items-center gap-3 border-b border-rule px-4 py-3">
-        <span class="flex flex-col gap-[3px]">
-          <span class="h-[2px] w-4 bg-text"></span>
-          <span class="h-[2px] w-4 bg-text"></span>
-          <span class="h-[2px] w-4 bg-text"></span>
-        </span>
-        <span class="min-w-0">
-          <span class="flex items-baseline gap-2">
-            <span class="truncate text-base font-bold">Lobby</span>
-            <span class="chip text-[0.6875rem] text-ok">RUNNING</span>
-          </span>
-          <span class="block truncate font-mono text-[0.6875rem] text-text-muted">hetzner-1 · Raptr Cloud</span>
-        </span>
-      </div>
-      <div class="px-4 pt-3">
-        <dl class="grid grid-cols-3 gap-2 font-mono text-[0.6875rem] text-text-muted">
-          <div><dt>PLAYERS</dt><dd class="text-[0.75rem] text-text">38/200</dd></div>
-          <div><dt>CPU</dt><dd class="text-[0.75rem] text-text">22%</dd></div>
-          <div><dt>MEMORY</dt><dd class="text-[0.75rem] text-text">5.1 GB</dd></div>
-        </dl>
-        <div class="mt-3 grid grid-cols-2 gap-2 font-mono text-[0.6875rem] tracking-wider">
-          <span class="rounded-sm bg-accent py-2 text-center font-medium text-on-accent">STOP</span>
-          <span class="rounded-sm border border-rule py-2 text-center">RESTART</span>
-        </div>
-        <div class="mt-3 flex gap-4 overflow-hidden border-b border-rule font-mono text-[0.6875rem] tracking-wider whitespace-nowrap">
-          <span class="border-b-2 border-accent pb-2 text-text">CONSOLE</span>
-          <span class="pb-2 text-text-muted">PLAYERS</span>
-          <span class="pb-2 text-text-muted">FILES</span>
-          <span class="pb-2 text-text-muted">BACKUPS</span>
-        </div>
-      </div>
-      <div class="p-3">
-        <div class="term overflow-hidden px-3 py-2.5 text-[0.6875rem] leading-[1.8]">
-          {
-            lines.map(([time, text, tone]) => (
-              <div class="truncate">
-                <span class="text-terminal-dim">{time} </span>
-                <span class:list={[tone === "dim" && "text-terminal-dim", tone === "ok" && "phone-ok"]}>{text}</span>
-              </div>
-            ))
-          }
-          <div class="mt-1.5 flex items-center gap-1.5 border-t border-terminal-rule pt-2">
-            <span class="phone-accent">&gt;</span>
-            <span class="truncate">say arena opens in 15 minutes</span>
+  <div aria-hidden="true" class="phone relative select-none">
+    <span class="phone-key phone-key-left" style="top: 16%; height: 3.6%"></span>
+    <span class="phone-key phone-key-left" style="top: 22.5%; height: 6.5%"></span>
+    <span class="phone-key phone-key-left" style="top: 31%; height: 6.5%"></span>
+    <span class="phone-key phone-key-right" style="top: 25%; height: 10%"></span>
+    <span class="phone-key phone-key-right" style="top: 55%; height: 5.5%"></span>
+    <div class="phone-band">
+      <div class="phone-bezel">
+        <div class="phone-screen relative flex flex-col overflow-hidden bg-bg">
+          <!-- Status bar, either side of the Dynamic Island. -->
+          <div class="phone-status relative flex h-9 shrink-0 items-center justify-between px-[8%] text-[0.75rem] font-semibold text-text">
+            <span class="w-12 text-center tabular-nums">21:46</span>
+            <span class="phone-island absolute top-[0.4rem] left-1/2 -translate-x-1/2"></span>
+            <span class="flex w-12 items-center justify-center gap-[3px]">
+              <svg viewBox="0 0 17 11" width="13" height="9" fill="currentColor"><rect x="0" y="7" width="3" height="4" rx="0.8" /><rect x="4.5" y="5" width="3" height="6" rx="0.8" /><rect x="9" y="2.5" width="3" height="8.5" rx="0.8" /><rect x="13.5" y="0" width="3" height="11" rx="0.8" /></svg>
+              <span class="text-[0.5625rem] font-bold">5G</span>
+              <svg viewBox="0 0 25 12" width="19" height="9"><rect x="0.5" y="0.5" width="21" height="11" rx="3.2" fill="none" stroke="currentColor" stroke-opacity="0.4" /><rect x="2" y="2" width="15" height="8" rx="2" fill="currentColor" /><path d="M23 4v4c.8-.3 1.3-1.1 1.3-2S23.8 4.3 23 4z" fill="currentColor" fill-opacity="0.4" /></svg>
+            </span>
           </div>
+
+          <!-- The app: the server's header, its numbers, buttons and tabs. -->
+          <div class="flex shrink-0 items-center gap-2.5 border-b border-rule px-3.5 pt-1.5 pb-2.5">
+            <span class="flex flex-col gap-[3px]">
+              <span class="h-[1.5px] w-3.5 bg-text"></span>
+              <span class="h-[1.5px] w-3.5 bg-text"></span>
+              <span class="h-[1.5px] w-3.5 bg-text"></span>
+            </span>
+            <span class="min-w-0">
+              <span class="flex items-baseline gap-1.5">
+                <span class="truncate text-[0.875rem] font-bold">Lobby</span>
+                <span class="chip text-[0.5625rem] text-ok">RUNNING</span>
+              </span>
+              <span class="block truncate font-mono text-[0.5625rem] text-text-muted">hetzner-1 · Raptr Cloud</span>
+            </span>
+          </div>
+          <div class="shrink-0 px-3.5 pt-2.5">
+            <dl class="grid grid-cols-3 gap-2 font-mono text-[0.5625rem] text-text-muted">
+              <div><dt>PLAYERS</dt><dd class="text-[0.6875rem] text-text">38/200</dd></div>
+              <div><dt>CPU</dt><dd class="text-[0.6875rem] text-text">22%</dd></div>
+              <div><dt>MEMORY</dt><dd class="text-[0.6875rem] text-text">5.1 GB</dd></div>
+            </dl>
+            <div class="mt-2.5 grid grid-cols-2 gap-1.5 text-[0.6875rem] font-semibold">
+              <span class="rounded-md bg-[var(--raptr-button)] py-1.5 text-center text-white">Stop</span>
+              <span class="rounded-md border border-rule py-1.5 text-center">Restart</span>
+            </div>
+            <div class="mt-2.5 flex gap-3.5 overflow-hidden border-b border-rule text-[0.6875rem] font-medium whitespace-nowrap">
+              <span class="border-b-2 border-accent pb-1.5 text-text">Console</span>
+              <span class="pb-1.5 text-text-muted">Players</span>
+              <span class="pb-1.5 text-text-muted">Files</span>
+              <span class="pb-1.5 text-text-muted">Backups</span>
+            </div>
+          </div>
+
+          <!-- The console fills the rest of the screen, newest lines at the bottom. -->
+          <div class="flex min-h-0 flex-1 flex-col px-2.5 pt-2.5">
+            <div class="term flex min-h-0 flex-1 flex-col justify-end overflow-hidden px-2.5 py-2 text-[0.5625rem] leading-[1.75]">
+              {
+                lines.map(([time, text, tone]) => (
+                  <div class="truncate">
+                    <span class="text-terminal-dim">{time} </span>
+                    <span class:list={[tone === "dim" && "text-terminal-dim", tone === "ok" && "phone-ok"]}>{text}</span>
+                  </div>
+                ))
+              }
+              <div class="mt-1.5 flex items-center gap-1.5 border-t border-terminal-rule pt-1.5">
+                <span class="phone-accent">&gt;</span>
+                <span class="truncate">say arena opens in 15 minutes</span>
+              </div>
+            </div>
+            <p class="mt-2 shrink-0 text-center font-mono text-[0.5625rem] tracking-wider text-text-muted uppercase">End-to-end encrypted</p>
+          </div>
+
+          <div class="flex shrink-0 justify-center pt-2 pb-1.5"><span class="h-1 w-[36%] rounded-full bg-text/85"></span></div>
+          <span class="phone-glass pointer-events-none absolute inset-0"></span>
         </div>
-        <p class="mt-2.5 text-center font-mono text-[0.6875rem] tracking-wider text-text-muted uppercase">
-          End-to-end encrypted
-        </p>
       </div>
-      <div class="flex justify-center pt-1 pb-2"><span class="h-1 w-24 rounded-full bg-rule"></span></div>
     </div>
   </div>
 </figure>
 
 <style>
+  /* The device at its real proportions; everything inside scales with its width. */
+  /* The band: polished metal, a bright rim on the outside and a dark edge where it meets the glass. */
+  .phone-band {
+    aspect-ratio: 71.5 / 150;
+    padding: 3px;
+    border-radius: 2.6rem;
+    background: linear-gradient(150deg, #b9b4ae 0%, #5d5853 14%, #2f2c2a 40%, #3d3936 62%, #7c7671 86%, #c4bfb9 100%);
+    box-shadow:
+      inset 0 0 0 0.5px rgb(255 255 255 / 0.35),
+      inset 0 0 0 1.5px rgb(0 0 0 / 0.45),
+      0 0 0 0.5px rgb(0 0 0 / 0.8),
+      0 40px 80px -24px rgb(0 0 0 / 0.85),
+      0 0 60px -20px color-mix(in oklab, var(--raptr-accent) 30%, transparent);
+  }
+  .phone-bezel {
+    height: 100%;
+    padding: 0.3rem;
+    border-radius: calc(2.6rem - 3px);
+    background: #050505;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+  }
+  .phone-screen {
+    height: 100%;
+    border-radius: calc(2.6rem - 3px - 0.3rem);
+  }
+  /* iOS's own type for the status bar. */
+  .phone-status {
+    font-family: -apple-system, "SF Pro Text", BlinkMacSystemFont, var(--raptr-font-sans);
+    letter-spacing: -0.01em;
+  }
+  .phone-island {
+    width: 31%;
+    height: 1.3rem;
+    border-radius: 999px;
+    background: #000;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.04);
+  }
+  /* A faint reflection across the glass. */
+  .phone-glass {
+    border-radius: inherit;
+    background: linear-gradient(125deg, rgb(255 255 255 / 0.05) 0%, transparent 32%);
+  }
+  /* The buttons on the band's sides. */
+  .phone-key {
+    position: absolute;
+    width: 3.5px;
+    background: linear-gradient(to right, #4a4642, #9d9791 60%, #6a6560);
+  }
+  .phone-key-left {
+    left: -2.5px;
+    border-radius: 2px 0 0 2px;
+  }
+  .phone-key-right {
+    right: -2.5px;
+    border-radius: 0 2px 2px 0;
+    background: linear-gradient(to left, #4a4642, #9d9791 60%, #6a6560);
+  }
   /* Inside the terminal (always dark), the Console's colours. */
   .phone-ok {
     color: #66da85;

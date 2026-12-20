@@ -1,6 +1,8 @@
 ---
 import Arrow from "../components/Arrow.astro";
 import Check from "../components/Check.astro";
+import CloseCta from "../components/CloseCta.astro";
+import PageHero from "../components/PageHero.astro";
 import { CLOUD_URL, latestRelease } from "../data/release";
 import Base from "../layouts/Base.astro";
 
@@ -20,29 +22,39 @@ const cloud = [
   "API tokens for scripts, CI and AI tools",
   "Optional, open source and self-hostable. Raptr stays fully usable without it.",
 ];
+
+const faq: [string, string][] = [
+  [
+    "Why is it free?",
+    "Running a server on your own computer costs us nothing, so it shouldn't cost you anything either. Raptr Cloud does run on our machines; there's no billing in 0.1. If paid plans come later, they'll be for hosted extras, and you can always run your own Cloud.",
+  ],
+  ["Will features move behind a paywall?", "No. The app is AGPL-3.0 open source; what's in it stays in it. Cloud adds hosted services around it."],
+];
 ---
 
 <Base
   title="Pricing"
   description="Raptr is free and open source. Raptr Cloud, for the web and phone app and teams, is optional and free in 0.1, with no paid plans."
 >
-  <section class="wrap pt-14 pb-10 sm:pt-20">
-    <h1 class="h-page enter max-w-3xl">Raptr is free and open source.</h1>
-    <p class="lede enter mt-5" style="--d: 80ms">
-      <a class="link" href="/cloud/">Raptr Cloud</a>, for reaching your machines from a browser or your phone and working as a
-      team, is optional and free in 0.1. It has no paid plans.
-    </p>
-  </section>
+  <PageHero
+    tag="Pricing"
+    title="Raptr is free and open source."
+    lede="Raptr Cloud, for reaching your machines from a browser or your phone and working as a team, is optional and free in 0.1. It has no paid plans."
+  />
 
   <section class="wrap" aria-label="Plans">
     <div class="grid gap-4 md:grid-cols-2">
-      <article class="card flex flex-col border-accent p-6 sm:p-8">
-        <div class="flex items-baseline justify-between gap-3">
-          <h2 class="text-2xl font-bold">Raptr</h2>
-          {release ? <span class="chip text-ok">Available</span> : <span class="chip text-warn">0.1 coming soon</span>}
+      <article class="card plan-main rise relative flex flex-col overflow-hidden p-6 sm:p-10">
+        <div class="plan-glow pointer-events-none absolute inset-x-0 top-0 h-48" aria-hidden="true"></div>
+        <div class="relative flex flex-wrap items-center justify-between gap-3">
+          <h2 class="h-card text-2xl">Raptr</h2>
+          <span class="tag">{release ? `Version ${release.version}` : "0.1 coming soon"}</span>
         </div>
-        <p class="mt-4"><span class="text-5xl font-bold">Free</span> <span class="text-text-muted">forever, AGPL-3.0</span></p>
-        <ul class="mt-6 flex-1 space-y-3 text-[0.9375rem]">
+        <p class="relative mt-6 flex flex-wrap items-baseline gap-x-3">
+          <span class="text-6xl font-bold tracking-[-0.04em]">Free</span>
+          <span class="text-text-muted">forever, AGPL-3.0</span>
+        </p>
+        <ul class="relative mt-8 flex-1 space-y-3 border-t border-rule pt-6 text-[0.9375rem]">
           {
             free.map((f) => (
               <li class="flex gap-3">
@@ -52,15 +64,20 @@ const cloud = [
             ))
           }
         </ul>
-        <a href="/download/" class="btn btn-primary mt-8 self-start">Download</a>
-      </article>
-      <article class="card flex flex-col p-6 sm:p-8">
-        <div class="flex items-baseline justify-between gap-3">
-          <h2 class="text-2xl font-bold">Raptr Cloud</h2>
-          <span class="chip text-text-muted">Optional</span>
+        <div class="relative mt-10">
+          <a href="/download/" class="btn btn-lg btn-primary" data-os-href><span data-os-cta>Download Raptr</span></a>
         </div>
-        <p class="mt-4"><span class="text-5xl font-bold">Free</span> <span class="text-text-muted">in 0.1, no paid plans</span></p>
-        <ul class="mt-6 flex-1 space-y-3 text-[0.9375rem]">
+      </article>
+      <article class="card rise flex flex-col p-6 sm:p-10" style="--d: 100ms">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <h2 class="h-card text-2xl">Raptr Cloud</h2>
+          <span class="tag">Optional</span>
+        </div>
+        <p class="mt-6 flex flex-wrap items-baseline gap-x-3">
+          <span class="text-6xl font-bold tracking-[-0.04em]">Free</span>
+          <span class="text-text-muted">in 0.1, no paid plans</span>
+        </p>
+        <ul class="mt-8 flex-1 space-y-3 border-t border-rule pt-6 text-[0.9375rem]">
           {
             cloud.map((f) => (
               <li class="flex gap-3">
@@ -74,48 +91,43 @@ const cloud = [
           Planned for a later release: addresses of our own for sharing online, like{" "}
           <span class="font-mono text-text">yourserver.raptr.games</span>.
         </p>
-        <div class="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
-          <a href={CLOUD_URL} class="btn">Open Raptr Cloud</a>
+        <div class="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3">
+          <a href={CLOUD_URL} class="btn btn-lg">Open Raptr Cloud <span aria-hidden="true">↗</span></a>
           <a href="/cloud/" class="link-quiet">About Raptr Cloud <Arrow /></a>
         </div>
       </article>
     </div>
   </section>
 
-  <section class="wrap py-16" aria-labelledby="faq-title">
-    <h2 id="faq-title" class="h-section">Questions</h2>
-    <dl class="mt-10 grid gap-x-10 gap-y-8 md:grid-cols-2">
-      <div class="border-t border-rule pt-6">
-        <dt class="text-lg font-bold">Why is it free?</dt>
-        <dd class="mt-2 text-[0.9375rem] text-text-muted">
-          Running a server on your own computer costs us nothing, so it shouldn't cost you anything either. Raptr Cloud does
-          run on our machines; there's no billing in 0.1. If paid plans come later, they'll be for hosted extras, and you
-          can always run your own Cloud.
-        </dd>
-      </div>
-      <div class="border-t border-rule pt-6">
-        <dt class="text-lg font-bold">Will features move behind a paywall?</dt>
-        <dd class="mt-2 text-[0.9375rem] text-text-muted">
-          No. The app is AGPL-3.0 open source; what's in it stays in it. Cloud adds hosted services around it.
-        </dd>
-      </div>
-      <div class="border-t border-rule pt-6">
-        <dt class="text-lg font-bold">Do I need Raptr Cloud?</dt>
+  <section class="wrap section" aria-labelledby="faq-title">
+    <div class="text-center">
+      <h2 id="faq-title" class="h-statement rise"><span>Questions,</span> answered.</h2>
+    </div>
+    <dl class="card rise mx-auto mt-12 max-w-3xl divide-y divide-rule overflow-hidden">
+      {
+        faq.map(([q, a]) => (
+          <div class="px-6 py-6 sm:px-8">
+            <dt class="text-lg font-semibold">{q}</dt>
+            <dd class="mt-2 text-[0.9375rem] text-text-muted">{a}</dd>
+          </div>
+        ))
+      }
+      <div class="px-6 py-6 sm:px-8">
+        <dt class="text-lg font-semibold">Do I need Raptr Cloud?</dt>
         <dd class="mt-2 text-[0.9375rem] text-text-muted">
           No. Servers on your computer and on machines you reach over SSH need no account at all. Raptr Cloud is for using
-          Raptr from a browser or phone, machines you can't SSH to, and teams.{" "}
-          <a class="link" href="/cloud/">About Raptr Cloud</a>
+          Raptr from a browser or phone, machines you can't SSH to, and teams. <a class="link" href="/cloud/">About Raptr Cloud</a>
         </dd>
       </div>
-      <div class="border-t border-rule pt-6">
-        <dt class="text-lg font-bold">Is playit.gg free?</dt>
+      <div class="px-6 py-6 sm:px-8">
+        <dt class="text-lg font-semibold">Is playit.gg free?</dt>
         <dd class="mt-2 text-[0.9375rem] text-text-muted">
           playit.gg has a free plan that covers sharing a server with friends. It's a separate service with its own account
           and terms.
         </dd>
       </div>
-      <div class="border-t border-rule pt-6">
-        <dt class="text-lg font-bold">Can I self-host Raptr Cloud?</dt>
+      <div class="px-6 py-6 sm:px-8">
+        <dt class="text-lg font-semibold">Can I self-host Raptr Cloud?</dt>
         <dd class="mt-2 text-[0.9375rem] text-text-muted">
           Yes. Raptr Cloud is open source too and runs on Cloudflare (Workers, Durable Objects and D1). Deploy it to your own
           account and point the app at it. <a class="link" href="/docs/self-hosting-cloud/">Running your own</a>
@@ -123,4 +135,17 @@ const cloud = [
       </div>
     </dl>
   </section>
+
+  <CloseCta />
 </Base>
+
+<style>
+  /* The app's plan, lit from above in red. */
+  .plan-main {
+    border-color: color-mix(in oklab, var(--raptr-accent) 45%, var(--raptr-rule));
+    box-shadow: 0 30px 90px -40px color-mix(in oklab, var(--raptr-accent) 45%, transparent);
+  }
+  .plan-glow {
+    background: radial-gradient(80% 100% at 50% 0%, color-mix(in oklab, var(--raptr-accent) 18%, transparent), transparent 75%);
+  }
+</style>

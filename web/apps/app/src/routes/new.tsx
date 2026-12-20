@@ -284,7 +284,7 @@ function Picker({
               aria-selected={category === c.id}
               onClick={() => setCategory(c.id)}
               className={cn(
-                "h-8 rounded-sm px-2.5 font-mono text-[0.6875rem] tracking-[0.05em] uppercase transition-colors coarse:h-10 coarse:px-3",
+                "h-8 rounded-md px-2.5 text-[0.8125rem] font-medium transition-colors coarse:h-10 coarse:px-3",
                 category === c.id
                   ? "bg-brand-wash text-brand"
                   : "text-muted-foreground hover:bg-muted hover:text-foreground",

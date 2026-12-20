@@ -1,7 +1,8 @@
-/* The docs in Raptr's look: Starlight's variables mapped onto @raptr/tokens, which
-   already switch between the Console (dark) and Daylight (light). Flat: depth from
-   tone and hairlines, one red, Hanken Grotesk for words, JetBrains Mono for code
-   and labels. */
+/* The docs in the same look as the rest of raptr.dev: Starlight's variables mapped onto
+   @raptr/tokens, which switch between the Console (dark) and Daylight (light). Near-black,
+   one red, a glass header, soft-cornered buttons and hairline cards; Hanken Grotesk for
+   words, JetBrains Mono for code. The marketing pages' own rules live in site.css; the
+   ones here are their docs twins (keep them in step). */
 @import "@raptr/tokens/tokens.css";
 @import "@raptr/tokens/fonts.css";
 @import "./font-fallbacks.css";
@@ -22,8 +23,9 @@
   --sl-color-gray-6: var(--raptr-raised);
   --sl-color-gray-7: var(--raptr-sunken);
   --sl-color-black: var(--raptr-bg);
-  --sl-color-bg-sidebar: var(--raptr-sunken);
-  --sl-color-bg-nav: var(--raptr-sunken);
+  /* One surface, as on the marketing pages: the sidebar and header sit on the page. */
+  --sl-color-bg-sidebar: var(--raptr-bg);
+  --sl-color-bg-nav: var(--raptr-bg);
   --sl-color-hairline: var(--raptr-rule);
   --sl-color-hairline-light: var(--raptr-rule);
   --sl-color-hairline-shade: var(--raptr-rule);
@@ -32,7 +34,6 @@
   --sl-color-accent: var(--raptr-accent);
   --sl-color-accent-high: var(--raptr-accent-strong);
   --sl-color-text-accent: var(--raptr-accent);
-  /* Inline code on the same quiet chip as the site's prose. */
   --sl-color-bg-inline-code: var(--raptr-muted);
 
   --sl-color-green: var(--raptr-ok);
@@ -44,186 +45,346 @@
   --sl-shadow-sm: none;
   --sl-shadow-md: none;
   --sl-shadow-lg: none;
+
+  --sl-nav-height: 4rem;
+  --docs-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --docs-radius: 0.875rem;
 }
 
 :focus-visible {
   outline: 2px solid var(--raptr-accent);
   outline-offset: 2px;
 }
+::selection {
+  background: var(--raptr-accent);
+  color: var(--raptr-on-accent);
+}
+body {
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- Header: glass over the page, as on the marketing site ---------- */
+
+.page > .header {
+  background-color: color-mix(in oklab, var(--raptr-bg) 72%, transparent);
+  border-bottom-color: color-mix(in oklab, var(--raptr-rule) 80%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+}
 
 .site-title {
   gap: 0.75rem;
 }
-
-/* The phone menu button: a bordered square like the site's buttons, not a white disc. */
-.sl-menu-button {
-  border: 1px solid var(--raptr-rule);
-  border-radius: var(--raptr-radius-sm);
-  background-color: var(--raptr-bg);
-  color: var(--raptr-text);
-  box-shadow: none;
+.site-title img {
+  height: 1.375rem;
+  width: auto;
 }
-.sl-menu-button:has(~ :popover-open) {
-  background-color: var(--raptr-raised);
+/* The logo, then which part of Raptr this is: a rule and a mono label, the same lockup
+   as "RAPTR | CLOUD" in the Cloud app and its emails. */
+.site-title::after {
+  content: "Docs";
+  border-left: 1px solid var(--raptr-rule);
+  padding-left: 0.75rem;
+  font-family: var(--raptr-font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  line-height: 1.6;
+  text-transform: uppercase;
+  color: var(--raptr-text-muted);
+}
+
+/* Search: a soft field, like the site's pill. */
+site-search > button[data-open-modal] {
+  border: 1px solid color-mix(in oklab, var(--raptr-rule) 85%, transparent);
+  border-radius: 0.625rem;
+  background: color-mix(in oklab, var(--raptr-raised) 55%, transparent);
+  color: var(--raptr-text-muted);
+  transition:
+    border-color 160ms var(--docs-ease),
+    color 160ms var(--docs-ease);
+}
+site-search > button[data-open-modal]:hover {
   border-color: var(--raptr-text-muted);
+  color: var(--raptr-text);
+}
+site-search kbd {
+  border-radius: 0.375rem;
+  background: var(--raptr-muted);
 }
 
-/* GitHub in the header reads as a quiet link, as in the site's header; red is for actions. */
+/* The bar beside the right group's icons (Starlight draws one after the social links). */
+.social-icons::after {
+  border-inline-end-color: var(--raptr-rule);
+}
 .social-icons a[rel="me"],
 .mobile-preferences a[rel="me"] {
   color: var(--raptr-text-muted);
-  transition: color 160ms ease;
+  transition: color 160ms var(--docs-ease);
 }
 .social-icons a[rel="me"]:hover,
 .mobile-preferences a[rel="me"]:hover {
   color: var(--raptr-text);
 }
-.site-title img {
-  height: 1.25rem;
-  width: auto;
-}
-/* The logo, then which part of the site this is, as a mono label. */
-.site-title::after {
-  content: "Docs";
-  padding-left: 0.75rem;
-  border-left: 1px solid var(--raptr-rule);
-  font-family: var(--raptr-font-mono);
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--raptr-text-muted);
+starlight-theme-select select {
+  border-radius: 0.5rem;
 }
 
-/* Sidebar group labels as the app's: mono, small, after a red `//`. */
-.sidebar-content .group-label .large {
-  font-family: var(--raptr-font-mono);
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+/* The phone menu button: the site's icon button, not a white disc. */
+.sl-menu-button {
+  border: 1px solid transparent;
+  border-radius: 0.625rem;
+  background-color: transparent;
   color: var(--raptr-text-muted);
+  box-shadow: none;
 }
-.sidebar-content .group-label .large::before {
-  content: "// ";
-  color: var(--raptr-accent);
+.sl-menu-button:hover,
+.sl-menu-button:has(~ :popover-open),
+starlight-menu-button[aria-expanded="true"] .sl-menu-button {
+  background-color: var(--raptr-muted);
+  color: var(--raptr-text);
 }
+
+/* ---------- Sidebar ---------- */
+
+.sidebar-content .group-label .large {
+  font-family: var(--raptr-font-sans);
+  font-size: 0.875rem;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--raptr-text);
+}
+.sidebar-content ul ul {
+  border-inline-start-color: color-mix(in oklab, var(--raptr-rule) 70%, transparent);
+}
+.sidebar-content a {
+  border-radius: 0.5rem;
+  color: var(--raptr-text-muted);
+  transition:
+    color 140ms var(--docs-ease),
+    background-color 140ms var(--docs-ease);
+}
+.sidebar-content a:hover {
+  color: var(--raptr-text);
+}
+/* The page you're on: the text, a faint panel and a short red marker on the rail. */
 .sidebar-content a[aria-current="page"],
 .sidebar-content a[aria-current="page"]:hover,
 .sidebar-content a[aria-current="page"]:focus {
+  position: relative;
   color: var(--raptr-text);
-  background-color: var(--raptr-accent-wash);
+  background-color: var(--raptr-muted);
   font-weight: 600;
 }
-
-.sl-link-button {
-  font-family: var(--raptr-font-mono);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  border-radius: var(--raptr-radius-sm);
-}
-.sl-link-button.primary {
+.sidebar-content ul ul a[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--sl-sidebar-item-padding-inline, 0.5rem) - 1px);
+  top: 0.4rem;
+  bottom: 0.4rem;
+  width: 2px;
+  border-radius: 2px;
   background: var(--raptr-accent);
-  border-color: var(--raptr-accent);
-  color: var(--raptr-on-accent);
 }
 
-.card {
-  --sl-card-border: var(--raptr-accent);
-  --sl-card-bg: var(--raptr-accent-wash);
-  border-radius: var(--raptr-radius-md);
-  background-color: var(--raptr-raised);
-}
+/* ---------- Content ---------- */
 
-/* Headings in the site's type: heavy, tightened as they grow. */
+.content-panel {
+  border-top-color: transparent;
+}
+.content-panel + .content-panel {
+  border-top-color: var(--raptr-rule);
+}
 h1#_top {
+  font-size: clamp(2.25rem, 4vw, 3rem);
   font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.sl-markdown-content :is(h1, h2, h3, h4) {
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.sl-markdown-content h2 {
   letter-spacing: -0.03em;
-  text-wrap: balance;
 }
-.sl-markdown-content :is(h1, h2, h3) {
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  text-wrap: balance;
+.sl-markdown-content p,
+.sl-markdown-content li {
+  text-wrap: pretty;
 }
-/* Code inside a link takes the text colour; the link's underline says it's a link
-   (accent on the code chip was under 4.5:1 in the Console). */
+.sl-markdown-content a:not(:where(.not-content *)) {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.sl-markdown-content a:not(:where(.not-content *)):hover {
+  text-decoration-thickness: 2px;
+}
+/* Code inside a link takes the text colour; the link's underline says it's a link. */
 .sl-markdown-content a code {
   color: var(--raptr-text);
 }
-.sl-markdown-content p {
-  text-wrap: pretty;
+.sl-markdown-content :not(pre) > code {
+  border-radius: 0.375rem;
+  padding: 0.125rem 0.375rem;
 }
+
+/* Tables: a hairline card with a quiet header row. */
 .sl-markdown-content table {
+  display: table;
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--raptr-rule);
+  border-radius: 0.75rem;
+  overflow: hidden;
   font-size: var(--sl-text-sm);
 }
 .sl-markdown-content thead th {
-  font-family: var(--raptr-font-mono);
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  background: var(--raptr-sunken);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--raptr-text-muted);
 }
 .sl-markdown-content :is(th, td) {
-  border-color: var(--raptr-rule);
+  border: 0;
+  border-bottom: 1px solid var(--raptr-rule);
+  padding: 0.625rem 0.875rem;
+}
+.sl-markdown-content tbody tr:last-child > * {
+  border-bottom: 0;
+}
+@media (max-width: 50rem) {
+  .sl-markdown-content table {
+    display: block;
+    overflow-x: auto;
+  }
 }
 
+/* Asides: a tinted panel with a hairline in its own colour. */
+.starlight-aside {
+  border: 1px solid color-mix(in oklab, var(--sl-color-asides-border) 45%, transparent);
+  border-radius: 0.75rem;
+  background-color: color-mix(in oklab, var(--sl-color-asides-border) 7%, var(--raptr-bg));
+  padding: 1rem 1.125rem;
+}
+.starlight-aside__title {
+  font-weight: 650;
+}
+
+/* Steps: the numbers in the site's type, on a soft disc. */
+.sl-steps > li::before {
+  font-family: var(--raptr-font-sans);
+  font-weight: 650;
+  background-color: var(--raptr-muted);
+  color: var(--raptr-text);
+  box-shadow: none;
+}
+.sl-steps > li::after {
+  background-color: var(--raptr-rule);
+}
+
+/* Buttons: plain words, soft corners (the site's .btn and .btn-primary). */
+.sl-link-button {
+  border-radius: 0.5rem;
+  font-family: var(--raptr-font-sans);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.sl-link-button.primary {
+  background: #d01025;
+  border-color: #d01025;
+  color: #fff;
+}
+
+/* Cards and link cards: the site's .card (near-black, hairline, generous corners). */
+.card {
+  --sl-card-border: var(--raptr-rule);
+  --sl-card-bg: var(--raptr-muted);
+  border: 1px solid var(--raptr-rule);
+  border-radius: var(--docs-radius);
+  background-color: var(--raptr-sunken);
+}
+.card .icon {
+  color: var(--raptr-accent);
+}
 .sl-link-card {
-  border-color: var(--raptr-rule);
-  border-radius: var(--raptr-radius-md);
-  background: var(--raptr-raised);
+  border: 1px solid var(--raptr-rule);
+  border-radius: var(--docs-radius);
+  background: var(--raptr-sunken);
   box-shadow: none;
   transition:
-    border-color 160ms ease,
-    background-color 160ms ease;
+    border-color 180ms var(--docs-ease),
+    background-color 180ms var(--docs-ease),
+    transform 180ms var(--docs-ease);
+}
+.sl-link-card .title {
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
 .sl-link-card .icon {
   color: var(--raptr-accent);
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 180ms var(--docs-ease);
 }
 @media (hover: hover) and (pointer: fine) {
   .sl-link-card:hover {
-    border-color: var(--raptr-accent);
-    background: var(--raptr-accent-wash);
+    border-color: color-mix(in oklab, var(--raptr-text) 30%, transparent);
+    background: var(--raptr-raised);
+    transform: translateY(-2px);
   }
   .sl-link-card:hover .icon {
     transform: translateX(3px);
   }
 }
 
-/* "On this page" as the app's labels, like the sidebar groups. */
+/* ---------- On this page ---------- */
+
 #starlight__on-this-page {
-  font-family: var(--raptr-font-mono);
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--raptr-text-muted);
+  font-family: var(--raptr-font-sans);
+  font-size: 0.875rem;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--raptr-text);
 }
-#starlight__on-this-page::before {
-  content: "// ";
-  color: var(--raptr-accent);
+starlight-toc a {
+  color: var(--raptr-text-muted);
+  transition: color 140ms var(--docs-ease);
+}
+starlight-toc a:hover {
+  color: var(--raptr-text);
+}
+starlight-toc a[aria-current="true"] {
+  color: var(--raptr-text);
+  font-weight: 600;
 }
 
-/* Previous / Next: a mono label over the page's name. */
+/* ---------- Previous / Next and the edit link ---------- */
+
 .pagination-links a {
-  border-color: var(--raptr-rule);
-  border-radius: var(--raptr-radius-md);
+  border: 1px solid var(--raptr-rule);
+  border-radius: var(--docs-radius);
+  background: var(--raptr-sunken);
   box-shadow: none;
-  font-family: var(--raptr-font-mono);
-  font-size: 0.75rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-family: var(--raptr-font-sans);
+  font-size: 0.875rem;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--raptr-text-muted);
-  transition: border-color 160ms ease;
+  transition:
+    border-color 180ms var(--docs-ease),
+    background-color 180ms var(--docs-ease);
 }
 .pagination-links .link-title {
   margin-top: 0.25rem;
   font-family: var(--raptr-font-sans);
-  font-size: 1.25rem;
+  font-size: 1.125rem;
   font-weight: 700;
   letter-spacing: -0.015em;
   text-transform: none;
@@ -234,17 +395,32 @@ h1#_top {
 }
 @media (hover: hover) and (pointer: fine) {
   .pagination-links a:hover {
-    border-color: var(--raptr-accent);
+    border-color: color-mix(in oklab, var(--raptr-text) 30%, transparent);
+    background: var(--raptr-raised);
   }
 }
-
-.sl-steps > li::before {
-  font-family: var(--raptr-font-mono);
+.meta a {
+  color: var(--raptr-text-muted);
+}
+.meta a:hover {
+  color: var(--raptr-text);
 }
 
-.starlight-aside {
-  border: 1px solid;
-  border-radius: var(--raptr-radius-md);
+/* ---------- Search dialog ---------- */
+
+site-search dialog {
+  border: 1px solid var(--raptr-rule);
+  border-radius: var(--docs-radius);
+  background-color: var(--raptr-bg);
+}
+/* The dialog itself takes focus when it opens; the field inside shows the ring. */
+site-search dialog:focus-visible {
+  outline: none;
+}
+site-search dialog::backdrop {
+  background-color: color-mix(in oklab, var(--raptr-bg) 70%, transparent);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,0 +1,248 @@
+---
+// A guided look at the real app. The window holds still while the section scrolls past;
+// a red frame moves from part to part of the screenshot (the rest dims), its tab lights
+// up and the caption below says what that part does. The tabs jump straight to a part.
+// Without JS it rests on the first part, and the captions are all in the page.
+import Screenshot from "../Screenshot.astro";
+import serverDark from "../../assets/screens/server-dark.png";
+
+// Where each part sits on the screenshot, in % of its width and height.
+const steps = [
+  { tab: "Servers", box: [0.5, 10.4, 17.8, 21], title: "Every server in one sidebar.", text: "Minecraft, Valheim, Terraria and self-hosted apps, each with its state and players at a glance." },
+  { tab: "Controls", box: [19.6, 1.4, 79.4, 6.8], title: "Start, stop, update.", text: "One press to start. Updates back up first, and roll back by themselves if the new build doesn't run." },
+  { tab: "Tools", box: [19.6, 8.4, 59.8, 4], title: "Every tool, one tab away.", text: "Console, files, players, worlds, config, add-ons, backups, databases, schedules and network." },
+  { tab: "Console", box: [19.8, 13.7, 61.4, 84.7], title: "A live console.", text: "Watch the log as it happens and type commands straight in. When it crashes, Raptr says why in plain words." },
+  { tab: "Players", box: [82, 13.7, 17, 36.8], title: "Who's on, and how it's running.", text: "CPU, memory and the players online, with whitelist, ops and bans one click away." },
+];
+const box = (b: number[]) => `left: ${b[0]}%; top: ${b[1]}%; width: ${b[2]}%; height: ${b[3]}%`;
+---
+
+<div class="tour" style={`--steps: ${steps.length}`} data-tour={JSON.stringify(steps.map((s) => s.box))}>
+  <div class="tour-stage">
+    <div class="wrap">
+      <figure class="tour-frame mx-auto overflow-hidden rounded-xl border border-rule bg-sunken">
+        <div class="flex items-center gap-1 overflow-x-auto border-b border-rule px-2 sm:px-3" role="tablist" aria-label="Parts of the app">
+          {
+            steps.map((s, i) => (
+              <button
+                type="button"
+                role="tab"
+                class="tour-tab relative shrink-0 px-2.5 py-3 text-[0.9375rem] whitespace-nowrap text-text-muted transition-colors hover:text-text sm:px-3"
+                aria-selected={i === 0 ? "true" : "false"}
+                data-tour-tab={i}
+              >
+                {s.tab}
+              </button>
+            ))
+          }
+          <span class="ml-auto hidden shrink-0 pr-2 text-[0.8125rem] text-text-muted md:inline">
+            Preview <span class="ml-1.5 font-mono text-text">Survival SMP</span>
+          </span>
+        </div>
+        <div class="relative overflow-hidden">
+          <div class="tour-zoom" data-tour-zoom>
+          <Screenshot
+            bare
+            dark={serverDark}
+            label="Raptr's server page: a sidebar of servers (Survival SMP running with 2 of 20 players, Vikings and Terraria stopped, Uptime Kuma crashed), the server's name, state and address, Update ready, Restart and Stop, tabs for Console, Files, Players, Worlds, Config, Add-ons, Backups, Databases, Schedules, Network, Activity and Settings, the live Minecraft console, and CPU, memory and the players online beside it."
+          />
+          </div>
+          <div class="tour-spot" style={box(steps[0].box)} aria-hidden="true">
+            <span class="tour-tag" data-tour-tag>{steps[0].tab}</span>
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-4 border-t border-rule px-4 py-3 sm:px-5">
+          <p class="text-[0.875rem] text-text-muted">The real app, with made-up servers.</p>
+          <a href="/features/" class="tour-cta shrink-0 rounded-md border border-rule px-3.5 py-2 text-[0.875rem] font-semibold no-underline">
+            Every feature <span aria-hidden="true">→</span>
+          </a>
+        </div>
+      </figure>
+
+      <div class="relative mx-auto mt-7 grid max-w-2xl text-center">
+        {
+          steps.map((s, i) => (
+            <div class="tour-caption col-start-1 row-start-1" data-tour-caption={i} aria-hidden={i === 0 ? undefined : "true"} data-on={i === 0 ? "" : undefined}>
+              <h3 class="text-2xl font-bold tracking-tight sm:text-[1.875rem]">{s.title}</h3>
+              <p class="mt-2 text-[1.0625rem] text-text-muted">{s.text}</p>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+  .tour-frame {
+    /* Small enough that the window and its caption fit on one screen. */
+    width: min(100%, (100svh - 22rem) * 1.6);
+    min-width: min(100%, 22rem);
+    box-shadow:
+      0 0 0 1px rgb(255 255 255 / 0.02) inset,
+      0 50px 120px -40px rgb(0 0 0 / 0.9);
+  }
+  .tour-tab[aria-selected="true"] {
+    color: var(--raptr-text);
+  }
+  .tour-tab::after {
+    content: "";
+    position: absolute;
+    inset: auto 0.625rem -1px;
+    height: 2px;
+    background: var(--raptr-accent);
+    transform: scaleX(0);
+    transition: transform 320ms var(--ease-out-quint);
+  }
+  .tour-tab[aria-selected="true"]::after {
+    transform: scaleX(1);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .tour-cta:hover {
+      border-color: var(--raptr-text-muted);
+    }
+  }
+
+  /* On narrow screens the picture zooms in on the part being shown. */
+  .tour-zoom {
+    transform-origin: 0 0;
+    transition: transform 700ms var(--ease-out-quint);
+  }
+
+  /* The red frame: everything outside it dims. It glides from part to part. */
+  .tour-spot {
+    position: absolute;
+    border: 2px solid var(--raptr-accent);
+    border-radius: 8px;
+    box-shadow:
+      0 0 0 200vmax rgb(5 3 3 / 0.62),
+      0 0 30px color-mix(in oklab, var(--raptr-accent) 35%, transparent);
+    transition:
+      left 600ms var(--ease-out-quint),
+      top 600ms var(--ease-out-quint),
+      width 600ms var(--ease-out-quint),
+      height 600ms var(--ease-out-quint);
+  }
+  .tour-tag {
+    position: absolute;
+    left: -2px;
+    bottom: 100%;
+    margin-bottom: 4px;
+    padding: 0.2rem 0.55rem;
+    border-radius: 5px;
+    background: var(--raptr-accent);
+    color: var(--raptr-on-accent);
+    font-size: clamp(0.6875rem, 1.1vw, 0.875rem);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  /* A frame at the very top puts its tag inside, below the edge. */
+  .tour-spot[data-top] .tour-tag {
+    bottom: auto;
+    top: 100%;
+    margin: 4px 0 0;
+  }
+
+  .tour-caption {
+    transition:
+      opacity 360ms var(--ease-out-quint),
+      transform 360ms var(--ease-out-quint);
+  }
+  .tour-caption:not([data-on]) {
+    opacity: 0;
+    transform: translateY(0.5rem);
+    pointer-events: none;
+  }
+
+  /* With JS, the section is tall and the window holds still while it scrolls. */
+  :global(:root.js) .tour {
+    height: calc(var(--steps) * 45vh + 100svh);
+  }
+  :global(:root.js) .tour-stage {
+    position: sticky;
+    top: 4rem;
+    display: flex;
+    align-items: center;
+    min-height: calc(100svh - 4rem);
+    padding-block: 1.5rem;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tour-spot,
+    .tour-zoom,
+    .tour-caption,
+    .tour-tab::after {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  const tour = document.querySelector<HTMLElement>("[data-tour]");
+  if (tour) {
+    const boxes: number[][] = JSON.parse(tour.dataset.tour ?? "[]");
+    const spot = tour.querySelector<HTMLElement>(".tour-spot");
+    const tag = tour.querySelector<HTMLElement>("[data-tour-tag]");
+    const tabs = [...tour.querySelectorAll<HTMLButtonElement>("[data-tour-tab]")];
+    const captions = [...tour.querySelectorAll<HTMLElement>("[data-tour-caption]")];
+    const zoom = tour.querySelector<HTMLElement>("[data-tour-zoom]");
+    let current = -1;
+    // Where the frame goes, and how far the picture zooms: on narrow screens the part
+    // fills most of the picture (up to 3×), kept inside its edges; on wide ones, no zoom.
+    const place = (i: number) => {
+      if (!spot || !zoom) return;
+      const [x, y, w, h] = boxes[i];
+      const narrow = (zoom.parentElement?.offsetWidth ?? 1000) < 640;
+      const k = narrow ? Math.max(1, Math.min(3, 88 / w, 88 / h)) : 1;
+      const clamp = (v: number) => Math.min(0, Math.max(100 - 100 * k, v));
+      const tx = clamp(50 - (x + w / 2) * k);
+      const ty = clamp(50 - (y + h / 2) * k);
+      zoom.style.transform = k === 1 ? "" : `translate(${tx}%, ${ty}%) scale(${k})`;
+      Object.assign(spot.style, { left: `${tx + x * k}%`, top: `${ty + y * k}%`, width: `${w * k}%`, height: `${h * k}%` });
+      spot.toggleAttribute("data-top", ty + y * k < 6);
+    };
+    const show = (i: number) => {
+      if (i === current || !tag) return;
+      current = i;
+      place(i);
+      tag.textContent = tabs[i].textContent?.trim() ?? "";
+      tabs.forEach((t, j) => t.setAttribute("aria-selected", String(j === i)));
+      captions.forEach((c, j) => {
+        c.toggleAttribute("data-on", j === i);
+        if (j === i) c.removeAttribute("aria-hidden");
+        else c.setAttribute("aria-hidden", "true");
+      });
+    };
+    addEventListener("resize", () => place(Math.max(0, current)));
+
+    // Scroll → part: the section's scroll is split evenly between the parts.
+    const run = () => tour.offsetHeight - innerHeight;
+    let queued = false;
+    const update = () => {
+      queued = false;
+      const r = tour.getBoundingClientRect();
+      const p = Math.min(0.999, Math.max(0, -r.top / Math.max(1, run())));
+      show(Math.floor(p * boxes.length));
+    };
+    addEventListener(
+      "scroll",
+      () => {
+        if (!queued) {
+          queued = true;
+          requestAnimationFrame(update);
+        }
+      },
+      { passive: true },
+    );
+    update();
+
+    // A tab scrolls to its part (the scroll then shows it).
+    tabs.forEach((t, i) =>
+      t.addEventListener("click", () => {
+        const top = tour.getBoundingClientRect().top + scrollY + ((i + 0.5) / boxes.length) * run();
+        const smooth = matchMedia("(prefers-reduced-motion: no-preference)").matches;
+        scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+        show(i);
+      }),
+    );
+  }
+</script>

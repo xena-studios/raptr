@@ -1,0 +1,143 @@
+/* The Raptr Cloud account screens (sign in, emailed links, invites): the same look as
+   raptr.dev. Near-black (or Daylight) with a red glow rising from below, a few glossy
+   rounded blocks drifting behind, a hairline card, and inside it buttons in plain words
+   (sentence case, soft corners) instead of the app's mono labels. Scoped to .auth, so
+   the rest of the app keeps its own look. */
+
+.auth {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--color-background);
+}
+
+/* The red light from below, and a fainter one from the top corner. */
+.auth-glow {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      70% 55% at 50% 115%,
+      color-mix(in oklab, var(--color-brand) 34%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      45% 40% at 0% 0%,
+      color-mix(in oklab, var(--color-brand) 12%, transparent),
+      transparent 70%
+    );
+}
+
+/* Glossy rounded blocks, like the app icon, floating slowly. */
+.auth-block {
+  position: absolute;
+  z-index: -1;
+  width: var(--s);
+  height: var(--s);
+  border-radius: 24%;
+  rotate: var(--r);
+  pointer-events: none;
+  background:
+    radial-gradient(
+      120% 90% at 20% 0%,
+      color-mix(in oklab, var(--color-foreground) 7%, transparent),
+      transparent 55%
+    ),
+    linear-gradient(155deg, var(--color-card), var(--color-background));
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, white 8%, transparent),
+    0 30px 70px -20px rgb(0 0 0 / 0.55);
+  opacity: 0.85;
+}
+.auth-block::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(200deg, transparent 35%, var(--color-brand) 65%, transparent 88%);
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  opacity: 0.7;
+}
+.auth-block::after {
+  content: "";
+  position: absolute;
+  inset: 10%;
+  border-radius: 20%;
+  border: 1px solid color-mix(in oklab, var(--color-foreground) 6%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .auth-block {
+    animation: auth-float var(--d, 14s) ease-in-out infinite alternate;
+  }
+}
+@keyframes auth-float {
+  from {
+    translate: 0 -0.6rem;
+    rotate: calc(var(--r) - 3deg);
+  }
+  to {
+    translate: 0 0.6rem;
+    rotate: calc(var(--r) + 3deg);
+  }
+}
+
+/* The card the form sits in. */
+.auth-card {
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  background: color-mix(in oklab, var(--color-card) 82%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, white 5%, transparent),
+    0 40px 100px -40px rgb(0 0 0 / 0.6);
+}
+
+.auth-title {
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+/* Buttons and fields in plain words, soft corners: raptr.dev's look, inside these screens only. */
+.auth [data-slot="button"] {
+  font-family: var(--font-sans);
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  border-radius: 0.5rem;
+}
+.auth [data-slot="button"][data-variant="default"] {
+  /* The deeper brand red, so the white words pass AA (5.5:1). */
+  background: #d01025;
+  color: white;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.16),
+    0 10px 30px -12px color-mix(in oklab, var(--color-brand) 75%, transparent);
+}
+.auth [data-slot="button"][data-variant="default"]:disabled {
+  color: var(--color-muted-foreground);
+  box-shadow: none;
+}
+.auth [data-slot="button"][data-variant="link"] {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.auth input {
+  border-radius: 0.5rem;
+}
+
+/* Daylight: softer blocks, so they read as light glass rather than white slabs. */
+[data-theme="light"] .auth-block {
+  opacity: 0.55;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.7),
+    0 24px 50px -24px rgb(60 20 20 / 0.25);
+}

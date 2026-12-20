@@ -147,7 +147,9 @@ const DARK = {
   text: "#F5F0F0",
   muted: "#A39A99",
   accent: "#F05653",
-  onAccent: "#1B0A09",
+  onAccent: "#FFFFFF",
+  /** The button: the deeper brand red, so its white words pass AA in both themes. */
+  button: "#D01025",
 };
 const FONT =
   "'Hanken Grotesk',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
@@ -215,18 +217,18 @@ export function renderEmail(input: EmailContent): Email {
 
   const e = escapeHtml;
   const L = LIGHT;
-  // Mono labels as in the app and on raptr.dev: upper case, tracked out.
+  // Mono labels (the copyright row), as on raptr.dev: upper case, tracked out.
   const label = `font-family:${MONO};text-transform:uppercase;letter-spacing:0.08em`;
   const para = (s: string) =>
     `<p class="text" style="margin:0 0 16px;font-size:16px;line-height:26px;color:${L.text};overflow-wrap:anywhere;word-break:break-word">${e(s)}</p>`;
   const action = m.action
     ? `<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:8px 0 32px;border-collapse:separate">
-<tr><td class="btn" bgcolor="${L.accent}" style="border-radius:4px;background:${L.accent};mso-padding-alt:13px 24px">
-<a class="btn-a mono" href="${e(m.action.url)}" target="_blank" style="display:inline-block;padding:13px 24px;${label};font-size:14px;line-height:18px;font-weight:600;color:${L.onAccent};text-decoration:none;border-radius:4px">${e(m.action.label)}</a>
+<tr><td class="btn" bgcolor="${L.accent}" style="border-radius:8px;background:${L.accent};mso-padding-alt:14px 26px">
+<a class="btn-a" href="${e(m.action.url)}" target="_blank" style="display:inline-block;padding:14px 26px;font-family:${FONT};font-size:16px;line-height:20px;font-weight:600;color:${L.onAccent};text-decoration:none;border-radius:8px">${e(m.action.label)}</a>
 </td></tr></table>
-<p class="muted mono" style="margin:0 0 8px;${label};font-size:12px;line-height:16px;color:${L.muted}"><span class="link" style="color:${L.accent}">//</span> Or open this link</p>
+<p class="muted" style="margin:0 0 8px;font-size:14px;line-height:20px;color:${L.muted}">Or open this link:</p>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-collapse:separate">
-<tr><td class="sunken mono" bgcolor="${L.sunken}" style="background:${L.sunken};border:1px solid ${L.rule};border-radius:4px;padding:12px 14px;font-family:${MONO};font-size:13px;line-height:20px;word-break:break-all;overflow-wrap:anywhere"><a class="link" href="${e(m.action.url)}" target="_blank" style="color:${L.accent};text-decoration:underline">${e(m.action.url)}</a></td></tr>
+<tr><td class="sunken mono" bgcolor="${L.sunken}" style="background:${L.sunken};border:1px solid ${L.rule};border-radius:8px;padding:12px 14px;font-family:${MONO};font-size:13px;line-height:20px;word-break:break-all;overflow-wrap:anywhere"><a class="link" href="${e(m.action.url)}" target="_blank" style="color:${L.accent};text-decoration:underline">${e(m.action.url)}</a></td></tr>
 </table>
 <p class="muted" style="margin:12px 0 0;font-size:14px;line-height:22px;color:${L.muted}">${e(m.action.expires)}</p>`
     : "";
@@ -261,13 +263,13 @@ table{border-collapse:collapse}
 a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important}
 @media (prefers-color-scheme:dark){
 .bg{background:${DARK.bg}!important}
-.card{background:${DARK.raised}!important;border-color:${DARK.rule}!important}
+.card{background:${DARK.sunken}!important;border-color:${DARK.rule}!important;border-top-color:${DARK.accent}!important}
 .sunken{background:${DARK.sunken}!important;border-color:${DARK.rule}!important}
 .rule{border-color:${DARK.rule}!important}
 .text{color:${DARK.text}!important}
 .muted{color:${DARK.muted}!important}
 .link{color:${DARK.accent}!important}
-.btn{background:${DARK.accent}!important}
+.btn{background:${DARK.button}!important}
 .btn-a{color:${DARK.onAccent}!important}
 .mark-light{display:none!important}
 .mark-dark{display:block!important;max-height:none!important;overflow:visible!important}
@@ -287,8 +289,8 @@ a[x-apple-data-detectors]{color:inherit!important;text-decoration:none!important
 <!--[if mso]><table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;border-collapse:separate;font-family:${FONT}">
 <tr><td style="padding:0 2px 22px"><a href="https://raptr.dev" target="_blank" style="text-decoration:none"><div class="mark-light">${lockup(EMAIL_ASSETS.lockupLight)}</div><div class="mark-dark" style="display:none;max-height:0;overflow:hidden;mso-hide:all">${lockup(EMAIL_ASSETS.lockupDark)}</div></a></td></tr>
-<tr><td class="card pad" bgcolor="${L.raised}" style="background:${L.raised};border:1px solid ${L.rule};border-radius:6px;padding:36px 36px 32px">
-<h1 class="text" style="margin:0 0 16px;font-family:${FONT};font-size:24px;line-height:32px;font-weight:700;letter-spacing:-0.02em;color:${L.text}">${e(m.heading)}</h1>
+<tr><td class="card pad" bgcolor="${L.raised}" style="background:${L.raised};border:1px solid ${L.rule};border-top:3px solid ${L.accent};border-radius:14px;padding:40px 40px 34px">
+<h1 class="text" style="margin:0 0 18px;font-family:${FONT};font-size:28px;line-height:34px;font-weight:700;letter-spacing:-0.03em;color:${L.text}">${e(m.heading)}</h1>
 ${m.body.map(para).join("\n")}
 ${action}
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:${m.action ? 28 : 12}px">
@@ -298,7 +300,7 @@ ${action}
 <tr><td class="muted" style="padding:24px 4px 0;font-family:${FONT};font-size:13px;line-height:20px;color:${L.muted}">
 <p style="margin:0 0 8px">${e(m.reason)}</p>
 <p style="margin:0 0 16px">Raptr Cloud is run by Xena Studios. Questions? Reply to this email or write to <a class="muted" href="mailto:${SUPPORT}" style="color:${L.muted};text-decoration:underline">${SUPPORT}</a>.</p>
-<p class="mono" style="margin:0;${label};font-size:12px;line-height:18px"><a class="muted" href="https://raptr.dev" target="_blank" style="color:${L.muted};text-decoration:underline">raptr.dev</a> &middot; <a class="muted" href="${PRIVACY}" target="_blank" style="color:${L.muted};text-decoration:underline">Privacy</a></p>
+<p style="margin:0;font-size:13px;line-height:18px"><a class="muted" href="https://raptr.dev" target="_blank" style="color:${L.muted};text-decoration:underline">raptr.dev</a> &middot; <a class="muted" href="${PRIVACY}" target="_blank" style="color:${L.muted};text-decoration:underline">Privacy</a></p>
 </td></tr>
 <tr><td style="padding:24px 4px 0">
 <table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>

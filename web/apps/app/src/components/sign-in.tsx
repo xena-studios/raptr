@@ -137,7 +137,7 @@ export function WebSignIn({ className }: { className?: string }) {
     <div className={cn("flex flex-col gap-4", className)}>
       {(!methods || methods.email) && <EmailLinkForm />}
       <ErrorLine text={error} />
-      <div className="flex items-center gap-3 text-xs text-muted-foreground">
+      <div className="flex items-center gap-3 py-1 text-xs text-muted-foreground">
         <span className="h-px flex-1 bg-border" />
         or
         <span className="h-px flex-1 bg-border" />
@@ -148,7 +148,7 @@ export function WebSignIn({ className }: { className?: string }) {
             key={p}
             size="lg"
             variant="outline"
-            className="w-full"
+            className="h-11 w-full"
             disabled={busy !== null}
             onClick={() => void run(p, () => startOAuth(p, "login"))}
           >
@@ -163,7 +163,7 @@ export function WebSignIn({ className }: { className?: string }) {
         <Button
           size="lg"
           variant="outline"
-          className="w-full"
+          className="h-11 w-full"
           disabled={busy !== null}
           onClick={() => void run("passkey", signIn)}
         >
@@ -239,11 +239,11 @@ function EmailLinkForm() {
           onChange={(e) => setEmail(e.target.value)}
           autoComplete="email"
           placeholder="you@example.com"
-          className="h-10"
+          className="h-11"
         />
       </Field>
       <ErrorLine text={error} />
-      <Button type="submit" size="lg" className="w-full" disabled={busy}>
+      <Button type="submit" size="lg" className="h-11 w-full" disabled={busy}>
         {busy ? (
           <Loader2 className="animate-spin" aria-hidden="true" />
         ) : (

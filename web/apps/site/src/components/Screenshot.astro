@@ -14,8 +14,10 @@ interface Props {
   dark?: ImageMetadata;
   light?: ImageMetadata;
   class?: string;
+  /** Inside a frame of its own: no border, corners or shadow. */
+  bare?: boolean;
 }
-const { label, dark, light, class: className } = Astro.props;
+const { label, dark, light, class: className, bare = false } = Astro.props;
 const sizes = "(min-width: 74rem) 72rem, 100vw";
 const widths = [800, 1200, 2400];
 
@@ -47,7 +49,7 @@ const light_ = "(prefers-color-scheme: light)";
           height={dark.height}
           loading="lazy"
           decoding="async"
-          class="h-auto w-full rounded-lg border border-rule shadow-2xl"
+          class:list={["h-auto w-full", !bare && "rounded-lg border border-rule shadow-2xl"]}
         />
       </picture>
     ) : (
