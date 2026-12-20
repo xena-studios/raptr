@@ -181,7 +181,7 @@ function Tabs({ server }: { server: ServerDetails }) {
           key={t.id}
           to="/servers/$id/$tab"
           params={{ id: server.id, tab: t.id }}
-          className="shrink-0 border-b-2 border-transparent px-2.5 pb-2 font-mono text-[0.6875rem] tracking-[0.05em] whitespace-nowrap text-muted-foreground uppercase transition-colors duration-150 hover:text-foreground coarse:pt-2 coarse:pb-3"
+          className="shrink-0 border-b-2 border-transparent px-2.5 pb-2 text-[0.8125rem] font-medium whitespace-nowrap text-muted-foreground transition-colors duration-150 hover:text-foreground coarse:pt-2 coarse:pb-3"
           activeProps={{ className: "border-brand! text-foreground!" }}
           // Its code and first data, while the pointer's on its way.
           {...onIntent(() => preloadTab(t, machine, server.id))}

@@ -3,6 +3,7 @@
 // summary, a table of contents (a column of its own, sticky, on wide screens) and the
 // full text at a reading measure. Each page passes its sections as `toc`, in order, and
 // numbers its h2s with the same list (see `numbered` below), so the two can't drift.
+import PageHero from "../components/PageHero.astro";
 import Base from "./Base.astro";
 
 interface Props {
@@ -22,27 +23,26 @@ const human = (iso: string) =>
 ---
 
 <Base title={title} description={description}>
-  <article class="wrap pt-14 pb-20 sm:pt-20">
-    <header class="max-w-3xl">
-      <h1 class="h-page enter">{heading}</h1>
-      <p class="lede enter mt-5" style="--d: 80ms">{lede}</p>
-      <dl class="mt-6 flex flex-col gap-1 font-mono text-[0.8125rem] text-text-muted sm:flex-row sm:gap-6">
-        <div class="flex gap-2">
-          <dt>Last updated</dt>
-          <dd class="text-text"><time datetime={updated}>{human(updated)}</time></dd>
-        </div>
-        <div class="flex flex-wrap gap-x-2">
-          <dt>Effective</dt>
-          <dd class="text-text">
-            <time datetime={updated}>{human(updated)}</time>
-          </dd>
-        </div>
-      </dl>
-    </header>
+  <article>
+    <PageHero title={heading} lede={lede} tag="Legal" align="left" />
+    <div class="wrap pb-24">
+    <div class="enter flex flex-col gap-1 border-y border-rule py-4 text-[0.9375rem] text-text-muted sm:flex-row sm:items-center sm:gap-8" style="--d: 200ms">
+    <dl class="flex flex-col gap-1 sm:flex-row sm:gap-8">
+      <div class="flex gap-2">
+        <dt>Last updated</dt>
+        <dd class="font-semibold text-text"><time datetime={updated}>{human(updated)}</time></dd>
+      </div>
+      <div class="flex flex-wrap gap-x-2">
+        <dt>Effective</dt>
+        <dd class="font-semibold text-text"><time datetime={updated}>{human(updated)}</time></dd>
+      </div>
+    </dl>
+      <a href="/legal/" class="legal-back font-semibold text-text no-underline sm:ml-auto">All legal pages</a>
+    </div>
 
     <div class="mt-10 grid gap-10 lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-x-16">
-      <section class="card legal-summary p-5 sm:p-7 lg:col-start-2 lg:row-start-1" aria-labelledby="summary">
-        <h2 id="summary" class="text-xl font-bold">The short version</h2>
+      <section class="card legal-summary p-6 sm:p-8 lg:col-start-2 lg:row-start-1" aria-labelledby="summary">
+        <h2 id="summary" class="flex items-center gap-3 text-xl font-bold">The short version <span class="tag">Summary</span></h2>
         <div class="mt-4">
           <slot name="summary" />
         </div>
@@ -51,13 +51,13 @@ const human = (iso: string) =>
 
       <nav aria-labelledby="toc-title" class="lg:col-start-1 lg:row-span-2 lg:row-start-1">
         <div class="lg:sticky lg:top-24 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto">
-          <p id="toc-title" class="kicker">On this page</p>
+          <p id="toc-title" class="text-[0.9375rem] font-semibold text-text">On this page</p>
           <ol class="legal-toc mt-3 text-[0.9375rem]">
             {
               toc.map(([id, label], i) => (
                 <li>
                   <a href={`#${id}`}>
-                    <span class="font-mono text-xs text-text-muted">{String(i + 1).padStart(2, "0")}</span>
+                    <span class="toc-num font-mono text-xs">{String(i + 1).padStart(2, "0")}</span>
                     <span>{label}</span>
                   </a>
                 </li>
@@ -70,6 +70,7 @@ const human = (iso: string) =>
       <div class="prose legal lg:col-start-2">
         <slot />
       </div>
+    </div>
     </div>
   </article>
 </Base>
@@ -101,13 +102,31 @@ const human = (iso: string) =>
     display: flex;
     gap: 0.75rem;
     align-items: baseline;
-    padding: 0.3rem 0;
+    margin-left: -0.625rem;
+    padding: 0.35rem 0.625rem;
+    border-radius: 0.5rem;
     color: var(--raptr-text-muted);
     text-decoration: none;
     line-height: 1.35;
+    transition:
+      color 160ms var(--ease-out-quint),
+      background-color 160ms var(--ease-out-quint);
   }
   .legal-toc a:hover {
     color: var(--raptr-text);
+    background: var(--raptr-muted);
+  }
+  .toc-num {
+    color: var(--raptr-accent);
+  }
+  .legal-back:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--raptr-accent);
+    text-underline-offset: 4px;
+  }
+  .legal :global(h2) {
+    scroll-margin-top: 5.5rem;
+    letter-spacing: -0.02em;
   }
   .legal :global(table) {
     width: 100%;

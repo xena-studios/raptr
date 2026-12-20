@@ -75,7 +75,7 @@ export default function AddonsTab({ server }: { server: ServerDetails }) {
               aria-selected={k === kind}
               onClick={() => setKind(k)}
               className={cn(
-                "h-7 rounded-md px-3 font-mono text-[0.6875rem] tracking-wider uppercase",
+                "h-7 rounded-md px-3 text-[0.8125rem] font-medium",
                 k === kind
                   ? "bg-card text-foreground shadow-sm ring-1 ring-border"
                   : "text-muted-foreground hover:text-foreground",

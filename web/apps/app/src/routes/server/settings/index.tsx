@@ -144,7 +144,7 @@ function Nav({ parts }: { parts: Part[] }) {
               setCurrent(p.id);
             }}
             className={cn(
-              "h-9 shrink-0 rounded-sm px-3 font-mono text-[0.6875rem] tracking-[0.05em] whitespace-nowrap uppercase transition-colors",
+              "h-9 shrink-0 rounded-md px-3 text-[0.8125rem] font-medium whitespace-nowrap transition-colors",
               current === p.id ? "bg-brand-wash text-brand" : "text-muted-foreground",
             )}
           >

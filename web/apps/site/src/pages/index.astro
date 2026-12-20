@@ -1,7 +1,386 @@
 ---
-// The home page: the default campaign (src/data/messaging.ts).
-import HomePage from "../components/HomePage.astro";
-import { HOME } from "../data/messaging";
+// The home page. One message: Raptr is the T3 Code for Minecraft servers, a fast,
+// open-source desktop app. Always dark. The order: the claim (hero), a guided look at the
+// app, three steps to a server, safe updates you can try, your tools, the library, where
+// your data lives, a spare Linux box, then the download.
+// The social card (scripts/og.mjs, HEADLINE) says the same words as the hero; keep them in step.
+import { Image } from "astro:assets";
+import Arrow from "../components/Arrow.astro";
+import CopyCommand from "../components/CopyCommand.astro";
+import Logo from "../components/Logo.astro";
+import CloseCta from "../components/CloseCta.astro";
+import Blocks from "../components/home/Blocks.astro";
+import Tour from "../components/home/Tour.astro";
+import UpdateFlow from "../components/home/UpdateFlow.astro";
+import library from "../data/library.json";
+import { INSTALL_COMMAND, REPO_URL, latestRelease } from "../data/release";
+import Base from "../layouts/Base.astro";
+
+const release = await latestRelease();
+const roughCount = library.count - (library.count % 50);
+
+// What the headline cycles through, each with the floating block it lights up.
+const kinds: [text: string, block: string][] = [
+  ["Minecraft servers.", "minecraft/paper"],
+  ["Rust servers.", "steam/rust"],
+  ["Grafana.", "software/grafana"],
+  ["Fabric modpacks.", "minecraft/fabric"],
+  ["Valheim servers.", "steam/valheim"],
+  ["Uptime Kuma.", "software/uptime-kuma"],
+  ["Terraria servers.", "standalone/terraria"],
+  ["Jellyfin.", "software/jellyfin"],
+  ["Velocity proxies.", "minecraft/velocity"],
+  ["Palworld servers.", "steam/palworld"],
+];
+
+const icons = import.meta.glob<{ default: ImageMetadata }>("../assets/games/*.png", { eager: true });
+const icon = (id: string) => icons[`../assets/games/${id.replace("/", "--")}.png`].default;
+const minecraft = [
+  ["Paper", "Plugins, fast"],
+  ["Purpur", "Paper, with more to tune"],
+  ["Fabric", "Light mods"],
+  ["Forge", "Classic mods"],
+  ["NeoForge", "Modern mods"],
+  ["Bedrock", "Phones and consoles"],
+];
+const games: [id: string, name: string, wide?: boolean][] = [
+  ["steam/valheim", "Valheim", true],
+  ["standalone/terraria", "Terraria"],
+  ["steam/palworld", "Palworld", true],
+  ["steam/rust", "Rust"],
+  ["steam/satisfactory", "Satisfactory", true],
+  ["standalone/factorio", "Factorio"],
+  ["software/grafana", "Grafana"],
+  ["software/jellyfin", "Jellyfin"],
+  ["software/uptime-kuma", "Uptime Kuma"],
+];
+
+const steps = [
+  ["Download Raptr", "For macOS, Windows or Linux.\nNo account, nothing to set up first."],
+  ["Pick a game", `Minecraft, or one of the other ${roughCount}+.\nRaptr fetches the server and the right Java.`],
+  ["Press Start", "Friends on your Wi-Fi join at once.\nShare online gives everyone else an address."],
+];
+
+const tools = ["Claude Code", "Codex", "Gemini CLI", "Cursor", "VS Code", "Zed", "Windsurf"];
+
+// What search engines read about the app (schema.org).
+const structured = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "Raptr",
+  description: "A fast, free and open-source desktop app for running Minecraft servers, and every other game server, on your own machines.",
+  url: "https://raptr.dev/",
+  applicationCategory: "GameApplication",
+  operatingSystem: "macOS, Windows, Linux",
+  license: "https://www.gnu.org/licenses/agpl-3.0.html",
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+  publisher: { "@type": "Organization", name: "Xena Studios", url: "https://xenastudios.co" },
+  ...(release ? { softwareVersion: release.version } : {}),
+};
+const card = "card";
 ---
 
-<HomePage campaign={HOME} />
+<Base
+  title="Raptr: the T3 Code for Minecraft servers"
+  fullTitle
+  description="A fast, open-source desktop app for Minecraft servers. Press Start and Raptr sets up Java, mods, backups and a way for friends to join, and your editor, terminal and AI tools plug straight in."
+>
+  <script slot="head" type="application/ld+json" set:html={JSON.stringify(structured)} />
+
+  <!-- Hero: the logo, the claim (cycling through kinds of server), and the two ways in -->
+  <!-- It runs up under the header, which is clear until the page scrolls. -->
+  <section class="relative -mt-16 overflow-hidden pt-16" aria-labelledby="hero-title">
+    <Blocks />
+    <div class="wrap relative flex min-h-[calc(100svh-4rem)] flex-col items-center justify-center py-20 text-center">
+      <Logo class="enter h-auto w-[min(70vw,26rem)] drop-shadow-[0_8px_40px_rgb(0_0_0/0.6)]" title="Raptr" />
+      <h1 id="hero-title" class="enter mt-12 text-[clamp(2.125rem,5vw,3.75rem)] leading-[1.08] font-bold tracking-[-0.035em]" style="--d: 80ms">
+        <span class="sr-only">The T3 Code for Minecraft servers.</span>
+        <span aria-hidden="true">
+          The T3 Code<br />
+          for <span class="rotor text-accent" data-rotor={JSON.stringify(kinds)}><span class="rotor-word" data-rotor-word>{kinds[0][0]}</span></span>
+        </span>
+      </h1>
+      <p class="lede enter mx-auto mt-6 max-w-[38rem] text-[1.1875rem]" style="--d: 140ms">
+        A fast, open-source desktop app for game servers and self-hosted apps. Press Start, and Raptr handles the setup,
+        backups, updates and the way in.
+      </p>
+      <div class="enter mt-10 flex flex-col gap-3 xs:flex-row" style="--d: 220ms">
+        <a href="/download/" class="btn btn-lg btn-primary" data-os-href>
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 2v8m0 0L4.5 6.5M8 10l3.5-3.5M3 13h10" /></svg>
+          <span data-os-cta>Download Raptr</span>
+        </a>
+        <a href={REPO_URL} class="btn btn-lg">
+          View on GitHub <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+      <p class="enter mt-6 text-[0.9375rem] text-text-muted" style="--d: 280ms">
+        Free and open source under the AGPL-3.0.<br />
+        {release ? <>Version {release.version} for macOS, Windows and Linux.</> : <>For macOS, Windows and Linux.</>}
+      </p>
+    </div>
+  </section>
+
+  <!-- A guided look at the app -->
+  <section aria-label="A look at the app" class="relative">
+    <div class="glow-top pointer-events-none absolute inset-x-0 top-0 h-[40rem]" aria-hidden="true"></div>
+    <Tour />
+  </section>
+
+  <!-- Three steps -->
+  <section class="wrap py-24" aria-labelledby="steps-title">
+    <h2 id="steps-title" class="h-section rise">A server in three steps.</h2>
+    <ol class="mt-8 grid gap-8 md:grid-cols-3 md:gap-4">
+      {
+        steps.map(([title, text], i) => (
+          <li class="rise border-t border-rule pt-6" style={`--d: ${i * 90}ms`}>
+            <p class="text-lg font-semibold">
+              <span class="mr-2.5 text-text-muted">{i + 1}</span>
+              {title}
+            </p>
+            <p class="mt-2 text-[0.9375rem] whitespace-pre-line text-text-muted">{text}</p>
+          </li>
+        ))
+      }
+    </ol>
+  </section>
+
+  <!-- Safe updates, to try -->
+  <section class="wrap pb-24" aria-labelledby="updates-title">
+    <h2 id="updates-title" class="h-section rise">And it looks after itself.</h2>
+    <p class="rise mt-4 max-w-3xl text-[1.0625rem] text-text-muted" style="--d: 80ms">
+      Backups that only store what changed. Schedules that warn players, back up and restart. Crashes explained in plain words,
+      with a one-press fix. And updates you never have to babysit.
+    </p>
+    <div class="rise mt-10" style="--d: 120ms"><UpdateFlow /></div>
+  </section>
+
+  <!-- Your tools -->
+  <section class="relative py-28" aria-labelledby="tools-title">
+    <div class="glow-mid pointer-events-none absolute inset-0" aria-hidden="true"></div>
+    <div class="wrap relative">
+      <div class="text-center">
+        <h2 id="tools-title" class="h-statement rise">
+          <span>Your editor, your terminal.</span> Your AI tools.
+        </h2>
+        <p class="rise mx-auto mt-5 max-w-xl text-[1.0625rem] text-text-muted" style="--d: 80ms">
+          Open any server in your editor or a terminal from the app.<br class="hidden sm:inline" />{" "}
+          Everything the app does, the <code class="font-mono text-[0.9em] text-text">raptr</code> command does too.
+        </p>
+      </div>
+      <div class="mt-12 grid gap-4 lg:grid-cols-2">
+        <div class:list={["rise flex flex-col p-6 sm:p-8", card]}>
+          <p class="flex items-center gap-2.5 text-lg font-bold">The raptr command <span class="tag">CLI</span></p>
+          <p class="mt-1.5 text-[0.9375rem] text-text-muted">Make servers, add plugins and watch the console, from a terminal or a script.</p>
+          <p class="mt-6 text-[0.875rem] text-text-muted">~/servers</p>
+          <pre tabindex="0" class="term mt-2 overflow-x-auto px-5 py-4 text-[0.8125rem] leading-relaxed"><span class="text-[#8c8584]">$</span> raptr create smp --preset survival-with-friends
+<span class="text-[#8c8584]">created smp (minecraft/paper 1.21.10)</span>
+<span class="text-[#8c8584]">$</span> raptr start smp
+<span class="text-[#8c8584]">$</span> raptr addons smp plugin install essentialsx
+<span class="text-[#8c8584]">$</span> raptr console smp --follow
+<span class="text-[#8c8584]">[18:02:16] Done (3.214s)! For help, type "help"</span>
+<span class="text-[#8c8584]">$</span> raptr open smp --editor zed</pre>
+          <p class="mt-auto flex pt-6 items-center gap-2 text-[0.875rem]">
+            <span class="grid size-6 place-items-center rounded-md bg-accent-wash font-mono text-[0.75rem] text-accent">$</span>
+            <span class="font-semibold">raptr status smp</span><span class="text-text-muted">a moment later</span>
+          </p>
+          <div class="mt-3 rounded-lg border border-rule bg-bg px-4 py-3.5 font-mono text-[0.8125rem]">
+            <span class="text-ok">RUNNING</span> <span class="text-text-muted">0/20 players · 192.168.1.24:25565</span>
+          </div>
+        </div>
+        <div class:list={["rise p-6 sm:p-8", card]} style="--d: 100ms">
+          <p class="flex items-center gap-2.5 text-lg font-bold">Your AI tools <span class="tag">MCP</span></p>
+          <p class="mt-1.5 text-[0.9375rem] text-text-muted">Any AI tool can make, fix and run servers. It asks before anything destructive.</p>
+          <p class="mt-6 text-[0.875rem] text-text-muted">.mcp.json, set up from Settings in one click</p>
+          <pre tabindex="0" class="term mt-2 overflow-x-auto px-5 py-4 text-[0.8125rem] leading-relaxed">{`{
+  "mcpServers": {
+    "raptr": { "command": "raptr", "args": ["mcp"] }
+  }
+}`}</pre>
+          <p class="mt-6 flex items-center gap-2 text-[0.875rem]">
+            <span class="grid size-6 place-items-center rounded-md bg-accent-wash font-mono text-[0.6875rem] text-accent">AI</span>
+            <span class="font-semibold">Your AI tool</span><span class="text-text-muted">answered</span>
+          </p>
+          <div class="mt-3 rounded-lg border border-rule bg-bg px-4 py-3.5 text-[0.875rem]">
+            <p class="text-text-muted">“Make a Fabric server called modded with Lithium, and start it.”</p>
+            <p class="mt-2">
+              Done. <span class="font-semibold">modded</span> is running with Lithium. Friends on your network can join at{" "}
+              <code class="font-mono text-[0.85em]">192.168.1.24:25566</code>.
+            </p>
+          </div>
+        </div>
+      </div>
+      <p class="rise mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-[0.9375rem] text-text-muted">
+        <span class="text-text">Works with</span>
+        {tools.map((t) => <span>{t}</span>)}
+      </p>
+    </div>
+  </section>
+
+  <!-- The library -->
+  <section class="wrap py-24" aria-labelledby="library-title">
+    <div class="text-center">
+      <h2 id="library-title" class="h-statement rise">
+        Minecraft first. <span class="text-text-muted">And {roughCount}+ more.</span>
+      </h2>
+      <p class="rise mx-auto mt-5 max-w-xl text-[1.0625rem] text-text-muted" style="--d: 80ms">
+        Every Minecraft server type, with the right Java downloaded for you. Steam games, voice servers and self-hosted apps
+        from the same library.
+      </p>
+    </div>
+    <div class="mt-12 grid gap-4 lg:grid-cols-[1fr_1.4fr]">
+      <div class:list={["rise p-6 sm:p-8", card]}>
+        <p class="flex items-center gap-3 text-lg font-bold">
+          <Image src={icon("minecraft/paper")} alt="" width={64} height={64} class="size-8 rounded-md" /> Minecraft
+        </p>
+        <ul class="mt-5 grid grid-cols-2 gap-x-6">
+          {
+            minecraft.map(([name, what]) => (
+              <li class="border-t border-rule py-3">
+                <span class="block font-semibold">{name}</span>
+                <span class="block text-[0.8125rem] text-text-muted">{what}</span>
+              </li>
+            ))
+          }
+        </ul>
+        <p class="mt-2 text-[0.875rem] text-text-muted">Plus Velocity proxies, and Modrinth modpacks installed in one go.</p>
+      </div>
+      <div class:list={["rise flex flex-col p-6 sm:p-8", card]} style="--d: 100ms">
+        <p class="text-lg font-bold">Games and apps</p>
+        <ul class="games mt-5 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-rule bg-rule sm:grid-cols-3">
+          {
+            games.map(([id, name, wide]) => (
+              <li class="flex items-center gap-3 bg-sunken px-4 py-4">
+                <Image src={icon(id)} alt="" width={96} height={96} class:list={["shrink-0 rounded-md", wide ? "h-8 w-12 object-cover" : "size-8 object-contain"]} />
+                <span class="text-[0.9375rem] font-semibold">{name}</span>
+              </li>
+            ))
+          }
+        </ul>
+        <div class="mt-auto flex flex-wrap items-center justify-between gap-3 pt-6">
+          <p class="text-[0.875rem] text-text-muted">Or any Pterodactyl egg.</p>
+          <a href="/features/#library" class="link-quiet">The whole library <Arrow /></a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Where your data lives -->
+  <section class="wrap pb-4" aria-labelledby="data-title">
+    <div class:list={["rise grid gap-10 p-6 sm:p-10 lg:grid-cols-[1.1fr_1fr_1fr]", card]}>
+      <div>
+        <h2 id="data-title" class="text-[1.75rem] leading-tight font-bold tracking-tight">Your servers stay yours.</h2>
+        <p class="mt-3 text-[1.0625rem] text-text-muted">No account needed and no telemetry. Raptr Cloud is optional, and open source too.</p>
+      </div>
+      <div>
+        <p class="border-b border-rule pb-3 font-semibold">On your machines</p>
+        <ul class="text-[0.9375rem] text-text-muted">
+          {["Your worlds and files", "Console and logs", "Backups, or your own S3 storage"].map((t) => <li class="border-b border-rule py-3">{t}</li>)}
+        </ul>
+      </div>
+      <div>
+        <p class="border-b border-rule pb-3 font-semibold">With Raptr Cloud, if you link a machine</p>
+        <ul class="text-[0.9375rem] text-text-muted">
+          {["Your account and devices", "Which machines you've linked", "Sessions, end-to-end encrypted"].map((t) => <li class="border-b border-rule py-3">{t}</li>)}
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- A spare Linux box -->
+  <section class="wrap pb-28" aria-labelledby="box-title">
+    <div class:list={["rise grid gap-8 p-6 sm:p-10 lg:grid-cols-2 lg:items-center", card]} style="--d: 60ms">
+      <div>
+        <h2 id="box-title" class="text-[1.75rem] leading-tight font-bold tracking-tight">Got a spare Linux box?</h2>
+        <p class="mt-3 text-[1.0625rem] text-text-muted">The same engine runs without a window. Add the box to the app over SSH.</p>
+      </div>
+      <div>
+        <CopyCommand command={INSTALL_COMMAND} class="text-[0.8125rem]" />
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-4">
+          <p class="text-[0.875rem] text-text-muted">Or let the app install it for you.</p>
+          <a href="/docs/other-machines/" class="btn btn-sm">Servers on another machine <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <CloseCta note="Raptr isn't affiliated with T3 Code." />
+</Base>
+
+<style>
+  /* Full rows only: nine fill three columns; on two, the last one waits for wider screens. */
+  @media (max-width: 39.99rem) {
+    .games > li:nth-child(9) {
+      display: none;
+    }
+  }
+
+  /* The words that change: the old ones rise away, the new ones rise into place. */
+  .rotor {
+    display: inline-grid;
+    justify-items: start;
+    vertical-align: bottom;
+    text-align: left;
+    transition: width 560ms var(--ease-out-quint);
+  }
+  .rotor :global(.rotor-word) {
+    grid-area: 1 / 1;
+    white-space: nowrap;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .rotor :global([data-new]) {
+      animation: rotor-in 640ms var(--ease-out-quint) both;
+    }
+    .rotor :global([data-old]) {
+      animation: rotor-out 420ms var(--ease-out-quint) both;
+    }
+  }
+  @keyframes rotor-in {
+    from {
+      opacity: 0;
+      transform: translateY(0.5em);
+      filter: blur(6px);
+    }
+  }
+  @keyframes rotor-out {
+    to {
+      opacity: 0;
+      transform: translateY(-0.5em);
+      filter: blur(6px);
+    }
+  }
+
+</style>
+
+<script>
+  // The headline cycles through kinds of server, and lights the block that carries each.
+  const rotor = document.querySelector<HTMLElement>("[data-rotor]");
+  if (rotor) {
+    const kinds: [string, string][] = JSON.parse(rotor.dataset.rotor ?? "[]");
+    const blocks = new Map([...document.querySelectorAll<HTMLElement>("[data-block]")].map((b) => [b.dataset.block, b]));
+    const light = (id: string) => {
+      for (const [key, b] of blocks) b.toggleAttribute("data-lit", key === id);
+    };
+    light(kinds[0][1]);
+    addEventListener("resize", () => rotor.style.removeProperty("width"));
+    if (matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+      let i = 0;
+      setInterval(() => {
+        if (document.hidden || scrollY > innerHeight) return;
+        i = (i + 1) % kinds.length;
+        const old = rotor.querySelector<HTMLElement>("[data-rotor-word]:not([data-old])");
+        old?.setAttribute("data-old", "");
+        setTimeout(() => old?.remove(), 450);
+        const span = document.createElement("span");
+        span.className = "rotor-word";
+        span.dataset.rotorWord = "";
+        span.dataset.new = "";
+        span.textContent = kinds[i][0];
+        // The line glides to the new word's width instead of jumping.
+        rotor.style.width = `${rotor.getBoundingClientRect().width}px`;
+        rotor.append(span);
+        rotor.style.width = `${span.getBoundingClientRect().width}px`;
+        light(kinds[i][1]);
+      }, 2600);
+    }
+  }
+</script>

@@ -202,7 +202,7 @@ function NoMachines() {
       <button
         type="button"
         onClick={() => openAddMachine("code")}
-        className="inline-flex items-center gap-1.5 rounded-sm border border-sidebar-border px-2.5 py-1.5 font-mono text-[11px] tracking-wide text-sidebar-foreground uppercase transition-[background-color,transform] duration-150 hover:bg-sidebar-row-hover active:scale-[0.97]"
+        className="inline-flex items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1.5 text-[0.8125rem] font-medium text-sidebar-foreground transition-[background-color,transform] duration-150 hover:bg-sidebar-row-hover active:scale-[0.97]"
       >
         <Plus className="size-3.5" aria-hidden="true" /> Add a machine
       </button>

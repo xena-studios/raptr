@@ -1,0 +1,22 @@
+---
+// The docs open in the Console (dark), like the rest of raptr.dev. Starlight's own
+// provider follows the system until a choice is stored; this one stores "dark" the first
+// time only (an empty value means someone chose Auto since), so the theme picker still
+// offers Light and Auto. Inlined to avoid a flash.
+---
+
+<script is:inline>
+	(() => {
+		let stored = null;
+		try {
+			stored = localStorage.getItem('starlight-theme');
+			if (stored === null) {
+				localStorage.setItem('starlight-theme', 'dark');
+				stored = 'dark';
+			}
+		} catch {}
+		const theme =
+			stored || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+		document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+	})();
+</script>

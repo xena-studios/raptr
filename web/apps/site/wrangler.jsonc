@@ -3,8 +3,7 @@
 // with a 404 status.
 //
 // src/worker.ts runs first only for pages and /get/ (run_worker_first below): it
-// serves a campaign's hero for /?c=<id> and counts views and downloads in Workers
-// Analytics Engine (the "raptr_site" dataset, made on the first deploy). Files such as
+// counts views and downloads in Workers Analytics Engine (the "raptr_site" dataset, made on the first deploy). Files such as
 // scripts, styles, fonts and images go straight to the assets, without the Worker.
 //
 // Deployed by .github/workflows/site.yml on pushes to main; the custom domain raptr.dev

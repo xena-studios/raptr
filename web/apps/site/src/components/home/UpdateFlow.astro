@@ -1,0 +1,298 @@
+---
+// How a safe update goes, as a path you can try: pick an update and watch it run through
+// back up, update and start, to running again, or back to how it was. Steps light up one
+// after another; a failed one turns amber and the path ends at "Rolled back". Made-up
+// updates. Without JS the first one stands, finished.
+const cases = [
+  {
+    id: "ok",
+    label: "Paper 1.21.11",
+    title: "Paper 1.21.10 → 1.21.11",
+    note: "It started, so the update stays.",
+    steps: ["ok", "ok", "ok"],
+    end: "Running",
+  },
+  {
+    id: "plugin",
+    label: "A broken plugin",
+    title: "EssentialsX 2.21 → 2.22",
+    note: "The server didn't start with it, so Raptr put the backup back.",
+    steps: ["ok", "ok", "fail"],
+    end: "Rolled back",
+  },
+  {
+    id: "disk",
+    label: "A full disk",
+    title: "Paper 1.21.10 → 1.21.11",
+    note: "There was no room for the backup, so nothing was changed.",
+    steps: ["fail", "skip", "skip"],
+    end: "Held",
+  },
+];
+const nodes = [
+  { name: "Back up", ok: "18 MB, deduplicated", fail: "Not enough disk space" },
+  { name: "Update", ok: "Downloaded and verified", fail: "" },
+  { name: "Start", ok: 'Done (3.4s)! For help, type "help"', fail: "Stopped while loading plugins" },
+];
+const first = cases[0];
+---
+
+<div class="flow card overflow-hidden rounded-xl" data-flow={JSON.stringify(cases)}>
+  <div class="border-b border-rule px-5 py-5 sm:px-8 sm:py-6">
+    <p class="flex flex-wrap items-center gap-2.5 text-lg font-bold">
+      Updates that undo themselves <span class="rounded-md bg-muted px-2 py-0.5 text-[0.8125rem] font-medium text-text-muted">Every server</span>
+    </p>
+    <p class="mt-1.5 text-[0.9375rem] text-text-muted">A newer build is out. Raptr backs up, updates and starts it, and puts everything back if it doesn't run.</p>
+  </div>
+
+  <div class="flow-body relative bg-sunken px-5 py-10 sm:px-8 sm:py-14">
+    <ol class="flow-path relative flex flex-col items-stretch gap-2 lg:flex-row lg:items-center lg:gap-0">
+      <li class="flow-pill shrink-0 self-start rounded-full bg-muted px-4 py-2 text-[0.9375rem] font-semibold lg:self-auto">Update ready</li>
+      {
+        nodes.map((n, i) => (
+          <>
+            <li class="flow-line" data-line={i} data-state="ok" aria-hidden="true">
+              <span />
+            </li>
+            <li class="flow-node rounded-lg border px-4 py-3" data-node={i} data-state={first.steps[i]}>
+              <p class="flex items-center justify-between gap-4 text-[0.9375rem] font-semibold">
+                {n.name}
+                <span class="flow-icon" aria-hidden="true" />
+              </p>
+              <p class="flow-detail mt-1 font-mono text-[0.75rem]" data-ok={n.ok} data-fail={n.fail}>
+                {n.ok}
+              </p>
+            </li>
+          </>
+        ))
+      }
+      <li class="flow-line" data-line="3" data-state="ok" aria-hidden="true"><span /></li>
+      <li class="flow-end shrink-0 self-start rounded-full border px-4 py-2 text-[0.9375rem] font-semibold lg:self-auto" data-end data-state="ok">
+        {first.end}
+      </li>
+    </ol>
+  </div>
+
+  <div class="flex flex-col gap-4 border-t border-rule px-5 py-4 sm:px-8 md:flex-row md:items-center md:justify-between">
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="mr-1 text-[0.9375rem] font-semibold">Try an update</span>
+      {
+        cases.map((c, i) => (
+          <button type="button" class="flow-try rounded-md border border-rule px-3 py-1.5 text-[0.875rem] font-semibold" aria-pressed={i === 0 ? "true" : "false"} data-try={c.id}>
+            {c.label}
+          </button>
+        ))
+      }
+    </div>
+    <div class="text-[0.875rem] md:text-right" aria-live="polite">
+      <p class="font-semibold" data-flow-title>{first.title}</p>
+      <p class="text-text-muted" data-flow-note>{first.note}</p>
+    </div>
+  </div>
+</div>
+
+<style>
+  .flow-node {
+    min-width: 13rem;
+    border-color: var(--raptr-rule);
+    background: var(--raptr-raised);
+    transition:
+      border-color 300ms var(--ease-out-quint),
+      background-color 300ms var(--ease-out-quint),
+      opacity 300ms var(--ease-out-quint);
+  }
+  .flow-node[data-state="ok"] {
+    border-color: color-mix(in oklab, var(--raptr-ok) 70%, transparent);
+  }
+  .flow-node[data-state="fail"] {
+    border-color: color-mix(in oklab, var(--raptr-warn) 75%, transparent);
+    background: color-mix(in oklab, var(--raptr-warn) 7%, var(--raptr-raised));
+  }
+  .flow-node[data-state="skip"],
+  .flow-node[data-state="wait"] {
+    opacity: 0.45;
+  }
+  .flow-detail {
+    color: var(--raptr-text-muted);
+  }
+  .flow-node[data-state="fail"] .flow-detail {
+    color: var(--raptr-warn);
+  }
+  .flow-icon {
+    width: 1rem;
+    height: 1rem;
+    background: currentColor;
+    mask: var(--icon) center / contain no-repeat;
+  }
+  .flow-node[data-state="ok"] .flow-icon {
+    color: var(--raptr-ok);
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 8.5 3 3 7-7' fill='none' stroke='%23000' stroke-width='1.8'/%3E%3C/svg%3E");
+  }
+  .flow-node[data-state="fail"] .flow-icon {
+    color: var(--raptr-warn);
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 4l8 8M12 4l-8 8' fill='none' stroke='%23000' stroke-width='1.8'/%3E%3C/svg%3E");
+  }
+  .flow-node[data-state="wait"] .flow-icon {
+    color: var(--raptr-text-muted);
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5.5' fill='none' stroke='%23000' stroke-width='1.6' stroke-dasharray='3 2'/%3E%3C/svg%3E");
+  }
+
+  /* The lines between: grey, filled green as the update passes, dashed where it never went. */
+  .flow-line {
+    position: relative;
+    flex: none;
+    align-self: flex-start;
+    height: 1.5rem;
+    margin-left: 1.5rem;
+    width: 1px;
+  }
+  .flow-line::before,
+  .flow-line span {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--raptr-rule);
+  }
+  .flow-line span {
+    background: var(--raptr-ok);
+    transform-origin: top;
+    transition: transform 380ms var(--ease-out-quint);
+  }
+  .flow-line[data-state="skip"]::before {
+    background: repeating-linear-gradient(to bottom, var(--raptr-rule) 0 4px, transparent 4px 8px);
+  }
+  .flow-line:not([data-state="ok"]) span {
+    transform: scaleY(0);
+  }
+  .flow-line[data-state="warn"] span {
+    transform: none;
+    background: var(--raptr-warn);
+  }
+  @media (min-width: 64rem) {
+    .flow-line {
+      flex: 1;
+      align-self: center;
+      min-width: 2rem;
+      height: 1px;
+      width: auto;
+      margin: 0;
+    }
+    .flow-line span {
+      transform-origin: left;
+    }
+    .flow-line:not([data-state="ok"]) span {
+      transform: scaleX(0);
+    }
+    .flow-line[data-state="warn"] span {
+      transform: none;
+    }
+    .flow-line[data-state="skip"]::before {
+      background: repeating-linear-gradient(to right, var(--raptr-rule) 0 4px, transparent 4px 8px);
+    }
+  }
+
+  .flow-end {
+    border-color: var(--raptr-rule);
+    color: var(--raptr-text-muted);
+    transition:
+      border-color 300ms var(--ease-out-quint),
+      color 300ms var(--ease-out-quint);
+  }
+  .flow-end[data-state="ok"] {
+    border-color: var(--raptr-ok);
+    color: var(--raptr-ok);
+  }
+  .flow-end[data-state="fail"] {
+    border-color: var(--raptr-warn);
+    color: var(--raptr-warn);
+  }
+  .flow-try[aria-pressed="true"] {
+    border-color: var(--raptr-text);
+    background: var(--raptr-muted);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .flow-try:hover {
+      border-color: var(--raptr-text-muted);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .flow-line span,
+    .flow-node,
+    .flow-end {
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  type Case = { id: string; title: string; note: string; steps: string[]; end: string };
+  const root = document.querySelector<HTMLElement>("[data-flow]");
+  if (root) {
+    const cases: Case[] = JSON.parse(root.dataset.flow ?? "[]");
+    const nodes = [...root.querySelectorAll<HTMLElement>("[data-node]")];
+    const lines = [...root.querySelectorAll<HTMLElement>("[data-line]")];
+    const end = root.querySelector<HTMLElement>("[data-end]");
+    const title = root.querySelector<HTMLElement>("[data-flow-title]");
+    const note = root.querySelector<HTMLElement>("[data-flow-note]");
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>("[data-try]")];
+    const motion = matchMedia("(prefers-reduced-motion: no-preference)").matches;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, motion ? ms : 0));
+    let run = 0;
+
+    const play = async (c: Case) => {
+      const mine = ++run;
+      // Reset to the start: everything waiting, no lines filled.
+      for (const n of nodes) n.dataset.state = "wait";
+      for (const l of lines) l.dataset.state = "";
+      if (end) {
+        end.dataset.state = "";
+        end.textContent = "…";
+      }
+      if (title) title.textContent = c.title;
+      if (note) note.textContent = "";
+      await wait(250);
+      let failed = false;
+      for (let i = 0; i < nodes.length; i++) {
+        if (mine !== run) return;
+        const state = c.steps[i];
+        if (state === "skip") {
+          lines[i].dataset.state = "skip";
+          nodes[i].dataset.state = "skip";
+          continue;
+        }
+        lines[i].dataset.state = "ok";
+        await wait(380);
+        if (mine !== run) return;
+        nodes[i].dataset.state = state;
+        const detail = nodes[i].querySelector<HTMLElement>(".flow-detail");
+        if (detail) detail.textContent = (state === "fail" ? detail.dataset.fail : detail.dataset.ok) ?? "";
+        if (state === "fail") failed = true;
+        await wait(420);
+      }
+      if (mine !== run) return;
+      const last = lines[lines.length - 1];
+      last.dataset.state = failed ? "warn" : "ok";
+      await wait(380);
+      if (mine !== run || !end) return;
+      end.dataset.state = failed ? "fail" : "ok";
+      end.textContent = c.end;
+      if (note) note.textContent = c.note;
+    };
+
+    for (const b of buttons) {
+      b.addEventListener("click", () => {
+        for (const o of buttons) o.setAttribute("aria-pressed", String(o === b));
+        const c = cases.find((x) => x.id === b.dataset.try);
+        if (c) play(c);
+      });
+    }
+    // Play the first one when the card comes into view.
+    const io = new IntersectionObserver(([e]) => {
+      if (e.isIntersecting) {
+        io.disconnect();
+        play(cases[0]);
+      }
+    }, { threshold: 0.5 });
+    io.observe(root);
+  }
+</script>

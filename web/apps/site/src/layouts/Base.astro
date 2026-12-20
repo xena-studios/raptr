@@ -11,43 +11,37 @@ interface Props {
   description: string;
   /** "article" for blog posts. */
   type?: "website" | "article";
-  /** Leave out of search results (the 404 page, campaign copies of the home page). */
+  /** Leave out of search results (the 404 page). */
   noindex?: boolean;
   /** `title` is already the whole title (the home page's tagline). */
   fullTitle?: boolean;
-  /** Where search engines should look instead (a campaign copy points at "/"). */
-  canonicalPath?: string;
-  /** The social card, from public/ (scripts/og.mjs draws one per campaign). */
-  ogImage?: string;
-  /** What the social card shows, for screen readers. */
-  ogAlt?: string;
-  /** The campaign this page belongs to (src/data/messaging.ts): download links carry it. */
-  campaign?: string;
 }
 
-const { title, description, type = "website", noindex = false, fullTitle: whole = false, canonicalPath, ogImage = "/og.png", ogAlt = "The Raptr logo: game servers, minus the admin work.", campaign } = Astro.props;
-const canonical = new URL(canonicalPath ?? Astro.url.pathname, Astro.site);
+const { title, description, type = "website", noindex = false, fullTitle: whole = false } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site);
 const fullTitle = whole ? title : `${title} · Raptr`;
-const og = new URL(ogImage, Astro.site);
+const og = new URL("/og.png", Astro.site);
 ---
 
 <!doctype html>
-<html lang="en" dir="ltr" data-campaign={campaign}>
+<html lang="en" dir="ltr" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{fullTitle}</title>
     <meta name="description" content={description} />
     {noindex && <meta name="robots" content="noindex" />}
-    {(!noindex || canonicalPath) && <link rel="canonical" href={canonical} />}
+    {!noindex && <link rel="canonical" href={canonical} />}
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="sitemap" href="/sitemap-index.xml" />
     <link rel="alternate" type="application/rss+xml" title="Raptr blog" href="/blog/rss.xml" />
-    <meta name="theme-color" content="#0F0808" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#F9F6F5" media="(prefers-color-scheme: light)" />
-    <meta name="color-scheme" content="dark light" />
+    <!-- The marketing site is always the Console (dark); the docs follow the system. -->
+    <meta name="theme-color" content="#0F0808" />
+    <meta name="color-scheme" content="dark" />
+    <!-- With JS, things below the fold may wait to rise in (.rise); without it, they stand. -->
+    <script is:inline>document.documentElement.classList.add("js");</script>
     <meta property="og:type" content={type} />
     <meta property="og:site_name" content="Raptr" />
     <meta property="og:title" content={fullTitle} />
@@ -56,7 +50,7 @@ const og = new URL(ogImage, Astro.site);
     <meta property="og:image" content={og} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content={ogAlt} />
+    <meta property="og:image:alt" content="The Raptr logo: the T3 Code for Minecraft servers." />
     <meta name="twitter:card" content="summary_large_image" />
     <slot name="head" />
   </head>
@@ -67,5 +61,20 @@ const og = new URL(ogImage, Astro.site);
       <slot />
     </main>
     <Footer />
+    <script>
+      // Rise into place on scroll: mark each .rise as it comes into view, once.
+      const io = new IntersectionObserver(
+        (entries) => {
+          for (const e of entries) {
+            if (e.isIntersecting) {
+              (e.target as HTMLElement).dataset.in = "";
+              io.unobserve(e.target);
+            }
+          }
+        },
+        { rootMargin: "0px 0px -8% 0px" },
+      );
+      for (const el of document.querySelectorAll(".rise")) io.observe(el);
+    </script>
   </body>
 </html>

@@ -1,20 +1,22 @@
 ---
+// Not found: a short, centred page under the same red glow as every page's top.
 import Mark from "../components/Mark.astro";
 import Base from "../layouts/Base.astro";
 ---
 
 <Base title="Page not found" description="This page doesn't exist." noindex>
-  <section class="wrap flex flex-col items-start py-24 sm:py-32">
-    <Mark class="h-auto w-20 text-accent" />
-    <h1 class="h-page enter mt-8">This page ran off.</h1>
-    <p class="lede enter mt-5" style="--d: 80ms">
-      <span class="chip text-[0.8125rem] text-danger">404</span> The link may be old, or the page has moved. Try one of these
-      instead.
-    </p>
-    <div class="mt-8 flex flex-wrap gap-3">
-      <a href="/" class="btn btn-primary">Home</a>
-      <a href="/docs/" class="btn">Docs</a>
-      <a href="/download/" class="btn">Download</a>
+  <section class="relative -mt-16 overflow-hidden pt-16" aria-labelledby="page-title">
+    <div class="glow-top pointer-events-none absolute inset-x-0 top-0 h-[34rem]" aria-hidden="true"></div>
+    <div class="wrap relative flex min-h-[calc(100svh-4rem)] flex-col items-center justify-center py-24 text-center">
+      <Mark class="enter h-auto w-24 text-accent" />
+      <p class="enter tag mt-10 font-mono" style="--d: 40ms">404</p>
+      <h1 id="page-title" class="h-page enter mt-5" style="--d: 80ms">This page ran off.</h1>
+      <p class="lede enter mx-auto mt-5" style="--d: 120ms">The link may be old, or the page has moved. Try one of these instead.</p>
+      <div class="enter mt-9 flex flex-wrap justify-center gap-3" style="--d: 180ms">
+        <a href="/" class="btn btn-lg btn-primary">Home</a>
+        <a href="/docs/" class="btn btn-lg">Docs</a>
+        <a href="/download/" class="btn btn-lg">Download</a>
+      </div>
     </div>
   </section>
 </Base>

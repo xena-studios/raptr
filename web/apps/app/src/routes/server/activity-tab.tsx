@@ -408,7 +408,7 @@ export default function ActivityTab({ server }: { server: ServerDetails }) {
                 aria-pressed={only === k}
                 onClick={() => setOnly(k)}
                 className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 font-mono text-[0.6875rem] tracking-wider uppercase",
+                  "inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[0.8125rem] font-medium",
                   only === k ? "bg-brand-wash text-brand" : "text-muted-foreground hover:bg-muted",
                 )}
               >

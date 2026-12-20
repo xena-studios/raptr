@@ -1,7 +1,10 @@
 ---
 import Arrow from "../components/Arrow.astro";
+import Check from "../components/Check.astro";
+import CloseCta from "../components/CloseCta.astro";
 import CopyCommand from "../components/CopyCommand.astro";
 import GameGrid from "../components/GameGrid.astro";
+import PageHero from "../components/PageHero.astro";
 import library from "../data/library.json";
 import { INSTALL_COMMAND, REPO_URL } from "../data/release";
 import Base from "../layouts/Base.astro";
@@ -162,72 +165,106 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
     link: "Teams",
   },
 ];
+
+const toc: [string, string][] = [
+  ["#library", "Library"],
+  ["#minecraft", "Minecraft"],
+  ["#start", "Getting started"],
+  ["#console", "Console"],
+  ["#crashes", "Crashes"],
+  ["#players", "Players"],
+  ["#updates", "Updates"],
+  ["#files", "Files"],
+  ["#addons", "Add-ons"],
+  ["#backups", "Backups"],
+  ["#schedules", "Schedules"],
+  ["#share", "Share online"],
+  ["#machines", "Other machines"],
+  ["#cloud", "Raptr Cloud"],
+  ["#teams", "Teams"],
+  ["#ai", "AI tools"],
+  ["#everywhere", "Platforms"],
+];
+
+const menuBar = [
+  "A menu bar (macOS) or system tray (Windows, and Linux desktops that have one) icon with every server's state.",
+  "Close the window and servers keep running; open Raptr at login if you like.",
+  "Your computer stays awake while a server runs, and a server can stop itself when nobody's playing.",
+  "Raptr updates itself, signed, when you say so (Stable or Beta), and keeps crash reports on your computer.",
+  "Native menus and keyboard shortcuts, themes and text sizes.",
+];
+
+const share: [string, string, string][] = [
+  ["Same network", "Your LAN address", "Friends on your Wi-Fi join with the address Raptr shows. Click to copy."],
+  [
+    "One toggle",
+    "playit.gg",
+    "Link a free playit.gg account once; every server you share gets a public address that stays the same. No router changes, and it works behind CGNAT.",
+  ],
+  ["Your router", "UPnP and a connection test", "Raptr can ask your router to forward the port, and tells you if your provider makes that impossible."],
+];
+
+const platforms: string[][] = [
+  ["Minecraft Java", "Yes", "Yes", "Yes"],
+  ["Minecraft Bedrock", "In Docker", "Yes", "Yes"],
+  ["Terraria", "Yes", "Yes", "Yes"],
+  ["Steam games", "In Docker*", "Yes", "Yes"],
+  ["Library (Docker)", "Yes", "Yes", "Yes"],
+  ["Menu bar / tray", "Yes", "Yes", "Where the desktop has one"],
+];
 ---
 
 <Base
   title="Features"
   description={`Everything Raptr does: ${library.count} games and apps, presets, crash help, safe updates, backups, schedules, mods, sharing online, Cloud, teams and AI tools.`}
 >
-  <section class="wrap pt-14 pb-10 sm:pt-20">
-    <h1 class="h-page enter max-w-3xl">Everything you need to run a server. Nothing you have to learn first.</h1>
-    <p class="lede enter mt-5" style="--d: 80ms">
-      Raptr does the fiddly parts for you: downloading the server, finding the right Java, writing the config, opening it up
-      to friends. When you want more control, it's all there.
-    </p>
-    <nav aria-label="On this page" class="mt-10">
-      <p class="kicker" aria-hidden="true">On this page</p>
-      <div class="mt-3 flex flex-wrap gap-1.5">
+  <PageHero
+    tag="Features"
+    title="Everything a server needs. Nothing you have to learn first."
+    lede="Raptr does the fiddly parts for you: downloading the server, finding the right Java, writing the config, opening it up to friends. When you want more control, it's all there."
+  >
+    <a href="/download/" class="btn btn-lg btn-primary" data-os-href><span data-os-cta>Download Raptr</span></a>
+    <a href="/docs/" class="btn btn-lg">Read the docs</a>
+  </PageHero>
+
+  <nav aria-label="On this page" class="wrap pb-6">
+    <ul class="toc rise mx-auto flex max-w-4xl flex-wrap justify-center gap-1.5">
       {
-        [
-          ["#library", "Library"],
-          ["#minecraft", "Minecraft"],
-          ["#start", "Getting started"],
-          ["#console", "Console"],
-          ["#crashes", "Crashes"],
-          ["#players", "Players"],
-          ["#updates", "Updates"],
-          ["#files", "Files"],
-          ["#addons", "Add-ons"],
-          ["#backups", "Backups"],
-          ["#schedules", "Schedules"],
-          ["#share", "Share online"],
-          ["#machines", "Other machines"],
-          ["#cloud", "Raptr Cloud"],
-          ["#teams", "Teams"],
-          ["#ai", "AI tools"],
-          ["#everywhere", "Platforms"],
-        ].map(([href, label]) => (
-          <a
-            href={href}
-            class="inline-flex min-h-8 items-center rounded-sm border border-rule px-2.5 font-mono text-[0.75rem] tracking-wide text-text-muted uppercase no-underline transition-colors hover:border-text-muted hover:text-text"
-          >
-            {label}
-          </a>
+        toc.map(([href, label]) => (
+          <li>
+            <a href={href} class="toc-link">
+              {label}
+            </a>
+          </li>
         ))
       }
-      </div>
-    </nav>
-  </section>
+    </ul>
+  </nav>
 
   <!-- Library -->
-  <section id="library" class="wrap scroll-mt-20 pt-8 pb-16" aria-labelledby="library-title">
-    <h2 id="library-title" class="h-section">{library.count} games and apps</h2>
-    <p class="lede mt-5">
-      Minecraft, Terraria and popular Steam games run straight on your computer. The rest of the library runs in a
-      container, with each game's own installer, the way a Pterodactyl panel runs it, so Pterodactyl eggs work too.
-    </p>
-    <GameGrid class="mt-8" />
-    <div class="mt-8 space-y-2">
+  <section id="library" class="wrap section scroll-mt-20" aria-labelledby="library-title">
+    <div class="text-center">
+      <h2 id="library-title" class="h-statement rise"><span>{library.count} games and apps.</span> One library.</h2>
+      <p class="lede rise mx-auto mt-5" style="--d: 80ms">
+        Minecraft, Terraria and popular Steam games run straight on your computer. The rest runs in a container with each
+        game's own installer, the way a Pterodactyl panel runs it, so Pterodactyl eggs work too.
+      </p>
+    </div>
+    <GameGrid class="games-grid rise mt-12" />
+    <div class="card rise mt-4 divide-y divide-rule overflow-hidden">
       {
         groups.map((g) => (
-          <details class="card group">
-            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 rounded-md px-5 py-4 transition-colors hover:bg-muted [&::-webkit-details-marker]:hidden">
+          <details class="group">
+            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-muted sm:px-6 [&::-webkit-details-marker]:hidden">
               <span class="font-semibold">{g.title}</span>
-              <span class="font-mono text-xs text-text-muted">
-                {g.entries.length} <svg class="inline-block size-3 transition-transform group-open:rotate-90" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.75" stroke-linecap="square"></path></svg>
+              <span class="flex items-center gap-2.5">
+                <span class="tag">{g.entries.length}</span>
+                <svg class="size-3.5 text-text-muted transition-transform group-open:rotate-90" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.75" />
+                </svg>
               </span>
             </summary>
-            <ul class="columns-1 gap-6 border-t border-rule px-5 py-4 text-[0.9375rem] text-text-muted xs:columns-2 md:columns-3 lg:columns-4">
+            <ul class="columns-1 gap-6 border-t border-rule px-5 py-4 text-[0.9375rem] text-text-muted xs:columns-2 sm:px-6 md:columns-3 lg:columns-4">
               {g.entries.map((e) => (
                 <li class="break-inside-avoid py-0.5">{e.name}</li>
               ))}
@@ -242,20 +279,21 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
   </section>
 
   <!-- Minecraft -->
-  <section id="minecraft" class="scroll-mt-20 border-t border-rule" aria-labelledby="minecraft-title">
-    <div class="wrap grid gap-10 py-16 md:grid-cols-[1fr_1.3fr]">
+  <section id="minecraft" class="wrap scroll-mt-20 pb-[clamp(4.5rem,9vw,7rem)]" aria-labelledby="minecraft-title">
+    <div class="card rise grid gap-10 p-6 sm:p-10 lg:grid-cols-[1fr_1.25fr] lg:items-center">
       <div>
-        <h2 id="minecraft-title" class="h-section">Every flavour, no Java hunting.</h2>
-        <p class="mt-4 text-text-muted">
-          Pick a type and a version; Raptr downloads the server and the Java it needs (Eclipse Temurin), accepts the EULA
-          with you, and fills in the settings you care about: the world, the MOTD and the server icon. Switch types or
-          versions later and Raptr makes a backup first.
+        <p class="tag">Minecraft</p>
+        <h2 id="minecraft-title" class="h-section mt-4">Every flavour, no Java hunting.</h2>
+        <p class="mt-4 text-[1.0625rem] text-text-muted">
+          Pick a type and a version. Raptr downloads the server and the Java it needs (Eclipse Temurin), accepts the EULA with
+          you, and fills in the settings you care about: the world, the MOTD and the server icon. Switch types or versions
+          later and Raptr makes a backup first.
         </p>
       </div>
-      <ul class="grid gap-px self-start overflow-hidden rounded-md border border-rule bg-rule sm:grid-cols-2">
+      <ul class="grid gap-px overflow-hidden rounded-lg border border-rule bg-rule sm:grid-cols-2">
         {
           minecraft.map(([name, what]) => (
-            <li class="bg-bg px-5 py-4">
+            <li class="bg-sunken px-5 py-4">
               <p class="font-semibold">{name}</p>
               <p class="mt-0.5 text-sm text-text-muted">{what}</p>
             </li>
@@ -266,183 +304,254 @@ const beyond: { id: string; kicker: string; title: string; points: string[]; hre
   </section>
 
   <!-- Running a server -->
-  <section class="border-t border-rule" aria-label="Running a server">
-    <div class="wrap grid gap-x-12 py-10 md:grid-cols-2">
-      {
-        sections.map((s) => (
-          <article id={s.id} class="scroll-mt-20 border-t border-rule py-8 first:border-t-0 md:[&:nth-child(2)]:border-t-0">
-            <h2 class="text-2xl font-bold">{s.kicker}</h2>
-            <p class="mt-1 font-medium text-text-muted">{s.title}</p>
-            <ul class="mt-4 space-y-2.5 text-[0.9375rem] text-text-muted">
-              {s.points.map((p) => (
+  <section class="relative section" aria-labelledby="running-title">
+    <div class="glow-mid pointer-events-none absolute inset-0" aria-hidden="true"></div>
+    <div class="wrap relative">
+      <div class="text-center">
+        <h2 id="running-title" class="h-statement rise"><span>Running a server,</span> without the admin work.</h2>
+        <p class="lede rise mx-auto mt-5" style="--d: 80ms">
+          One window for each server: its console, players, worlds, files, add-ons, backups and schedules.
+        </p>
+      </div>
+      <div class="mt-12 grid gap-4 md:grid-cols-2">
+        {
+          sections.map((s, i) => (
+            <article id={s.id} class="card rise scroll-mt-24 p-6 sm:p-8" style={`--d: ${(i % 2) * 80}ms`}>
+              <p class="tag">{s.kicker}</p>
+              <h3 class="h-card mt-4">{s.title}</h3>
+              <ul class="mt-4 space-y-2.5 text-[0.9375rem] text-text-muted">
+                {s.points.map((pt) => (
+                  <li class="flex gap-3">
+                    <span class="dot" aria-hidden="true" />
+                    <span>{pt}</span>
+                  </li>
+                ))}
+              </ul>
+            </article>
+          ))
+        }
+        <article class="card rise p-6 sm:p-8" style="--d: 80ms">
+          <p class="tag">Menu bar</p>
+          <h3 class="h-card mt-4">Runs quietly in the background</h3>
+          <ul class="mt-4 space-y-2.5 text-[0.9375rem] text-text-muted">
+            {
+              menuBar.map((pt) => (
                 <li class="flex gap-3">
-                  <span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                  <span>{p}</span>
+                  <span class="dot" aria-hidden="true" />
+                  <span>{pt}</span>
                 </li>
-              ))}
-            </ul>
-          </article>
-        ))
-      }
-      <article class="border-t border-rule py-8">
-        <h2 class="text-2xl font-bold">Menu bar</h2>
-        <p class="mt-1 font-medium text-text-muted">Runs quietly in the background</p>
-        <ul class="mt-4 space-y-2.5 text-[0.9375rem] text-text-muted">
-          <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>A menu bar (macOS) or system tray (Windows, and Linux desktops that have one) icon with every server's state.</span></li>
-          <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>Close the window and servers keep running; open Raptr at login if you like.</span></li>
-          <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>Your computer stays awake while a server runs, and a server can stop itself when nobody's playing.</span></li>
-          <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>Raptr updates itself, signed, when you say so (Stable or Beta), and keeps crash reports on your computer.</span></li>
-          <li class="flex gap-3"><span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true"></span><span>Native menus and keyboard shortcuts, themes and text sizes.</span></li>
-        </ul>
-      </article>
+              ))
+            }
+          </ul>
+        </article>
+      </div>
     </div>
   </section>
 
   <!-- Share -->
-  <section id="share" class="scroll-mt-20 border-t border-rule" aria-labelledby="share-title">
-    <div class="wrap py-16">
-      <h2 id="share-title" class="h-section max-w-2xl">Three ways for friends to join</h2>
-      <ol class="mt-8 grid overflow-hidden rounded-md border border-rule md:grid-cols-3">
-        <li class="p-6 sm:p-7">
-          <p class="font-mono text-xs text-accent">01 · SAME NETWORK</p>
-          <h3 class="mt-2 text-lg font-bold">Your LAN address</h3>
-          <p class="mt-2 text-[0.9375rem] text-text-muted">Friends on your Wi-Fi join with the address Raptr shows. Click to copy.</p>
-        </li>
-        <li class="border-t border-rule p-6 sm:p-7 md:border-t-0 md:border-l">
-          <p class="font-mono text-xs text-accent">02 · ONE TOGGLE</p>
-          <h3 class="mt-2 text-lg font-bold">playit.gg</h3>
-          <p class="mt-2 text-[0.9375rem] text-text-muted">
-            Link a free playit.gg account once; every server you share gets a public address that stays the same. No router
-            changes, and it works behind CGNAT.
-          </p>
-        </li>
-        <li class="border-t border-rule p-6 sm:p-7 md:border-t-0 md:border-l">
-          <p class="font-mono text-xs text-accent">03 · YOUR ROUTER</p>
-          <h3 class="mt-2 text-lg font-bold">UPnP and a connection test</h3>
-          <p class="mt-2 text-[0.9375rem] text-text-muted">Raptr can ask your router to forward the port, and tells you if your provider makes that impossible.</p>
-        </li>
-      </ol>
-      <p class="mt-6 text-sm text-text-muted">Planned for a later release: addresses of our own, like <span class="font-mono text-text">yourserver.raptr.games</span>.</p>
-    </div>
+  <section id="share" class="wrap section scroll-mt-20" aria-labelledby="share-title">
+    <h2 id="share-title" class="h-section rise">Three ways for friends to join.</h2>
+    <ol class="mt-8 grid gap-8 md:grid-cols-3 md:gap-4">
+      {
+        share.map(([how, title, text], i) => (
+          <li class="rise border-t border-rule pt-6" style={`--d: ${i * 90}ms`}>
+            <p class="text-lg font-semibold">
+              <span class="mr-2.5 text-text-muted">{i + 1}</span>
+              {title}
+            </p>
+            <p class="mt-1 text-[0.875rem] text-text-muted">{how}</p>
+            <p class="mt-3 text-[0.9375rem] text-text-muted">{text}</p>
+          </li>
+        ))
+      }
+    </ol>
+    <p class="mt-8 text-sm text-text-muted">
+      Planned for a later release: addresses of our own, like <span class="font-mono text-text">yourserver.raptr.games</span>.
+    </p>
   </section>
 
   <!-- Beyond this computer -->
-  <section class="border-t border-rule" aria-labelledby="beyond-title">
-    <div class="wrap py-16">
-    <h2 id="beyond-title" class="h-section max-w-2xl">Every machine you own, in one app</h2>
-    <div class="mt-8 grid gap-x-10 md:grid-cols-3">
+  <section class="wrap pb-[clamp(4.5rem,9vw,7rem)]" aria-labelledby="beyond-title">
+    <div class="text-center">
+      <h2 id="beyond-title" class="h-statement rise"><span>Every machine you own,</span> in one app.</h2>
+    </div>
+    <div class="mt-12 grid gap-4 lg:grid-cols-3">
       {
-        beyond.map((b) => (
-          <article id={b.id} class="flex scroll-mt-20 flex-col border-t border-rule py-7">
-            <h3 class="text-xl font-bold">{b.kicker}</h3>
-            <p class="mt-1 font-medium text-text-muted">{b.title}</p>
+        beyond.map((b, i) => (
+          <article id={b.id} class="card rise flex scroll-mt-24 flex-col p-6 sm:p-8" style={`--d: ${i * 80}ms`}>
+            <p class="tag self-start">{b.kicker}</p>
+            <h3 class="h-card mt-4">{b.title}</h3>
             <ul class="mt-4 flex-1 space-y-2.5 text-[0.9375rem] text-text-muted">
-              {b.points.map((p) => (
+              {b.points.map((pt) => (
                 <li class="flex gap-3">
-                  <span class="mt-[0.6em] size-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
-                  <span>{p}</span>
+                  <span class="dot" aria-hidden="true" />
+                  <span>{pt}</span>
                 </li>
               ))}
             </ul>
-            <a class="link-quiet mt-5 self-start" href={b.href}>
+            <a class="link-quiet mt-6 self-start" href={b.href}>
               {b.link} <Arrow />
             </a>
           </article>
         ))
       }
     </div>
-    </div>
   </section>
 
   <!-- AI -->
-  <section id="ai" class="scroll-mt-20 border-t border-rule" aria-labelledby="ai-title">
-    <div class="wrap grid gap-10 py-16 md:grid-cols-2 md:items-start">
-      <div>
-        <h2 id="ai-title" class="h-section">Built to be driven by AI, safely.</h2>
-        <p class="mt-4 text-text-muted">
-          <code class="font-mono text-[0.9em] text-text">raptr mcp</code> gives AI tools the same controls you have: list,
-          make and import servers, start and stop them, read the console, send commands, edit files, install add-ons, take
-          backups, update servers safely, and manage players and worlds. Deleting a server, restoring a backup, deleting
-          files or resetting a world always needs your yes.
+  <section id="ai" class="relative section scroll-mt-20" aria-labelledby="ai-title">
+    <div class="glow-mid pointer-events-none absolute inset-0" aria-hidden="true"></div>
+    <div class="wrap relative">
+      <div class="text-center">
+        <h2 id="ai-title" class="h-statement rise"><span>Built to be driven by AI,</span> safely.</h2>
+        <p class="lede rise mx-auto mt-5" style="--d: 80ms">
+          <code class="font-mono text-[0.9em] text-text">raptr mcp</code> gives AI tools the same controls you have, and
+          anything destructive always needs your yes.
         </p>
-        <p class="mt-4 text-text-muted">
-          Settings → AI tools sets it up for you, and keeps a backup of each tool's config. Every server folder gets a{" "}
-          <code class="font-mono text-[0.9em] text-text">AGENTS.md</code> and a{" "}
-          <code class="font-mono text-[0.9em] text-text">CLAUDE.md</code> that explain the server to whichever tool opens it.
-        </p>
-        <a href="/docs/ai-tools/" class="link mt-5 inline-block">AI tools guide</a>
       </div>
-      <div>
-        <p class="kicker">Works with</p>
-        <ul class="mt-4 grid grid-cols-2 gap-2 text-[0.9375rem]">
-          {
-            ["Claude Code", "Codex", "Gemini CLI", "Cursor", "VS Code (Copilot)", "Zed", "Windsurf", "T3 Code"].map((t) => (
-              <li class="card px-4 py-3 font-medium">{t}</li>
-            ))
-          }
-        </ul>
-        <CopyCommand command="claude mcp add --scope user raptr -- raptr mcp" class="mt-4 text-xs" />
-        <CopyCommand command="codex mcp add raptr -- raptr mcp" class="mt-2 text-xs" />
-        <CopyCommand command="gemini mcp add --scope user raptr raptr mcp" class="mt-2 text-xs" />
+      <div class="mt-12 grid gap-4 lg:grid-cols-2">
+        <div class="card rise p-6 sm:p-8">
+          <p class="flex items-center gap-2.5"><span class="h-card">What it can do</span><span class="tag">MCP</span></p>
+          <p class="mt-4 text-[0.9375rem] text-text-muted">
+            List, make and import servers, start and stop them, read the console, send commands, edit files, install
+            add-ons, take backups, update servers safely, and manage players and worlds. Deleting a server, restoring a
+            backup, deleting files or resetting a world always needs your yes.
+          </p>
+          <p class="mt-4 text-[0.9375rem] text-text-muted">
+            Settings → AI tools sets it up for you, and keeps a backup of each tool's config. Every server folder gets an{" "}
+            <code class="font-mono text-[0.9em] text-text">AGENTS.md</code> and a{" "}
+            <code class="font-mono text-[0.9em] text-text">CLAUDE.md</code> that explain the server to whichever tool opens it.
+          </p>
+          <a href="/docs/ai-tools/" class="link-quiet mt-6">AI tools guide <Arrow /></a>
+        </div>
+        <div class="card rise flex flex-col p-6 sm:p-8" style="--d: 100ms">
+          <p class="h-card">Works with</p>
+          <ul class="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-rule bg-rule text-[0.9375rem] sm:grid-cols-4">
+            {
+              ["Claude Code", "Codex", "Gemini CLI", "Cursor", "VS Code (Copilot)", "Zed", "Windsurf", "T3 Code"].map((t) => (
+                <li class="bg-sunken px-4 py-3 font-medium">{t}</li>
+              ))
+            }
+          </ul>
+          <p class="mt-6 text-[0.875rem] text-text-muted">Or add it by hand</p>
+          <CopyCommand command="claude mcp add --scope user raptr -- raptr mcp" class="mt-2 text-xs" />
+          <CopyCommand command="codex mcp add raptr -- raptr mcp" class="mt-2 text-xs" />
+          <CopyCommand command="gemini mcp add --scope user raptr raptr mcp" class="mt-2 text-xs" />
+        </div>
       </div>
     </div>
   </section>
 
   <!-- Platforms -->
-  <section id="everywhere" class="scroll-mt-20 border-t border-rule" aria-labelledby="platforms-title">
-    <div class="wrap py-16">
-      <h2 id="platforms-title" class="h-section">Mac, Windows, Linux, and headless</h2>
-      <div class="mt-8 overflow-x-auto rounded-md border border-rule" tabindex="0" role="region" aria-label="What runs where">
-        <table class="w-full min-w-[36rem] text-left text-[0.9375rem]">
-          <caption class="sr-only">What runs where</caption>
-          <thead class="bg-sunken font-mono text-xs tracking-wider text-text-muted uppercase">
-            <tr>
-              <th scope="col" class="px-4 py-3 font-medium"><span class="sr-only">Game or feature</span></th>
-              <th scope="col" class="px-4 py-3 font-medium">macOS 12.3+</th>
-              <th scope="col" class="px-4 py-3 font-medium">Windows 10/11</th>
-              <th scope="col" class="px-4 py-3 font-medium">Linux x64</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-rule">
-            {
-              [
-                ["Minecraft Java", "Yes", "Yes", "Yes"],
-                ["Minecraft Bedrock", "In Docker", "Yes", "Yes"],
-                ["Terraria", "Yes", "Yes", "Yes"],
-                ["Steam games", "In Docker*", "Yes", "Yes"],
-                ["Library (Docker)", "Yes", "Yes", "Yes"],
-                ["Menu bar / tray", "Yes", "Yes", "Where the desktop has one"],
-              ].map(([what, ...cells]) => (
-                <tr>
-                  <th scope="row" class="px-4 py-3 font-semibold">{what}</th>
-                  {cells.map((c) => (
-                    <td class:list={["px-4 py-3", c === "Yes" ? "text-text" : "text-text-muted"]}>{c}</td>
-                  ))}
-                </tr>
-              ))
-            }
-          </tbody>
-        </table>
-      </div>
-      <p class="mt-3 text-sm text-text-muted">
-        * Intel Macs only. Steam servers install through 32-bit SteamCMD, which can't run under emulation on Apple Silicon,
-        so Raptr marks them “Not on Apple Silicon”: run them with <code class="font-mono text-[0.9em] text-text">raptr serve</code>{" "}
-        on an Intel/AMD or Linux machine. <a class="link" href="/docs/library/#apple-silicon">Details</a>
-      </p>
-      <div class="mt-10 grid gap-6 md:grid-cols-2 md:items-center">
-        <div>
-          <h3 class="text-xl font-bold">On a server, without a window</h3>
-          <p class="mt-2 text-text-muted">
-            <code class="font-mono text-[0.9em] text-text">raptr serve</code> runs the same engine headless on Linux, with
-            schedules, backups and sharing. One command installs it and sets it up as a service.
-          </p>
-          <a class="link mt-3 inline-block" href="/docs/headless/">Running headless</a>
-        </div>
-        <CopyCommand command={INSTALL_COMMAND} />
-      </div>
-      <p class="mt-10 text-text-muted">
-        Raptr is free and open source under the AGPL-3.0, with no telemetry and no account needed. <a class="link" href={REPO_URL}>Read the source</a>.
-      </p>
+  <section id="everywhere" class="wrap section scroll-mt-20" aria-labelledby="platforms-title">
+    <h2 id="platforms-title" class="h-section rise">Mac, Windows, Linux, and headless.</h2>
+    <div class="card rise mt-8 overflow-x-auto" tabindex="0" role="region" aria-label="What runs where">
+      <table class="w-full min-w-[36rem] text-left text-[0.9375rem]">
+        <caption class="sr-only">What runs where</caption>
+        <thead class="text-[0.875rem] text-text-muted">
+          <tr class="border-b border-rule">
+            <th scope="col" class="px-5 py-4 font-medium sm:px-6"><span class="sr-only">Game or feature</span></th>
+            <th scope="col" class="px-5 py-4 font-semibold text-text">macOS 12.3+</th>
+            <th scope="col" class="px-5 py-4 font-semibold text-text">Windows 10/11</th>
+            <th scope="col" class="px-5 py-4 font-semibold text-text">Linux x64</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-rule">
+          {
+            platforms.map(([what, ...cells]) => (
+              <tr>
+                <th scope="row" class="px-5 py-3.5 font-semibold sm:px-6">{what}</th>
+                {cells.map((c) => (
+                  <td class:list={["px-5 py-3.5", c === "Yes" ? "text-text" : "text-text-muted"]}>
+                    {c === "Yes" ? (
+                      <span class="inline-flex items-center gap-2">
+                        <Check /> Yes
+                      </span>
+                    ) : (
+                      c
+                    )}
+                  </td>
+                ))}
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
     </div>
+    <p class="mt-4 text-sm text-text-muted">
+      * Intel Macs only. Steam servers install through 32-bit SteamCMD, which can't run under emulation on Apple Silicon, so
+      Raptr marks them “Not on Apple Silicon”: run them with <code class="font-mono text-[0.9em] text-text">raptr serve</code>{" "}
+      on an Intel/AMD or Linux machine. <a class="link" href="/docs/library/#apple-silicon">Details</a>
+    </p>
+    <div class="card rise mt-8 grid gap-8 p-6 sm:p-10 lg:grid-cols-2 lg:items-center">
+      <div>
+        <h3 class="h-section">On a server, without a window.</h3>
+        <p class="mt-3 text-[1.0625rem] text-text-muted">
+          <code class="font-mono text-[0.9em] text-text">raptr serve</code> runs the same engine headless on Linux, with
+          schedules, backups and sharing. One command installs it and sets it up as a service.
+        </p>
+      </div>
+      <div>
+        <CopyCommand command={INSTALL_COMMAND} class="text-[0.8125rem]" />
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-4">
+          <p class="text-[0.875rem] text-text-muted">
+            Free and open source under the AGPL-3.0, with no telemetry and no account needed.
+          </p>
+          <a href="/docs/headless/" class="btn btn-sm">Running headless <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+    </div>
+    <p class="mt-6 text-sm text-text-muted"><a class="link" href={REPO_URL}>Read the source</a></p>
   </section>
+
+  <CloseCta />
 </Base>
+
+<style>
+  .toc-link {
+    display: inline-flex;
+    align-items: center;
+    height: 2.125rem;
+    padding: 0 0.875rem;
+    border: 1px solid color-mix(in oklab, var(--raptr-rule) 85%, transparent);
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--raptr-raised) 55%, transparent);
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--raptr-text-muted);
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+      color 160ms var(--ease-out-quint),
+      border-color 160ms var(--ease-out-quint),
+      background-color 160ms var(--ease-out-quint);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .toc-link:hover {
+      color: var(--raptr-text);
+      border-color: var(--raptr-text-muted);
+      background: var(--raptr-muted);
+    }
+  }
+  .toc-link:focus-visible {
+    color: var(--raptr-text);
+  }
+  .dot {
+    margin-top: 0.6em;
+    width: 0.375rem;
+    height: 0.375rem;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: var(--raptr-accent);
+  }
+  /* The game grid's tiles as quiet panels, the icon a little larger. */
+  .games-grid :global(li) {
+    padding-block: 1rem;
+    transition: border-color 160ms var(--ease-out-quint);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .games-grid :global(li:hover) {
+      border-color: var(--raptr-text-muted);
+    }
+  }
+</style>

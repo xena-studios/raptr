@@ -7,6 +7,13 @@
 @import "@raptr/tokens/fonts.css";
 @import "./font-fallbacks.css";
 
+/* Filled red buttons use the deeper brand red (the Daylight accent), so their white
+   words pass WCAG AA (5.5:1); Signal Red stays for marks, links and glows. */
+:root {
+  --raptr-button: #d01025;
+  --raptr-button-hover: #a50a1c;
+}
+
 @theme {
   /* One ease-out for every UI response (hover, press, a nudge) and the hero's rise. */
   --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
@@ -78,35 +85,95 @@
     padding-inline: clamp(1rem, 4vw, 2.5rem);
   }
 
-  /* Page rhythm (after t3.codes' pacing): full-width sections split by hairlines,
-     generous and even vertical space, display type that steps clearly. */
+  /* Page rhythm: generous, even vertical space; no hairlines between sections (the
+     cards and glows carry the structure). One type scale for every page:
+     .h-display  the home hero, page heroes and the closing call
+     .h-statement centred two-tone statements (muted first part in a <span>)
+     .h-section  a section's heading, left-aligned
+     .h-card     a card's title */
   .section {
-    border-top: 1px solid var(--raptr-rule);
     padding-block: clamp(4.5rem, 9vw, 7rem);
   }
   .h-display {
-    font-size: clamp(2.5rem, 6.4vw, 4.75rem);
+    font-size: clamp(2.25rem, 5vw, 3.75rem);
     font-weight: 700;
-    line-height: 1.02;
+    line-height: 1.06;
     letter-spacing: -0.035em;
   }
   .h-page {
-    font-size: clamp(2.25rem, 5vw, 3.5rem);
-    font-weight: 700;
-    line-height: 1.05;
-    letter-spacing: -0.03em;
-  }
-  .h-section {
-    font-size: clamp(2rem, 4.2vw, 3rem);
+    font-size: clamp(2.25rem, 5vw, 3.75rem);
     font-weight: 700;
     line-height: 1.06;
+    letter-spacing: -0.035em;
+  }
+  .h-statement {
+    font-size: clamp(2rem, 4.2vw, 3.25rem);
+    font-weight: 700;
+    line-height: 1.1;
     letter-spacing: -0.03em;
+  }
+  .h-statement > span:first-child {
+    color: var(--raptr-text-muted);
+  }
+  .h-section {
+    font-size: clamp(1.75rem, 3vw, 2.25rem);
+    font-weight: 700;
+    line-height: 1.12;
+    letter-spacing: -0.025em;
+  }
+  .h-card {
+    font-size: 1.125rem;
+    font-weight: 700;
+    line-height: 1.3;
   }
   .lede {
     max-width: 40rem;
     font-size: 1.125rem;
     line-height: 1.6;
     color: var(--raptr-text-muted);
+  }
+
+  /* Red light behind the parts that need it: from the top of a section, or its middle. */
+  .glow-top {
+    background: radial-gradient(70% 60% at 50% 0%, color-mix(in oklab, var(--raptr-accent) 22%, transparent), transparent 70%);
+    mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  }
+  /* Centred in its section and faded at both ends, so it never starts or stops on a line. */
+  .glow-mid {
+    background: radial-gradient(60% 50% at 50% 45%, color-mix(in oklab, #7a1410 40%, transparent), transparent 75%);
+    mask-image: linear-gradient(to bottom, transparent, #000 30%, #000 70%, transparent);
+  }
+
+  /* A card that is one big link: brightens under the pointer. */
+  .card-link {
+    transition:
+      border-color 200ms var(--ease-out-quint),
+      background-color 200ms var(--ease-out-quint);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .card-link:hover {
+      border-color: color-mix(in oklab, var(--raptr-text) 30%, transparent);
+      background: var(--raptr-raised);
+    }
+  }
+
+  /* Headings jumped to by an anchor stop below the sticky header. */
+  :where(h2, h3)[id] {
+    scroll-margin-top: 6rem;
+  }
+
+  /* A small grey label beside a title: "CLI", "Every server", "Free". */
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 0.375rem;
+    background: var(--raptr-muted);
+    padding: 0.125rem 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.5;
+    color: var(--raptr-text-muted);
+    white-space: nowrap;
   }
 
   /* A faint console grid behind the hero, fading out towards the edges. */
@@ -125,14 +192,6 @@
     background-position: center bottom;
     mask-image: radial-gradient(ellipse 70% 70% at 50% 100%, #000 25%, transparent 75%);
   }
-  /* The home hero shares its row with the three moves: a size that keeps the line
-     "Your own game server," whole in half the row. */
-  @media (min-width: 64rem) {
-    .hero-title {
-      font-size: clamp(2.75rem, 4.1vw, 3.375rem);
-    }
-  }
-
   /* `// LABEL`: the app's label style, mono, small, uppercase, after a red //.
      For labels in lists, mocks, metadata and the footer; never as an eyebrow over a heading. */
   .kicker {
@@ -164,21 +223,19 @@
     content: " ]";
   }
 
-  /* Buttons as in the app: mono, uppercase, 4px corners. */
+  /* Buttons: plain words, soft corners. .btn is the quiet one (an outline), .btn-primary
+     the red one; .btn-white and .btn-glass sit on the red closing section. */
   .btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.5rem;
+    gap: 0.55rem;
     min-height: 2.75rem;
     padding: 0 1.125rem;
-    border: 1px solid var(--raptr-rule);
-    border-radius: var(--raptr-radius-sm);
-    font-family: var(--raptr-font-mono);
-    font-size: 0.8125rem;
-    font-weight: 500;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
+    border: 1px solid color-mix(in oklab, var(--raptr-text) 26%, transparent);
+    border-radius: 0.5rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
     text-decoration: none;
     white-space: nowrap;
     color: var(--raptr-text);
@@ -190,19 +247,39 @@
       transform 160ms var(--ease-out-quint);
   }
   .btn-primary {
-    background: var(--raptr-accent);
-    border-color: var(--raptr-accent);
-    color: var(--raptr-on-accent);
+    background: var(--raptr-button);
+    border-color: var(--raptr-button);
+    color: #fff;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.16),
+      0 10px 36px -12px color-mix(in oklab, var(--raptr-accent) 75%, transparent);
+  }
+  .btn-white {
+    background: #fff;
+    border-color: #fff;
+    color: #160b0a;
+  }
+  .btn-glass {
+    border-color: rgb(255 255 255 / 0.55);
+    color: #fff;
   }
   /* Hover only where there is a pointer to hover with (a tap would stick it on). */
   @media (hover: hover) and (pointer: fine) {
     .btn:hover {
-      border-color: var(--raptr-text-muted);
-      background: var(--raptr-raised);
+      border-color: var(--raptr-text);
+      background: color-mix(in oklab, var(--raptr-text) 5%, transparent);
     }
     .btn-primary:hover {
-      background: var(--raptr-accent-strong);
-      border-color: var(--raptr-accent-strong);
+      background: var(--raptr-button-hover);
+      border-color: var(--raptr-button-hover);
+    }
+    .btn-white:hover {
+      background: #f3e9e8;
+      border-color: #f3e9e8;
+    }
+    .btn-glass:hover {
+      background: rgb(255 255 255 / 0.1);
+      border-color: #fff;
     }
   }
   /* Pressed: a small sink that answers at once, on touch too. */
@@ -211,20 +288,21 @@
     transition-duration: 80ms;
   }
   .btn-sm {
-    min-height: 2.25rem;
+    min-height: 2.375rem;
     padding: 0 0.875rem;
-    font-size: 0.75rem;
-  }
-  .btn-lg {
-    min-height: 3.125rem;
-    padding: 0 1.5rem;
     font-size: 0.875rem;
   }
+  .btn-lg {
+    min-height: 3rem;
+    padding: 0 1.375rem;
+    font-size: 1rem;
+  }
 
+  /* A panel: near-black, a hairline, generous corners. */
   .card {
-    background: var(--raptr-raised);
+    background: var(--raptr-sunken);
     border: 1px solid var(--raptr-rule);
-    border-radius: var(--raptr-radius-md);
+    border-radius: 0.875rem;
   }
 
   .link {
@@ -351,10 +429,25 @@
     color: var(--raptr-text-muted);
   }
 
-  /* Motion, in three places only. 1: each page's hero arrives once on load (words fade
-     up 12px in reading order, staggered by --d). 2: one moment tied to the scroll inside
-     its own section (.scroll-in: the app settles into place as it enters). 3: hover and
-     press. Reduced motion: everything stands as written. */
+  /* Things that rise into place as they scroll into view (the page script sets
+     data-in). Only with JS and motion: otherwise they simply stand. */
+  @media (prefers-reduced-motion: no-preference) {
+    :root.js .rise {
+      transition:
+        opacity 700ms var(--ease-out-quint) var(--d, 0ms),
+        transform 700ms var(--ease-out-quint) var(--d, 0ms);
+    }
+    :root.js .rise:not([data-in]) {
+      opacity: 0;
+      transform: translateY(1.25rem);
+    }
+  }
+
+  /* Motion. Each page's hero arrives once on load (.enter: words fade up 12px in
+     reading order, staggered by --d). Below it, things rise in as they scroll into view
+     (.rise), and the home page adds its own moments: the hero's floating blocks, the guided
+     look at the app, the word that changes and the update you can try.
+     Hover and press answer at once. Reduced motion: everything stands as written. */
   @media (prefers-reduced-motion: no-preference) {
     .enter {
       animation: enter 520ms var(--ease-out-quint) var(--d, 0ms) backwards;

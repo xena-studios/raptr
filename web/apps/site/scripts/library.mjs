@@ -58,6 +58,16 @@ const FEATURED = [
   "voice/teamspeak",
 ];
 
+// Also copied, for the home page's floating blocks (not listed as featured).
+const HERO = [
+  "minecraft/fabric",
+  "minecraft/velocity",
+  "software/grafana",
+  "software/uptime-kuma",
+  "software/jellyfin",
+];
+const ICONS = [...FEATURED, ...HERO];
+
 // The library's folder names, in plain words.
 const CATEGORIES = {
   minecraft: "Minecraft",
@@ -94,18 +104,18 @@ const json = `${JSON.stringify(out, null, 1)}\n`;
 const jsonFile = join(site, "src/data/library.json");
 const icons = join(site, "src/assets/games");
 const iconFile = (id) => join(icons, `${id.replace("/", "--")}.png`);
-for (const id of FEATURED) {
+for (const id of ICONS) {
   if (!existsSync(join(library, id, "icon.png")))
-    throw new Error(`featured entry ${id} has no icon`);
+    throw new Error(`entry ${id} has no icon`);
 }
 
 if (check) {
   const stale = [];
   if (!existsSync(jsonFile) || readFileSync(jsonFile, "utf8") !== json)
     stale.push("src/data/library.json");
-  const want = new Set(FEATURED.map((id) => `${id.replace("/", "--")}.png`));
+  const want = new Set(ICONS.map((id) => `${id.replace("/", "--")}.png`));
   const have = existsSync(icons) ? readdirSync(icons) : [];
-  for (const id of FEATURED) {
+  for (const id of ICONS) {
     const file = iconFile(id);
     if (
       !existsSync(file) ||
@@ -115,19 +125,19 @@ if (check) {
     }
   }
   for (const name of have)
-    if (!want.has(name)) stale.push(`src/assets/games/${name} (not featured)`);
+    if (!want.has(name)) stale.push(`src/assets/games/${name} (not used)`);
   if (stale.length) {
     console.error(`library: out of date with ${library}:\n  ${stale.join("\n  ")}`);
     console.error("Refresh with: pnpm --filter @raptr/site library");
     process.exit(1);
   }
-  console.log(`library: up to date (${entries.length} entries, ${FEATURED.length} featured icons)`);
+  console.log(`library: up to date (${entries.length} entries, ${ICONS.length} icons)`);
   process.exit(0);
 }
 
 rmSync(icons, { recursive: true, force: true });
 mkdirSync(icons, { recursive: true });
-for (const id of FEATURED) copyFileSync(join(library, id, "icon.png"), iconFile(id));
+for (const id of ICONS) copyFileSync(join(library, id, "icon.png"), iconFile(id));
 mkdirSync(join(site, "src/data"), { recursive: true });
 writeFileSync(jsonFile, json);
-console.log(`library: ${entries.length} entries, ${FEATURED.length} featured icons`);
+console.log(`library: ${entries.length} entries, ${ICONS.length} icons`);

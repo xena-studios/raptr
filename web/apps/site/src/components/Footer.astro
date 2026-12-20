@@ -1,4 +1,6 @@
 ---
+// Every page's footer: the logo and the one line, three columns of links, then the row
+// every Xena site ends with (the XENA mark and the copyright, as on xenastudios.co).
 import Logo from "./Logo.astro";
 import XenaMark from "./XenaMark.astro";
 import { CLOUD_URL, REPO_URL } from "../data/release";
@@ -6,24 +8,23 @@ import { CLOUD_URL, REPO_URL } from "../data/release";
 const year = new Date().getFullYear();
 const groups: { title: string; links: [string, string][] }[] = [
   {
-    title: "Raptr",
+    title: "Product",
     links: [
       ["/features/", "Features"],
       ["/cloud/", "Raptr Cloud"],
-      [CLOUD_URL, "Sign in to Cloud"],
-      ["/download/", "Download"],
       ["/pricing/", "Pricing"],
-      ["/blog/", "Blog"],
+      ["/download/", "Download"],
+      [CLOUD_URL, "Sign in to Cloud"],
     ],
   },
   {
-    title: "Docs",
+    title: "Learn",
     links: [
       ["/docs/getting-started/install/", "Getting started"],
       ["/docs/library/", "The server library"],
-      ["/docs/raptr-cloud/", "Raptr Cloud guide"],
       ["/docs/ai-tools/", "AI tools"],
       ["/docs/troubleshooting/", "Troubleshooting"],
+      ["/blog/", "Blog"],
     ],
   },
   {
@@ -39,18 +40,19 @@ const groups: { title: string; links: [string, string][] }[] = [
 ];
 ---
 
-<footer class="mt-0 border-t border-rule">
-  <div class="wrap grid grid-cols-2 gap-x-6 gap-y-10 py-14 md:grid-cols-[1.3fr_repeat(3,1fr)] md:gap-10">
+<footer class="border-t border-rule bg-sunken">
+  <div class="wrap grid grid-cols-2 gap-x-6 gap-y-10 py-16 md:grid-cols-[1.4fr_repeat(3,1fr)] md:gap-10">
     <div class="col-span-2 max-w-xs md:col-span-1">
       <a href="/" class="inline-flex text-text" aria-label="Raptr home"><Logo class="h-5 w-auto" /></a>
       <p class="mt-4 text-[0.9375rem] text-text-muted">
-        Game servers on your computer, your other machines and your phone. Free and open source under the AGPL-3.0.
+        The T3 Code for Minecraft servers. Free and open source under the AGPL-3.0.
       </p>
+      <a href="/download/" class="btn btn-sm mt-6">Download Raptr</a>
     </div>
     {
       groups.map((g) => (
         <nav aria-label={g.title}>
-          <p class="kicker">{g.title}</p>
+          <p class="text-[0.9375rem] font-semibold text-text">{g.title}</p>
           <ul class="mt-4 space-y-2.5 text-[0.9375rem]">
             {g.links.map(([href, label]) => (
               <li>

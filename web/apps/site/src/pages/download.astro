@@ -1,7 +1,10 @@
 ---
+// Download: one card per OS (the visitor's own moves first and lights up, via OsDetect),
+// the raptr command for a server, and building from source.
 import Arrow from "../components/Arrow.astro";
+import CloseCta from "../components/CloseCta.astro";
 import CopyCommand from "../components/CopyCommand.astro";
-import OsDetect from "../components/OsDetect.astro";
+import PageHero from "../components/PageHero.astro";
 import {
   DOWNLOADS,
   INSTALL_COMMAND,
@@ -16,11 +19,18 @@ import Base from "../layouts/Base.astro";
 const release = await latestRelease();
 // 0.x releases are betas: say so next to the version.
 const beta = release?.version.startsWith("0.");
+const released =
+  release && new Date(`${release.date}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
 const oses: OsId[] = ["mac", "windows", "linux"];
 const notes: Record<OsId, string> = {
   mac: "Not sure which Mac you have? Apple menu → About This Mac: “Chip: Apple M…” means Apple Silicon.",
   windows: "Installs just for you, no admin needed. Allow Raptr through the firewall on private networks so friends can join.",
   linux: "Needs X11 or Wayland and WebKitGTK 4.1 (the .deb installs it). The AppImage needs libfuse2.",
+};
+const icons: Record<OsId, string> = {
+  mac: "M11.2 8.4c0-1.6 1.3-2.3 1.4-2.4-.8-1.1-1.9-1.3-2.3-1.3-1-.1-1.9.6-2.4.6s-1.3-.6-2.1-.6C4.7 4.7 3.7 5.3 3.2 6.3c-1.2 2-.3 5 .8 6.6.6.8 1.2 1.7 2 1.6.8 0 1.1-.5 2.1-.5s1.2.5 2.1.5c.9 0 1.4-.8 1.9-1.6.6-.9.9-1.8.9-1.8s-1.8-.7-1.8-2.7zM9.7 3.6c.4-.5.7-1.2.6-2-.6 0-1.4.4-1.8.9-.4.4-.7 1.2-.6 1.9.7.1 1.4-.3 1.8-.8z",
+  windows: "M2 3.4 7 2.7v4.8H2zm0 9.2 5 .7V8.5H2zm5.6.8 6.4.9V8.5H7.6zm0-10.8v4.9H14V1.6z",
+  linux: "M8 1.5c-1.6 0-2.4 1.3-2.4 3 0 .9.2 1.5-.3 2.3-.7 1-1.9 2.4-1.9 4.1 0 .7.3 1.2.7 1.4-.3.4-.6.9-.2 1.3.6.6 1.7-.1 2.6.2.6.2 1 .7 1.5.7s.9-.5 1.5-.7c.9-.3 2 .4 2.6-.2.4-.4.1-.9-.2-1.3.4-.2.7-.7.7-1.4 0-1.7-1.2-3.1-1.9-4.1-.5-.8-.3-1.4-.3-2.3 0-1.7-.8-3-2.4-3z",
 };
 ---
 
@@ -28,51 +38,64 @@ const notes: Record<OsId, string> = {
   title="Download"
   description="Download Raptr for macOS (Apple Silicon and Intel), Windows and Linux (.deb and AppImage), or install the raptr command on a server with one line."
 >
-  <section class="wrap pt-14 pb-6 sm:pt-20">
-    <h1 class="h-page enter">Get Raptr</h1>
+  <PageHero
+    tag={release ? `Version ${release.version}${beta ? " · Beta" : ""}${released ? ` · ${released}` : ""}` : "Coming soon"}
+    title="Get Raptr."
+    lede="Free and open source, for macOS, Windows and Linux. No account, nothing to set up first."
+  >
     {
       release ? (
-        <p class="lede enter mt-5" style="--d: 80ms">
-          Version <span class="font-mono text-text">{release.version}</span>
-          {beta && <span class="chip ml-1 text-warn">Beta</span>}, released {release.date}. Free and open source.{" "}
-          <a class="link" href={release.url}>
-            Release notes
-          </a>
-        </p>
+        <a class="btn" href={release.url}>
+          Release notes <span aria-hidden="true">↗</span>
+        </a>
       ) : (
-        <div class="mt-6 max-w-2xl rounded-md border border-warn/50 bg-raised p-5">
-          <p class="chip text-warn">Coming soon</p>
-          <p class="mt-2 text-text-muted">
-            Raptr 0.1 isn't out yet. The downloads below will work the moment it's released. Watch the{" "}
-            <a class="link" href={REPO_URL}>
-              GitHub repository
-            </a>{" "}
-            (Watch → Custom → Releases) to hear first.
-          </p>
-        </div>
+        <a class="btn" href={REPO_URL}>
+          Watch on GitHub <span aria-hidden="true">↗</span>
+        </a>
       )
     }
-  </section>
+  </PageHero>
 
-  <section class="wrap py-8" aria-label="Downloads">
+  {
+    !release && (
+      <div class="wrap -mt-4 pb-8">
+        <p class="card mx-auto max-w-2xl p-5 text-center text-[0.9375rem] text-text-muted">
+          Raptr 0.1 isn't out yet. The downloads below will work the moment it's released. Watch the{" "}
+          <a class="link" href={REPO_URL}>
+            GitHub repository
+          </a>{" "}
+          (Watch → Custom → Releases) to hear first.
+        </p>
+      </div>
+    )
+  }
+
+  <section class="wrap pb-10" aria-label="Downloads">
     <div class="grid gap-4 lg:grid-cols-3">
       {
         oses.map((os) => (
-          <section id={os} data-os-section={os} class="card group scroll-mt-24 p-6 data-[detected]:border-accent" aria-labelledby={`${os}-title`}>
+          <section
+            id={os}
+            data-os-section={os}
+            class="os-card card group flex scroll-mt-24 flex-col p-6 sm:p-7"
+            aria-labelledby={`${os}-title`}
+          >
             <div class="flex items-center justify-between gap-3">
-              <h2 id={`${os}-title`} class="text-2xl font-bold">
+              <h2 id={`${os}-title`} class="flex items-center gap-3 text-2xl font-bold tracking-tight">
+                <svg viewBox="0 0 16 16" width="22" height="22" fill="currentColor" aria-hidden="true" class="text-text-muted group-data-[detected]:text-text">
+                  <path d={icons[os]} />
+                </svg>
                 {OS_NAMES[os]}
               </h2>
-              <span class="chip hidden text-accent group-data-[detected]:inline">Your system</span>
+              <span class="tag hidden text-accent group-data-[detected]:inline-flex">Your system</span>
             </div>
-            <ul class="mt-5 space-y-2.5">
+            <ul class="mt-6 space-y-4">
               {DOWNLOADS.filter((d) => d.os === os).map((d, i) => (
                 <li>
                   {release ? (
                     <a
                       href={`/get/${d.file}`}
-                      class:list={["btn w-full justify-between", i === 0 && "btn-primary"]}
-                      data-get
+                      class:list={["os-get btn w-full justify-between", i === 0 && "os-first"]}
                     >
                       <span>{d.label}</span>
                       <Arrow dir="down" class="opacity-80" />
@@ -80,54 +103,84 @@ const notes: Record<OsId, string> = {
                   ) : (
                     <span class="btn w-full cursor-not-allowed justify-between opacity-60" aria-disabled="true">
                       <span>{d.label}</span>
-                      <span class="chip">Soon</span>
+                      <span class="tag">Soon</span>
                     </span>
                   )}
-                  <p class="mt-1.5 px-1 font-mono text-xs tracking-wide text-text-muted">
+                  <p class="mt-2 px-1 font-mono text-xs text-text-muted">
                     {d.detail} · {d.file}
                   </p>
                 </li>
               ))}
             </ul>
-            <p class="mt-5 text-sm text-text-muted">{notes[os]}</p>
+            <p class="mt-auto pt-6 text-sm text-text-muted">{notes[os]}</p>
           </section>
         ))
       }
     </div>
-    <p class="mt-5 max-w-3xl text-sm text-text-muted">
-      Early builds may not be signed yet: on macOS, the first time, open System Settings → Privacy &amp; Security and press Open Anyway; on Windows, choose
-      More info → Run anyway. <a class="link" href="/docs/getting-started/install/">Install guide</a> ·{" "}
+    <p class="mt-6 text-center text-sm text-text-muted">
+      The Mac apps are signed and notarized by Apple. The Windows installer isn't signed yet: if SmartScreen asks, choose More
+      info → Run anyway.<br class="hidden md:inline" />{" "}
+      <a class="link" href="/docs/getting-started/install/">Install guide</a> ·{" "}
       <a class="link" href={RELEASES_URL}>All releases and checksums</a>
     </p>
   </section>
 
-  <section class="wrap py-12" aria-labelledby="server-title">
-    <div class="card grid gap-8 p-6 sm:p-8 md:grid-cols-[1fr_1.3fr] md:items-center">
-      <div>
-        <h2 id="server-title" class="text-2xl font-bold">On a server, with one line</h2>
-        <p class="mt-3 text-[0.9375rem] text-text-muted">
-          For a Linux box (or a Mac) without a screen: installs the <code class="font-mono text-text">raptr</code> command,
-          checks its SHA-256 against the release, and starts <code class="font-mono text-text">raptr serve</code> as a
-          service that comes back with the machine. Run it as the user who should own the servers; as root on Linux, add{" "}
-          <code class="font-mono text-text">--user raptr</code> to set it up for a user of its own.
-        </p>
-        <p class="mt-3 text-sm">
-          <a class="link" href="/install.sh">Read the script</a> · <a class="link" href="/docs/headless/">Running headless</a>
-        </p>
-      </div>
-      <div>
-        <CopyCommand command={INSTALL_COMMAND} />
+  <!-- On a server -->
+  <section class="relative pt-10 pb-16" aria-labelledby="server-title">
+    <div class="glow-mid pointer-events-none absolute inset-0" aria-hidden="true"></div>
+    <div class="wrap relative">
+      <div class="card rise grid gap-8 p-6 sm:p-10 lg:grid-cols-2 lg:items-center">
+        <div>
+          <h2 id="server-title" class="h-section">On a server, with one line.</h2>
+          <p class="mt-4 text-[0.9375rem] text-text-muted">
+            For a Linux box (or a Mac) without a screen: installs the <code class="font-mono text-text">raptr</code> command,
+            checks its SHA-256 against the release, and starts <code class="font-mono text-text">raptr serve</code> as a
+            service that comes back with the machine. Run it as the user who should own the servers; as root on Linux, add{" "}
+            <code class="font-mono text-text">--user raptr</code> to set it up for a user of its own.
+          </p>
+        </div>
+        <div>
+          <CopyCommand command={INSTALL_COMMAND} class="text-[0.8125rem]" />
+          <div class="mt-4 flex flex-wrap items-center justify-between gap-4">
+            <a class="link text-sm" href="/install.sh">Read the script</a>
+            <a href="/docs/headless/" class="btn btn-sm">Running headless <span aria-hidden="true">→</span></a>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 
-  <section class="wrap pt-4 pb-20" aria-labelledby="source-title">
-    <h2 id="source-title" class="text-xl font-bold">Build it yourself</h2>
-    <p class="mt-2 max-w-2xl text-[0.9375rem] text-text-muted">
-      Raptr is open source. With Rust and Node installed, <code class="font-mono text-text">pnpm --dir web install &amp;&amp; pnpm --dir web desktop</code>{" "}
-      in a clone of <a class="link" href={REPO_URL}>the repository</a> builds and opens the app.
-    </p>
+  <!-- From source -->
+  <section class="wrap pb-24" aria-labelledby="source-title">
+    <div class="card rise p-6 sm:p-8">
+      <h2 id="source-title" class="flex items-center gap-2.5"><span class="h-card">Build it yourself</span><span class="tag">Rust + Node</span></h2>
+      <p class="mt-2 max-w-3xl text-[0.9375rem] text-text-muted">
+        Raptr is open source. In a clone of <a class="link" href={REPO_URL}>the repository</a>, this builds and opens the app:
+      </p>
+      <pre tabindex="0" class="term mt-4 overflow-x-auto px-5 py-3.5 text-[0.8125rem]"><span class="text-[#8c8584]">$</span> pnpm --dir web install &amp;&amp; pnpm --dir web desktop</pre>
+    </div>
   </section>
 
-  <OsDetect />
+  <CloseCta />
 </Base>
+
+<style>
+  /* The visitor's own system: red edge, and its first download is the red button. */
+  .os-card[data-detected] {
+    border-color: color-mix(in oklab, var(--raptr-accent) 60%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--raptr-accent) 30%, transparent), 0 30px 80px -40px color-mix(in oklab, var(--raptr-accent) 60%, transparent);
+  }
+  .os-card[data-detected] .os-first,
+  :global(:root:not([data-os])) .os-card:first-child .os-first {
+    background: var(--raptr-button);
+    border-color: var(--raptr-button);
+    color: #fff;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .os-card[data-detected] .os-first:hover,
+    :global(:root:not([data-os])) .os-card:first-child .os-first:hover {
+      background: var(--raptr-button-hover);
+      border-color: var(--raptr-button-hover);
+    }
+  }
+</style>

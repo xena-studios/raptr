@@ -3,6 +3,7 @@
 // sign-in screens and the OAuth consent screens link here), then the licence and marks.
 import Arrow from "../../components/Arrow.astro";
 import { REPO_URL } from "../../data/release";
+import PageHero from "../../components/PageHero.astro";
 import Base from "../../layouts/Base.astro";
 
 const docs: [string, string, string][] = [
@@ -15,15 +16,13 @@ const docs: [string, string, string][] = [
   title="Legal"
   description="Raptr's Privacy Policy and Terms of Service, the GNU AGPL-3.0 licence, the Raptr name and logos, fonts, game names and third-party services."
 >
-  <article class="wrap pt-14 pb-20 sm:pt-20">
-    <h1 class="h-page enter">Legal</h1>
-    <p class="lede enter mt-5" style="--d: 80ms">The policies for Raptr Cloud and this website, and the licence that keeps Raptr open source.</p>
-
-    <ul class="mt-10 grid max-w-4xl gap-4 sm:grid-cols-2">
+  <PageHero title="Legal" lede="The policies for Raptr Cloud and this website, and the licence that keeps Raptr open source." align="left" />
+  <article class="wrap pb-24">
+    <ul class="grid max-w-4xl gap-4 sm:grid-cols-2">
       {
         docs.map(([href, title, text]) => (
-          <li>
-            <a href={href} class="card group flex h-full flex-col gap-2 p-6 no-underline hover:border-text-muted">
+          <li class="rise" style={`--d: ${title.startsWith("Terms") ? 80 : 0}ms`}>
+            <a href={href} class="card legal-card group flex h-full flex-col gap-2 p-6 no-underline sm:p-8">
               <span class="flex items-center gap-2 text-xl font-bold text-text">
                 {title}
                 <Arrow class="text-accent transition-transform group-hover:translate-x-0.5" />
@@ -35,7 +34,7 @@ const docs: [string, string, string][] = [
       }
     </ul>
 
-    <div class="prose mt-14">
+    <div class="prose legal-text mt-16">
       <h2 id="licence">The code: GNU AGPL-3.0</h2>
       <p>
         Raptr is free and open source under the <a href={`${REPO_URL}/blob/main/LICENSE`}>GNU Affero General Public License v3.0</a>.
@@ -76,3 +75,21 @@ const docs: [string, string, string][] = [
     </div>
   </article>
 </Base>
+
+<style>
+  .legal-card {
+    transition:
+      border-color 200ms var(--ease-out-quint),
+      background-color 200ms var(--ease-out-quint);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .legal-card:hover {
+      border-color: color-mix(in oklab, var(--raptr-text) 30%, transparent);
+      background: color-mix(in oklab, var(--raptr-raised) 70%, var(--raptr-sunken));
+    }
+  }
+  .legal-text :global(h2) {
+    scroll-margin-top: 5.5rem;
+    letter-spacing: -0.02em;
+  }
+</style>

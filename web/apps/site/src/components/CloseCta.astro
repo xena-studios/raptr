@@ -1,0 +1,48 @@
+---
+// The end of every marketing page: the logo in white on a red glow, one line, and the
+// two ways in. The page's footer follows straight after.
+import Logo from "./Logo.astro";
+import OsDetect from "./OsDetect.astro";
+import { REPO_URL } from "../data/release";
+
+interface Props {
+  title?: string;
+  /** A line under the buttons (the home page's "not affiliated" note). */
+  note?: string;
+  /** The white button: Download Raptr (the visitor's OS) unless a page passes its own. */
+  primary?: { href: string; label: string };
+}
+const { title = "Start your first server tonight.", note, primary } = Astro.props;
+---
+
+<section class="close-cta relative overflow-hidden pt-28 pb-24 text-center" aria-labelledby="close-title">
+  <div class="wrap relative">
+    <Logo class="close-logo rise mx-auto h-auto w-[min(64vw,18rem)]" title="Raptr" />
+    <h2 id="close-title" class="h-display rise mt-12" style="--d: 80ms">{title}</h2>
+    <div class="rise mt-10 flex flex-col justify-center gap-3 xs:flex-row" style="--d: 140ms">
+      {
+        primary ? (
+          <a href={primary.href} class="btn btn-lg btn-white">{primary.label}</a>
+        ) : (
+          <a href="/download/" class="btn btn-lg btn-white" data-os-href><span data-os-cta>Download Raptr</span></a>
+        )
+      }
+      <a href={REPO_URL} class="btn btn-lg btn-glass">View on GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+    {note && <p class="mt-14 text-xs text-white/60">{note}</p>}
+  </div>
+</section>
+<OsDetect />
+
+<style>
+  .close-cta {
+    color: #fff;
+    background:
+      radial-gradient(80% 90% at 50% 110%, #c4281e 0%, #7a1410 45%, transparent 85%),
+      linear-gradient(to bottom, var(--raptr-bg), #2a0907 60%, #4a0e0a);
+  }
+  /* On red, the whole logo in white. */
+  .close-cta :global(.close-logo path) {
+    fill: #fff;
+  }
+</style>

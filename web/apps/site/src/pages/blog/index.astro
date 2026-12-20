@@ -1,5 +1,9 @@
 ---
+// /blog/: every post, newest first, as cards (date, title, summary), then the close.
 import { getCollection } from "astro:content";
+import Arrow from "../../components/Arrow.astro";
+import CloseCta from "../../components/CloseCta.astro";
+import PageHero from "../../components/PageHero.astro";
 import Base from "../../layouts/Base.astro";
 
 const posts = (await getCollection("blog")).sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
@@ -7,23 +11,57 @@ const fmt = (d: Date) => d.toLocaleDateString("en-GB", { day: "numeric", month: 
 ---
 
 <Base title="Blog" description="News from the Raptr team: releases, how things work, and what's next.">
-  <section class="wrap pt-14 pb-16 sm:pt-20">
-    <h1 class="h-page enter">News from Raptr</h1>
-    <p class="mt-4 text-text-muted"><a class="link" href="/blog/rss.xml">RSS feed</a></p>
-    <ul class="mt-10 divide-y divide-rule border-y border-rule">
+  <PageHero title="News from Raptr." lede="Releases, how things work, and what comes next.">
+    <a href="/blog/rss.xml" class="btn">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"
+        ><circle cx="3.5" cy="12.5" r="1.5"></circle><path d="M2 7a7 7 0 0 1 7 7H7.25A5.25 5.25 0 0 0 2 8.75z"></path><path
+          d="M2 2a12 12 0 0 1 12 12h-1.75A10.25 10.25 0 0 0 2 3.75z"></path></svg
+      >
+      RSS feed
+    </a>
+  </PageHero>
+
+  <section class="wrap pb-28" aria-label="Posts">
+    <ul class="mx-auto grid max-w-3xl gap-4">
       {
-        posts.map((p) => (
-          <li>
-            <a href={`/blog/${p.id}/`} class="group block py-7 no-underline">
-              <time datetime={p.data.date.toISOString().slice(0, 10)} class="font-mono text-xs tracking-wide text-text-muted uppercase">
-                {fmt(p.data.date)}
-              </time>
-              <h2 class="mt-2 text-2xl font-bold group-hover:text-accent">{p.data.title}</h2>
-              <p class="mt-2 max-w-2xl text-text-muted">{p.data.description}</p>
+        posts.map((p, i) => (
+          <li class="rise" style={`--d: ${Math.min(i, 4) * 70}ms`}>
+            <a href={`/blog/${p.id}/`} class="post-card card group block p-6 no-underline sm:p-8">
+              <p class="flex flex-wrap items-center gap-3 text-[0.875rem] text-text-muted">
+                {i === 0 && <span class="tag">Latest</span>}
+                <time datetime={p.data.date.toISOString().slice(0, 10)}>{fmt(p.data.date)}</time>
+              </p>
+              <h2 class="mt-3 text-2xl font-bold tracking-tight text-text sm:text-[1.75rem]">{p.data.title}</h2>
+              <p class="mt-2 text-[1.0625rem] text-text-muted">{p.data.description}</p>
+              <span class="link-quiet mt-5">
+                Read the post <Arrow />
+              </span>
             </a>
           </li>
         ))
       }
     </ul>
   </section>
+
+  <CloseCta />
 </Base>
+
+<style>
+  .post-card {
+    transition:
+      border-color 200ms var(--ease-out-quint),
+      background-color 200ms var(--ease-out-quint);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .post-card:hover {
+      border-color: color-mix(in oklab, var(--raptr-text) 30%, transparent);
+      background: color-mix(in oklab, var(--raptr-raised) 70%, var(--raptr-sunken));
+    }
+    .post-card:hover :global(.link-quiet) {
+      text-decoration-color: var(--raptr-accent);
+    }
+    .post-card:hover :global(.link-quiet svg) {
+      transform: translateX(3px);
+    }
+  }
+</style>

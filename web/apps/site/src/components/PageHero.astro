@@ -1,0 +1,29 @@
+---
+// The top of every page but the home page: an optional small tag, the title, a lede and
+// the page's own actions (the default slot), centred under a red glow that runs up
+// behind the header. Pass `align="left"` for long-form pages (legal, posts).
+interface Props {
+  title: string;
+  lede?: string;
+  tag?: string;
+  align?: "center" | "left";
+}
+const { title, lede, tag, align = "center" } = Astro.props;
+const center = align === "center";
+---
+
+<section class="relative -mt-16 overflow-hidden pt-16" aria-labelledby="page-title">
+  <div class="glow-top pointer-events-none absolute inset-x-0 top-0 h-[34rem]" aria-hidden="true"></div>
+  <div class:list={["wrap relative pt-16 pb-12 sm:pt-24 sm:pb-16", center && "text-center"]}>
+    {tag && <p class:list={["enter tag mb-6", center && "mx-auto"]}>{tag}</p>}
+    <h1 id="page-title" class:list={["h-page enter max-w-4xl", center && "mx-auto"]} style="--d: 60ms">{title}</h1>
+    {lede && <p class:list={["lede enter mt-5", center && "mx-auto"]} style="--d: 120ms">{lede}</p>}
+    {
+      Astro.slots.has("default") && (
+        <div class:list={["enter mt-9 flex flex-wrap gap-3", center && "justify-center"]} style="--d: 180ms">
+          <slot />
+        </div>
+      )
+    }
+  </div>
+</section>

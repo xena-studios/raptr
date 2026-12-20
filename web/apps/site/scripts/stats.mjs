@@ -1,5 +1,5 @@
-// What raptr.dev's counts say (src/worker.ts writes them): views by page and
-// campaign, where visitors came from, and downloads by file and campaign.
+// What raptr.dev's counts say (src/worker.ts writes them): views by page, where
+// visitors came from, and downloads by file.
 //
 //   CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=… pnpm --filter @raptr/site stats [days]
 //
@@ -13,7 +13,7 @@ if (!account || !token || !Number.isInteger(days) || days < 1 || days > 90) {
   process.exit(2);
 }
 
-// blob1 kind, blob2 page or file, blob3 campaign, blob4 referring domain, blob5 country.
+// blob1 kind, blob2 page or file, blob3 referring domain, blob4 country.
 // Analytics Engine samples at high volume: _sample_interval turns rows back into counts.
 async function query(sql) {
   const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/analytics_engine/sql`, {
@@ -33,18 +33,18 @@ const table = (title, rows, cols) => {
 };
 
 const [pages, from, downloads, countries] = await Promise.all([
-  query(`SELECT blob2 AS page, blob3 AS campaign, SUM(_sample_interval) AS n FROM raptr_site
-         WHERE blob1 = 'view' AND ${since} GROUP BY page, campaign ORDER BY n DESC LIMIT 30`),
-  query(`SELECT blob4 AS site, blob3 AS campaign, SUM(_sample_interval) AS n FROM raptr_site
-         WHERE blob1 = 'view' AND blob4 != '' AND ${since} GROUP BY site, campaign ORDER BY n DESC LIMIT 20`),
-  query(`SELECT blob2 AS file, blob3 AS campaign, SUM(_sample_interval) AS n FROM raptr_site
-         WHERE blob1 = 'download' AND ${since} GROUP BY file, campaign ORDER BY n DESC LIMIT 30`),
-  query(`SELECT blob5 AS country, SUM(_sample_interval) AS n FROM raptr_site
+  query(`SELECT blob2 AS page, SUM(_sample_interval) AS n FROM raptr_site
+         WHERE blob1 = 'view' AND ${since} GROUP BY page ORDER BY n DESC LIMIT 30`),
+  query(`SELECT blob3 AS site, SUM(_sample_interval) AS n FROM raptr_site
+         WHERE blob1 = 'view' AND blob3 != '' AND ${since} GROUP BY site ORDER BY n DESC LIMIT 20`),
+  query(`SELECT blob2 AS file, SUM(_sample_interval) AS n FROM raptr_site
+         WHERE blob1 = 'download' AND ${since} GROUP BY file ORDER BY n DESC LIMIT 30`),
+  query(`SELECT blob4 AS country, SUM(_sample_interval) AS n FROM raptr_site
          WHERE blob1 = 'view' AND ${since} GROUP BY country ORDER BY n DESC LIMIT 10`),
 ]);
 
 console.log(`raptr.dev, the last ${days} day${days === 1 ? "" : "s"}`);
-table("Views by page and campaign", pages, ["page", "campaign"]);
-table("Where visitors came from", from, ["site", "campaign"]);
-table("Downloads by file and campaign", downloads, ["file", "campaign"]);
+table("Views by page", pages, ["page"]);
+table("Where visitors came from", from, ["site"]);
+table("Downloads by file", downloads, ["file"]);
 table("Top countries", countries, ["country"]);

@@ -16,6 +16,8 @@ export default defineConfig({
   redirects: {
     "/docs/getting-started": "/docs/getting-started/install/",
     "/docs/running": "/docs/running/console/",
+    // The developer page's words are now the home page's.
+    "/for/developers": "/",
   },
   vite: {
     plugins: [tailwindcss()],
@@ -40,6 +42,7 @@ export default defineConfig({
       // The footer ends with the legal links and the Xena row, as on every other page.
       components: {
         SocialIcons: "./src/components/docs/SocialIcons.astro",
+        ThemeProvider: "./src/components/docs/ThemeProvider.astro",
         Footer: "./src/components/docs/Footer.astro",
       },
       head: [
@@ -58,8 +61,11 @@ export default defineConfig({
       expressiveCode: {
         themes: ["github-dark-default"],
         styleOverrides: {
-          borderRadius: "6px",
+          // The site's terminal: soft corners, a dark hairline, in both themes.
+          borderRadius: "12px",
+          borderColor: "#1f2127",
           codeBackground: "#0a0c11",
+          uiFontFamily: "var(--raptr-font-sans)",
           frames: {
             // Flat, like the rest of the site: tone and a hairline, no drop shadow.
             frameBoxShadowCssValue: "none",

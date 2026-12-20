@@ -1,5 +1,9 @@
 ---
+// A blog post: a back link, the title, the date and author, then the text at a reading
+// measure, and a quiet way on (more posts, or the download) at the end.
 import { getCollection, render } from "astro:content";
+import Arrow from "../../components/Arrow.astro";
+import PageHero from "../../components/PageHero.astro";
 import Base from "../../layouts/Base.astro";
 
 export async function getStaticPaths() {
@@ -14,16 +18,66 @@ const fmt = date.toLocaleDateString("en-GB", { day: "numeric", month: "long", ye
 ---
 
 <Base title={post.data.title} description={post.data.description} type="article">
-  <article class="wrap pt-14 pb-8 sm:pt-20">
-    <header class="max-w-[68ch]">
-      <a href="/blog/" class="kicker no-underline hover:text-text">Blog</a>
-      <h1 class="h-page enter mt-4">{post.data.title}</h1>
-      <p class="mt-4 font-mono text-xs tracking-wide text-text-muted uppercase">
-        <time datetime={date.toISOString().slice(0, 10)}>{fmt}</time> · {post.data.author}
-      </p>
-    </header>
-    <div class="prose mt-10">
-      <Content />
+  <article>
+    <PageHero title={post.data.title} lede={post.data.description} align="left" />
+    <div class="wrap -mt-4 pb-24">
+      <div class="mx-auto max-w-[68ch] lg:mx-0">
+        <p class="enter flex flex-wrap items-center gap-x-3 gap-y-2 border-y border-rule py-4 text-[0.9375rem] text-text-muted" style="--d: 200ms">
+          <a href="/blog/" class="back-link inline-flex items-center gap-1.5 font-semibold text-text no-underline">
+            <Arrow class="rotate-180 text-accent" /> Blog
+          </a>
+          <span aria-hidden="true">·</span>
+          <time datetime={date.toISOString().slice(0, 10)}>{fmt}</time>
+          {post.data.author && <><span aria-hidden="true">·</span><span>{post.data.author}</span></>}
+        </p>
+        <div class="prose post mt-10">
+          <Content />
+        </div>
+        <div class="card mt-16 flex flex-col gap-5 p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
+          <div>
+            <p class="h-card">Try Raptr</p>
+            <p class="mt-1 text-[0.9375rem] text-text-muted">Free and open source, for macOS, Windows and Linux.</p>
+          </div>
+          <div class="flex flex-wrap gap-3">
+            <a href="/blog/" class="btn">More posts</a>
+            <a href="/download/" class="btn btn-primary">Download Raptr</a>
+          </div>
+        </div>
+      </div>
     </div>
   </article>
 </Base>
+
+<style>
+  .back-link:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--raptr-accent);
+    text-underline-offset: 4px;
+  }
+  .post {
+    font-size: 1.0625rem;
+    line-height: 1.75;
+    color: color-mix(in oklab, var(--raptr-text) 88%, var(--raptr-text-muted));
+  }
+  .post :global(h2) {
+    margin-top: 2.25em;
+    font-size: 1.625rem;
+    letter-spacing: -0.02em;
+    color: var(--raptr-text);
+  }
+  .post :global(h3) {
+    color: var(--raptr-text);
+  }
+  .post :global(strong) {
+    color: var(--raptr-text);
+  }
+  .post :global(pre) {
+    border: 1px solid var(--raptr-terminal-rule);
+    border-radius: 0.625rem;
+    padding: 1.125rem 1.25rem;
+  }
+  .post :global(blockquote) {
+    border-left-width: 2px;
+    padding: 0.25rem 0 0.25rem 1.25rem;
+  }
+</style>
