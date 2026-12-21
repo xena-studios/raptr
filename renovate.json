@@ -1,62 +1,67 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Raptr's dependency updates. The two-week rule (CONTRIBUTING.md): a version opens a PR only once it's 14 days old. Security fixes come at once, labelled security-fix. Minor and patch updates are grouped per ecosystem, so each week is one PR to review and one CI run.",
+  "description": "Raptr's dependency updates: the studio's settings (xena-studios/.github, renovate-config.json: the two-week rule, security fixes at once, Monday updates, Actions monthly and pinned), with Raptr's own rules. Minor and patch updates are grouped per ecosystem, so each week is one PR to review and one CI run.",
   "extends": [
-    "config:recommended",
-    "helpers:pinGitHubActionDigests",
-    ":semanticCommitTypeAll(build)",
-    ":semanticCommitScope(deps)"
+    "local>xena-studios/.github:renovate-config"
   ],
-  "timezone": "Etc/UTC",
-  "schedule": ["before 6am on monday"],
-  "labels": ["dependencies"],
-  "enabledManagers": ["cargo", "npm", "github-actions", "dockerfile"],
-  "minimumReleaseAge": "14 days",
-  "internalChecksFilter": "strict",
-  "prConcurrentLimit": 8,
-  "osvVulnerabilityAlerts": true,
-  "vulnerabilityAlerts": {
-    "description": "A security fix doesn't wait: no age rule, no schedule, and the security-fix label tells CI's lock-age check to warn instead of fail.",
-    "enabled": true,
-    "labels": ["dependencies", "security-fix"],
-    "minimumReleaseAge": null,
-    "schedule": ["at any time"]
-  },
+  "enabledManagers": [
+    "cargo",
+    "npm",
+    "github-actions",
+    "dockerfile"
+  ],
   "packageRules": [
     {
       "description": "Rust: minor and patch updates together.",
-      "matchManagers": ["cargo"],
-      "matchFileNames": ["Cargo.toml", "crates/**"],
-      "matchUpdateTypes": ["minor", "patch"],
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchFileNames": [
+        "Cargo.toml",
+        "crates/**"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
       "groupName": "Rust crates"
     },
     {
       "description": "The fuzz targets' own lockfile, once a month.",
-      "matchManagers": ["cargo"],
-      "matchFileNames": ["fuzz/**"],
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchFileNames": [
+        "fuzz/**"
+      ],
       "groupName": "fuzz crates",
-      "schedule": ["before 6am on the first day of the month"]
+      "schedule": [
+        "before 6am on the first day of the month"
+      ]
     },
     {
       "description": "Web (app, Cloud, site): minor and patch updates together.",
-      "matchManagers": ["npm"],
-      "matchUpdateTypes": ["minor", "patch"],
+      "matchManagers": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
       "groupName": "web packages"
     },
     {
       "description": "astro check doesn't support TypeScript 7 yet; move together when it does.",
-      "matchPackageNames": ["typescript"],
+      "matchPackageNames": [
+        "typescript"
+      ],
       "allowedVersions": "<7"
     },
     {
-      "description": "GitHub Actions, once a month: they rarely matter and every update reruns CI.",
-      "matchManagers": ["github-actions"],
-      "groupName": "GitHub Actions",
-      "schedule": ["before 6am on the first day of the month"]
-    },
-    {
       "description": "The yolks' base images (yolks/*/Dockerfile).",
-      "matchManagers": ["dockerfile"],
+      "matchManagers": [
+        "dockerfile"
+      ],
       "groupName": "yolk base images"
     }
   ]
