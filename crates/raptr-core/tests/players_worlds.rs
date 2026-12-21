@@ -18,6 +18,12 @@ use common::*;
 
 /// A "Minecraft Java" server that is really the fake server.
 fn setup_minecraft() -> (tempfile::TempDir, Core, String) {
+    setup_minecraft_with("port")
+}
+
+/// [`setup_minecraft`], with its port variable of `kind` (`string`: nobody pings it, so who's
+/// on is only what its console says).
+fn setup_minecraft_with(kind: &str) -> (tempfile::TempDir, Core, String) {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::at(dir.path().to_path_buf());
     std::fs::create_dir_all(paths.eggs().join("mc")).unwrap();
@@ -38,7 +44,7 @@ native:
   variables:
   - key: PORT
     label: Port
-    type: port
+    type: {kind}
     default: '25565'
   backup:
     pause: [save-off, save-all flush]
@@ -171,6 +177,50 @@ fn running_servers_get_commands_and_their_replies_read() {
     let err = core.switch_world(&id, "other").unwrap_err().to_string();
     assert!(err.contains("Stop the server"), "{err}");
     assert!(core.delete_world(&id, "other").is_err());
+
+    core.stop(&id).unwrap();
+    wait_for(&core, ServerState::Offline, &mut console);
+}
+
+/// A kicked player is off the list as soon as the server says they left, not at the next
+/// ping 10 seconds later (QA: the Players tab kept them for a few seconds).
+#[test]
+fn a_kicked_player_leaves_the_list_at_once() {
+    let (_dir, core, id) = setup_minecraft_with("string");
+    let mut console = Vec::new();
+    core.start(&id).unwrap();
+    wait_for(&core, ServerState::Running, &mut console);
+    let online = |core: &Core| core.block_on(core.players(&id)).unwrap();
+
+    let events = core.events();
+    core.send_command(&id, "mc-join Steve").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while online(&core).online != ["Steve"] {
+        assert!(std::time::Instant::now() < deadline, "{:?}", online(&core));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(online(&core).online_count, 1);
+
+    assert_eq!(act(&core, &id, Action::Kick, "Steve", None), Outcome::Done);
+    // Gone the moment the kick is answered, and the screens were told.
+    let lists = online(&core);
+    assert!(lists.online.is_empty(), "{lists:?}");
+    assert_eq!(lists.online_count, 0);
+    let told = core.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            loop {
+                if let raptr_core::Event::Players {
+                    players: Some(p), ..
+                } = events.recv().await.unwrap()
+                    && p.online == 0
+                {
+                    return;
+                }
+            }
+        })
+        .await
+    });
+    assert!(told.is_ok(), "no players event said Steve left");
 
     core.stop(&id).unwrap();
     wait_for(&core, ServerState::Offline, &mut console);

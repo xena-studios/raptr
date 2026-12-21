@@ -76,6 +76,8 @@ interface FakeServer {
   port: number;
   runtime: "native" | "container";
   memory: number;
+  /** The Modrinth pack it was made from (modpack_create with a version). */
+  modpack?: Result<"server_status">["modpack"];
   lines: Line[];
   seq: number;
   files: Map<string, string>;
@@ -1153,6 +1155,7 @@ export class FakeEngine implements Transport {
     name: string,
     egg: string,
     plan: Result<"modpack_plan">,
+    pack: Result<"server_status">["modpack"] = null,
   ): Result<"modpack_create"> {
     if (!name.trim()) throw new RpcError(ErrorCode.InvalidParams, "give the server a name");
     let id =
@@ -1164,6 +1167,7 @@ export class FakeEngine implements Transport {
     const server = this.add(id, name.trim(), egg, "Minecraft: Java Edition", plan.minecraft, 25566);
     server.state = "installing";
     server.memory = plan.memory;
+    server.modpack = pack;
     const say = (text: string) => this.say(id, `[raptr] ${text}`, "raptr");
     say(`Installing ${plan.loader} ${plan.loader_version} for Minecraft ${plan.minecraft}…`);
     this.emit({ type: "servers_changed" });
@@ -1727,6 +1731,7 @@ export class FakeEngine implements Transport {
       version: this.version,
       protocol: 1,
       window: true,
+      guest: null,
       pid: 0,
       data_dir: "/fake",
       methods: Object.keys(this.handlers),
@@ -1739,6 +1744,12 @@ export class FakeEngine implements Transport {
       caller: OWNER_CALLER,
     }),
     show_window: () => ({ shown: true }),
+    handoff: () => {
+      throw new RpcError(
+        ErrorCode.Failed,
+        "this Raptr isn't a guest engine: it doesn't hand its servers over",
+      );
+    },
     list_servers: () => [...this.servers.values()].map((s) => this.summary(s)),
     server_status: ({ id }) => {
       const s = this.server(id);
@@ -1771,6 +1782,7 @@ export class FakeEngine implements Transport {
         game_worlds: s.egg === "standalone/terraria",
         java_needed: null,
         diagnosis: s.diagnosis,
+        modpack: s.modpack ?? null,
       };
     },
     eggs_search: ({ query, category, limit }) => {
@@ -1870,8 +1882,18 @@ export class FakeEngine implements Transport {
     },
     modpack_plan: ({ version, path }) => this.modpackPlan(version, path).plan,
     modpack_create: ({ name, version, path, memory }) => {
-      const { plan, egg } = this.modpackPlan(version, path);
-      return this.makeModpackServer(name, egg, { ...plan, memory: memory ?? plan.memory });
+      const { plan, egg, project } = this.modpackPlan(version, path);
+      // Only a pack from Modrinth is in server_status, as the engine does.
+      const pack =
+        version && project
+          ? {
+              project_id: project,
+              version_id: version,
+              title: plan.title,
+              version_number: plan.version_number,
+            }
+          : null;
+      return this.makeModpackServer(name, egg, { ...plan, memory: memory ?? plan.memory }, pack);
     },
     egg_import: () => ({ egg: "egg-imported", name: "Imported egg", notes: [] }),
     egg_export: ({ egg }) => ({ name: egg, format: "PTDL_v2", json: "{}" }),

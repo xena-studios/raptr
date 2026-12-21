@@ -48,6 +48,27 @@ fn main() {
                 &other[3..]
             )
             .unwrap(),
+            // A player joins; kicking one says what Minecraft says, the leave first.
+            other if other.starts_with("mc-join ") => writeln!(
+                out,
+                "[12:00:00] [Server thread/INFO]: {} joined the game",
+                &other[8..]
+            )
+            .unwrap(),
+            other if other.starts_with("kick ") => {
+                let name = other[5..].split(' ').next().unwrap_or_default();
+                writeln!(
+                    out,
+                    "[12:00:00] [Server thread/INFO]: {name} lost connection: Kicked by an operator"
+                )
+                .unwrap();
+                writeln!(out, "[12:00:00] [Server thread/INFO]: {name} left the game").unwrap();
+                writeln!(
+                    out,
+                    "[12:00:00] [Server thread/INFO]: Kicked {name}: Kicked by an operator"
+                )
+                .unwrap();
+            }
             "hang" => loop {
                 std::thread::sleep(std::time::Duration::from_secs(60));
             },

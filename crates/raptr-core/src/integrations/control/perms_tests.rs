@@ -553,6 +553,7 @@ fn listing_and_settings_are_scoped() {
         events: broadcast::channel(4).0,
         token: None,
         on_show: None,
+        guest: None,
         uploads: Default::default(),
         link: crate::integrations::link::Link::new(&core, Remote(std::sync::Weak::new())),
     };
@@ -961,6 +962,7 @@ fn engine(configs: &[Value]) -> (tempfile::TempDir, Core, Ctx) {
         events: broadcast::channel(4).0,
         token: None,
         on_show: None,
+        guest: None,
         uploads: Default::default(),
         link: crate::integrations::link::Link::new(&core, Remote(std::sync::Weak::new())),
     };

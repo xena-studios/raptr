@@ -18,6 +18,7 @@
           "version",
           "protocol",
           "window",
+          "guest",
           "pid",
           "data_dir",
           "methods",
@@ -43,6 +44,13 @@
           "window": {
             "description": "The desktop app answers (it has a window); `raptr serve` doesn't.",
             "type": "boolean"
+          },
+          "guest": {
+            "description": "The app that started this engine for itself (`raptr serve --guest marble`), when\none did. A guest engine hands its servers over (`handoff`) when the Raptr app opens.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "pid": {
             "type": "integer",
@@ -243,6 +251,33 @@
         "type": "object"
       }
     },
+    "handoff": {
+      "description": "A guest engine (hello's guest) stops its servers, notes them to start again, and exits, so the Raptr app can own the data folder. Other engines refuse.",
+      "readOnly": false,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": true,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "resume"
+        ],
+        "properties": {
+          "resume": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "description": "What `handoff` did: the servers it stopped, which the next owner starts again.",
+        "type": "object"
+      }
+    },
     "list_servers": {
       "description": "List the game servers in Raptr: id, game, version, state (running, stopped, starting, crashed, installing…), port and players.",
       "readOnly": true,
@@ -426,7 +461,8 @@
           "game_worlds",
           "features",
           "java_needed",
-          "diagnosis"
+          "diagnosis",
+          "modpack"
         ],
         "properties": {
           "id": {
@@ -955,6 +991,36 @@
               "fix",
               "fix_label",
               "details"
+            ]
+          },
+          "modpack": {
+            "description": "The Modrinth modpack it was made from (modpack_create), so a client can install\nthe same pack. Null for other servers and for packs made from a file.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "project_id": {
+                "description": "Its Modrinth project.",
+                "type": "string"
+              },
+              "version_id": {
+                "description": "The pack version installed, on Modrinth.",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "version_number": {
+                "description": "The pack version's number, like \"1.4.2\".",
+                "type": "string"
+              }
+            },
+            "required": [
+              "project_id",
+              "version_id",
+              "title",
+              "version_number"
             ]
           }
         },

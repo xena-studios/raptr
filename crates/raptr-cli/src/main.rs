@@ -25,6 +25,8 @@ Usage:
   raptr serve                     Run the engine without a window: owns your servers (control
                                   socket, schedules, sharing) until Ctrl-C. Refuses if the app
                                   or another `raptr serve` already runs.
+  raptr serve --guest <app>       The same, started by another app (Marble) for itself: when the
+                                  Raptr app opens, this engine hands its servers over to it.
   raptr mcp [--machine <id>] [--tools core,<group>,… | all]
                                   The MCP server for AI tools: Claude Code, Codex, … (stdio).
                                   It offers the core tools; --tools adds groups: games,
@@ -210,7 +212,7 @@ fn main() -> Result<()> {
     }
 
     match command.as_str() {
-        "serve" => return serve(paths),
+        "serve" => return serve(paths, &args[1..]),
         "mcp" => std::process::exit(mcp::run(paths)),
         "proxy" => std::process::exit(commands::proxy::proxy(&paths, &args[1..])),
         "update" => return commands::update::update(&paths, &args[1..]),

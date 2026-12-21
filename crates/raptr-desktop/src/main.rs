@@ -1,7 +1,8 @@
 //! Raptr's desktop app: the Tauri shell around the engine.
 //!
 //! The engine runs in this process and owns the data folder (it serves the control socket
-//! for `raptr` and AI tools, too). The React app in the window reaches it only through
+//! for `raptr` and AI tools, too); when another engine owns it and stays, the app is its
+//! client instead ([`owner`]). The React app in the window reaches it only through
 //! the protocol: the `rpc` and `subscribe` commands in [`engine`]. The window is made on
 //! demand and destroyed on close; the tray keeps Raptr (and its servers) running.
 
@@ -14,6 +15,7 @@ mod machine_cmds;
 #[cfg(target_os = "macos")]
 mod menu;
 mod notify;
+mod owner;
 mod remote;
 mod ssh_config;
 mod tray;
@@ -24,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use raptr_core::Core;
-use raptr_core::integrations::control::{Client, Hook, Server, StartError};
+use raptr_core::integrations::control::Client;
 use raptr_core::storage::paths::Paths;
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons, MessageDialogKind};
@@ -68,7 +70,6 @@ fn main() {
         }
         return;
     }
-
     let cloud = std::sync::Arc::new(cloud::Cloud::new(paths.clone()));
     let remotes = remote::Remotes::new(paths.clone(), cloud.clone());
     // A folder from a newer Raptr, a storage drive that isn't connected, a folder that
@@ -129,9 +130,10 @@ fn main() {
             handle
                 .state::<std::sync::Arc<cloud::Cloud>>()
                 .set_app(handle.clone());
-            start_engine(&handle);
+            // Owns the data folder (taking it over from a guest engine, decision 0012),
+            // or is a client of the engine that does; the window opens meanwhile.
+            owner::start(&handle);
             tray::install(&handle);
-            notify::watch(handle.clone());
             // Keep the login item pointing at this copy of the app (it may have moved, or
             // been registered by an older version). Not from development builds.
             if !cfg!(debug_assertions) && handle.state::<Engine>().core.settings().open_at_login {
@@ -257,25 +259,6 @@ fn finish_uninstall(paths: &Paths) {
     uninstall::finish_pending();
 }
 
-/// What to say when `raptr serve` (often the service install.sh sets up) already owns the
-/// data folder: exactly how to stop it.
-#[cfg(target_os = "macos")]
-const ALREADY_RUNNING: &str = "Raptr's engine is already running without a window (`raptr serve`, \
-     usually the service the install script set up), and it owns your servers.\n\n\
-     To stop it, run this in Terminal, then open Raptr again:\n\
-     launchctl bootout gui/$(id -u)/dev.raptr.serve\n\n\
-     To keep it from starting when you log in: \
-     rm ~/Library/LaunchAgents/dev.raptr.serve.plist";
-#[cfg(target_os = "linux")]
-const ALREADY_RUNNING: &str = "Raptr's engine is already running without a window (`raptr serve`, \
-     usually the service the install script set up), and it owns your servers.\n\n\
-     To stop it, run this in a terminal, then open Raptr again:\n\
-     systemctl --user stop raptr\n\n\
-     To keep it from starting with your computer: systemctl --user disable raptr";
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-const ALREADY_RUNNING: &str = "Raptr's engine is already running without a window (`raptr serve`), \
-     and it owns your servers. Stop it (Ctrl-C in its window), then open Raptr again.";
-
 /// Writes out what's waiting for the log file. Call it last before the process ends:
 /// lines logged after it are dropped.
 pub fn flush_log() {
@@ -303,45 +286,6 @@ fn fatal(context: tauri::Context, message: String) -> ! {
     }
     flush_log();
     std::process::exit(1)
-}
-
-/// Wins the data folder's control endpoint, which makes this process the owner of its
-/// servers. When `raptr serve` already owns it, explain and leave.
-fn start_engine(app: &AppHandle) {
-    let engine = app.state::<Engine>();
-    let show_app = app.clone();
-    let on_show: Hook = std::sync::Arc::new(move || {
-        let app = show_app.clone();
-        let _ = show_app.run_on_main_thread(move || window::show_main(&app));
-    });
-    match Server::start(&engine.core, Some(on_show)) {
-        Ok(server) => {
-            let _ = engine.server.set(server);
-            engine.core.start_autostart_servers();
-        }
-        Err(StartError::AlreadyRunning) => {
-            let app = app.clone();
-            app.dialog()
-                .message(ALREADY_RUNNING)
-                .title("Raptr is already running")
-                .kind(MessageDialogKind::Warning)
-                .show(move |_| {
-                    mark_quitting();
-                    app.exit(1);
-                });
-        }
-        Err(e) => {
-            tracing::error!("{e}");
-            let app = app.clone();
-            app.dialog()
-                .message(format!("Raptr couldn't start its engine: {e}"))
-                .kind(MessageDialogKind::Error)
-                .show(move |_| {
-                    mark_quitting();
-                    app.exit(1);
-                });
-        }
-    }
 }
 
 /// Closing the window leaves Raptr in the tray (Settings → "Running in the background"),
@@ -467,21 +411,12 @@ fn logging(paths: &Paths) -> Option<tracing_appender::non_blocking::WorkerGuard>
 
 #[cfg(test)]
 mod tests {
-    use super::{ALREADY_RUNNING, keeps_running};
+    use super::keeps_running;
 
     #[test]
     fn closing_quits_without_a_tray() {
         assert!(keeps_running(true, true));
         assert!(!keeps_running(true, false));
         assert!(!keeps_running(false, true));
-    }
-
-    #[test]
-    fn already_running_says_how_to_stop_the_service() {
-        #[cfg(target_os = "macos")]
-        assert!(ALREADY_RUNNING.contains("launchctl bootout gui/$(id -u)/dev.raptr.serve"));
-        #[cfg(target_os = "linux")]
-        assert!(ALREADY_RUNNING.contains("systemctl --user stop raptr"));
-        assert!(ALREADY_RUNNING.contains("open Raptr again"));
     }
 }

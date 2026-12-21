@@ -598,7 +598,7 @@ async fn serve(
 
 /// One filter wanting everything the given ones want (`None` for none), as the TS
 /// LineTransport does.
-fn union<'a>(filters: impl Iterator<Item = &'a Subscribe>) -> Option<Value> {
+pub(crate) fn union<'a>(filters: impl Iterator<Item = &'a Subscribe>) -> Option<Value> {
     let filters: Vec<&Subscribe> = filters.collect();
     if filters.is_empty() {
         return None;
@@ -623,7 +623,7 @@ fn union<'a>(filters: impl Iterator<Item = &'a Subscribe>) -> Option<Value> {
 
 /// Whether an event (as JSON, so a newer engine's events pass too) is one `filter`
 /// wants, as `Subscribe::wants` decides.
-fn wants(filter: &Subscribe, event: &Value) -> bool {
+pub(crate) fn wants(filter: &Subscribe, event: &Value) -> bool {
     let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
     let ok = match kind {
         "console" => filter.console,

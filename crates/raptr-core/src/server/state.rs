@@ -603,6 +603,63 @@ impl Inner {
         self.set_players(id, Some(players));
     }
 
+    /// A Minecraft server said someone joined or left (a kick, a ban, a lost connection
+    /// included): who's on changes now, not at the next ping, which can be 10 seconds
+    /// away. The ping still has the last word.
+    pub(crate) fn minecraft_presence(
+        &self,
+        id: &str,
+        presence: &crate::minecraft::players::Presence,
+    ) {
+        use crate::minecraft::players::Presence;
+        let mut players = lock(&self.servers).get(id).and_then(|e| e.players.clone());
+        let changed = match (presence, players.as_mut()) {
+            (Presence::Left(name), Some(p)) => {
+                let before = p.names.len();
+                p.names.retain(|n| n != name);
+                // On the list, or not in the ping's sample (it shares at most 12 names).
+                if p.names.len() < before || p.online as usize > before {
+                    p.online = p.online.saturating_sub(1);
+                    true
+                } else {
+                    false
+                }
+            }
+            (Presence::Left(_), None) => false,
+            (Presence::Joined(name), Some(p)) => {
+                // A sample that leaves people out may be missing them already: the ping
+                // counts them.
+                if p.names.contains(name) || p.online as usize > p.names.len() {
+                    false
+                } else {
+                    p.names.push(name.clone());
+                    p.online = p.online.saturating_add(1);
+                    true
+                }
+            }
+            (Presence::Joined(name), None) => {
+                players = Some(crate::model::Players {
+                    online: 1,
+                    max: self.properties_max_players(id),
+                    names: vec![name.clone()],
+                });
+                true
+            }
+        };
+        if changed {
+            self.set_players(id, players);
+        }
+    }
+
+    /// `max-players` from the server's `server.properties`; 0 when it isn't there.
+    fn properties_max_players(&self, id: &str) -> u32 {
+        self.server_text(id, "server.properties")
+            .ok()
+            .and_then(|text| crate::minecraft::worlds::property(&text, "max-players"))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    }
+
     /// The most players a console-counted game takes: its `max` variable, or one with
     /// a usual name (`MAX_PLAYERS`, `PLAYERS`, `MAX_SLOTS`); 0 when there's none.
     pub(crate) fn console_players_max(&self, id: &str) -> u32 {

@@ -164,6 +164,9 @@ pub struct Hello {
     pub protocol: u32,
     /// The desktop app answers (it has a window); `raptr serve` doesn't.
     pub window: bool,
+    /// The app that started this engine for itself (`raptr serve --guest marble`), when
+    /// one did. A guest engine hands its servers over (`handoff`) when the Raptr app opens.
+    pub guest: Option<String>,
     pub pid: u32,
     pub data_dir: String,
     pub methods: Vec<String>,
@@ -249,6 +252,12 @@ impl CallerInfo {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Shown {
     pub shown: bool,
+}
+
+/// What `handoff` did: the servers it stopped, which the next owner starts again.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct HandedOff {
+    pub resume: Vec<String>,
 }
 
 // Servers ----------------------------------------------------------------------------
@@ -344,6 +353,9 @@ pub struct ServerDetails {
     /// The Java version it needs, when it's missing.
     pub java_needed: Option<u32>,
     pub diagnosis: Option<DiagnosisView>,
+    /// The Modrinth modpack it was made from (modpack_create), so a client can install
+    /// the same pack. Null for other servers and for packs made from a file.
+    pub modpack: Option<super::ServerModpack>,
 }
 
 /// A config file a server's egg names.

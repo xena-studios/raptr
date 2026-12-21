@@ -307,7 +307,7 @@ pub(crate) async fn ensure_java(inner: &Arc<Inner>, id: &str, major: u32) -> Res
     if let Some(java) = java::installed(&inner.paths, major) {
         return Ok(java);
     }
-    inner.say(id, format!("Downloading Java {major} (Eclipse Temurin)…"));
+    inner.say(id, format!("Downloading Java {major}…"));
     let mut gate = ProgressGate::new();
     let label = format!("Java {major}");
     java::ensure(&inner.http, &inner.paths, major, |p| {

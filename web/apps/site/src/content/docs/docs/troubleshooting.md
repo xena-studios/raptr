@@ -18,8 +18,9 @@ network and your router.
 
 ## Java
 
-You don't need to install Java. Raptr downloads the right version (Eclipse Temurin) for
-each Minecraft server the first time it starts, and keeps it for next time.
+You don't need to install Java. Raptr downloads the right version (Eclipse Temurin, or Azul Zulu where
+Temurin has no build for your computer, like Java 8 on Apple Silicon) for each
+Minecraft server the first time it starts, and keeps it for next time.
 
 If a server says it needs a different Java (for example after you changed its version,
 or added a mod built for a newer one), Raptr offers **Use Java N**. You can also pick

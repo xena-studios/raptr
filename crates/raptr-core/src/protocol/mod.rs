@@ -274,6 +274,13 @@ pub static METHODS: &[Method] = &[
     method::<NoParams, Shown>("show_window", "Bring the Raptr window forward.").not_a_tool()
     .needs(Permission::Admin)
     .local_only(),
+    method::<NoParams, HandedOff>(
+        "handoff",
+        "A guest engine (hello's guest) stops its servers, notes them to start again, and exits, so the Raptr app can own the data folder. Other engines refuse.",
+    )
+    .not_a_tool()
+    .needs(Permission::Admin)
+    .local_only(),
     method::<NoParams, Vec<ServerSummary>>(
         "list_servers",
         "List the game servers in Raptr: id, game, version, state (running, stopped, starting, crashed, installing…), port and players.",

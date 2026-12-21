@@ -193,6 +193,41 @@ fn an_empty_server_stops_after_its_limit_and_says_why() {
     );
 }
 
+/// A Minecraft join or leave line changes who's on at once; the ping's sample (12 names
+/// at most) isn't taken for everyone.
+#[test]
+fn joins_and_leaves_change_who_is_on() {
+    use crate::minecraft::players::Presence;
+    let (_dir, core) = core_with_server();
+    let on = |core: &Core| core.inner.server_players("s");
+    let players = |online, names: &[&str]| Players {
+        online,
+        max: 20,
+        names: names.iter().map(|n| n.to_string()).collect(),
+    };
+    // Nothing pinged yet: a join starts the list.
+    core.inner
+        .minecraft_presence("s", &Presence::Joined("Steve".into()));
+    assert_eq!(on(&core).map(|p| p.names), Some(vec!["Steve".to_string()]));
+    core.inner
+        .set_players("s", Some(players(2, &["Steve", "Alex"])));
+    core.inner
+        .minecraft_presence("s", &Presence::Left("Steve".into()));
+    assert_eq!(on(&core), Some(players(1, &["Alex"])));
+    // Someone the list doesn't have, when it's complete: nothing to take away.
+    core.inner
+        .minecraft_presence("s", &Presence::Left("Herobrine".into()));
+    assert_eq!(on(&core), Some(players(1, &["Alex"])));
+    // A sample: whoever leaves was counted, and whoever joins may already be.
+    core.inner.set_players("s", Some(players(30, &["Alex"])));
+    core.inner
+        .minecraft_presence("s", &Presence::Left("Notch".into()));
+    assert_eq!(on(&core), Some(players(29, &["Alex"])));
+    core.inner
+        .minecraft_presence("s", &Presence::Joined("Jeb".into()));
+    assert_eq!(on(&core), Some(players(29, &["Alex"])));
+}
+
 #[test]
 fn the_countdown_is_off_unless_set_and_running() {
     let (_dir, core) = core_with_server();

@@ -4,7 +4,9 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use raptr_core::integrations::control::{Client, ControlError, Server, StartError};
+use raptr_core::integrations::control::{
+    Claim, Client, ControlError, Guest, HANDOFFS, Server, StartError, claim, claim_with,
+};
 use raptr_core::storage::paths::Paths;
 use serde_json::{Value, json};
 
@@ -798,4 +800,211 @@ fn ai_tools_ask_before_what_hands_out_control() {
         .call("send_command", json!({ "id": id, "command": "say hi" }))
         .unwrap_err();
     assert!(!asks(err));
+}
+
+/// A guest engine (another app's `raptr serve --guest marble`) hands its servers over when
+/// the Raptr app opens: they stop and save, are noted, the guest lets go of the folder,
+/// and the next owner starts them again.
+#[test]
+fn a_guest_engine_hands_its_servers_over() {
+    let (dir, core, id) = setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let (told, handed) = std::sync::mpsc::channel();
+    let guest = Server::start_guest(
+        &core,
+        Guest {
+            name: "marble".into(),
+            on_handoff: std::sync::Arc::new(move || {
+                let _ = told.send(());
+            }),
+        },
+    )
+    .unwrap();
+    let mut client = Client::connect(&paths).unwrap();
+    assert_eq!(client.hello["guest"], "marble");
+    assert_eq!(client.hello["window"], false);
+    client.call("start", json!({ "id": id })).unwrap();
+    wait_state(&mut client, &id, "running");
+    drop(client);
+
+    // The guest lets go once told (`raptr serve` exits; here the test drops it).
+    let release = std::thread::spawn(move || {
+        handed.recv_timeout(Duration::from_secs(60)).unwrap();
+        drop(guest);
+    });
+    let resume = Client::take_over_from_guest(&paths).unwrap().unwrap();
+    release.join().unwrap();
+    assert_eq!(resume, vec![id.clone()]);
+    assert!(
+        !core.server(&id).unwrap().state.can_stop(),
+        "it stopped to save"
+    );
+    assert!(matches!(
+        Client::connect(&paths),
+        Err(ControlError::NotRunning(_))
+    ));
+
+    // The app owns the folder now, and starts what the guest ran.
+    let app = raptr_core::Core::new(paths.clone()).unwrap();
+    let _server = Server::start(&app, None).unwrap();
+    app.start_autostart_servers();
+    let mut client = Client::connect(&paths).unwrap();
+    assert!(client.hello["guest"].is_null());
+    wait_state(&mut client, &id, "running");
+    app.shutdown(Duration::from_secs(20));
+}
+
+/// Only a guest steps aside: an engine the person runs (`raptr serve`, the app) refuses,
+/// and taking over finds nothing to take.
+#[test]
+fn other_engines_never_hand_over() {
+    let (dir, core) = setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _server = Server::start(&core, None).unwrap();
+    let mut client = Client::connect(&paths).unwrap();
+    assert!(client.hello["guest"].is_null());
+    match client.call("handoff", json!({})) {
+        Err(ControlError::Remote { message, .. }) => {
+            assert!(message.contains("isn't a guest"), "{message}")
+        }
+        other => panic!("handoff should be refused: {other:?}"),
+    }
+    assert_eq!(Client::take_over_from_guest(&paths).unwrap(), None);
+    // Still serving.
+    assert!(Client::connect(&paths).is_ok());
+}
+
+/// A guest engine on `paths`, as Marble starts it (`raptr serve --guest marble`): it lets go
+/// of the folder when it hands over, as `raptr serve` exits then.
+fn start_guest(paths: &Paths) -> raptr_core::Core {
+    let core = raptr_core::Core::new(paths.clone()).unwrap();
+    let slot: std::sync::Arc<std::sync::Mutex<Option<Server>>> = Default::default();
+    let release = slot.clone();
+    let server = Server::start_guest(
+        &core,
+        Guest {
+            name: "marble".into(),
+            on_handoff: std::sync::Arc::new(move || {
+                let release = release.clone();
+                std::thread::spawn(move || drop(release.lock().unwrap().take()));
+            }),
+        },
+    )
+    .unwrap();
+    *slot.lock().unwrap() = Some(server);
+    core
+}
+
+/// The race packaged QA found: the app took the folder over from Marble's guest, and Marble
+/// started its guest again before the app owned it. The app asks that one to hand over
+/// too, and owns the folder (it used to stay on "Raptr is still starting").
+#[test]
+fn a_guest_started_again_during_a_take_over_hands_over_too() {
+    let (dir, _core) = setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let mut guests = vec![start_guest(&paths)];
+    let app = raptr_core::Core::new(paths.clone()).unwrap();
+    let claimed = claim_with(&app, None, |paths| {
+        let taken = Client::take_over_from_guest(paths);
+        // Marble saw its engine go and nobody else answer yet: it starts one again.
+        if guests.len() == 1 {
+            guests.push(start_guest(paths));
+        }
+        taken
+    })
+    .unwrap();
+    assert_eq!(guests.len(), 2);
+    let Claim::Owner(_server) = claimed else {
+        panic!("the app should own the folder: {claimed:?}");
+    };
+    let client = Client::connect(&paths).unwrap();
+    assert!(client.hello["guest"].is_null(), "{}", client.hello);
+}
+
+/// A guest its app keeps starting again isn't taken over forever: after [`HANDOFFS`] the
+/// app is its client, and works through it.
+#[test]
+fn a_guest_that_keeps_coming_back_gets_the_app_as_a_client() {
+    let (dir, _core) = setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let mut guests = vec![start_guest(&paths)];
+    let app = raptr_core::Core::new(paths.clone()).unwrap();
+    let mut asked = 0;
+    let claimed = claim_with(&app, None, |paths| {
+        asked += 1;
+        let taken = Client::take_over_from_guest(paths);
+        guests.push(start_guest(paths));
+        taken
+    })
+    .unwrap();
+    assert_eq!(asked, HANDOFFS);
+    match claimed {
+        Claim::Client(hello) => assert_eq!(hello["guest"], "marble"),
+        other => panic!("the app should be a client: {other:?}"),
+    }
+    let mut client = Client::connect(&paths).unwrap();
+    assert_eq!(client.list_servers().unwrap(), json!([]));
+}
+
+/// An engine the person runs (`raptr serve`) isn't asked to hand over: the app is its
+/// client, where it used to say "already running" and quit.
+#[test]
+fn the_app_is_a_client_of_an_engine_the_person_runs() {
+    let (dir, core) = setup_empty();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let _serve = Server::start(&core, None).unwrap();
+    let app = raptr_core::Core::new(paths.clone()).unwrap();
+    match claim(&app, None).unwrap() {
+        Claim::Client(hello) => {
+            assert!(hello["guest"].is_null());
+            assert_eq!(hello["window"], false);
+        }
+        other => panic!("the app should be a client: {other:?}"),
+    }
+}
+
+/// The Modrinth pack a server was made from is in its status, for apps that hand the same
+/// pack to players (Marble's invite links). A pack from a file has no Modrinth version, so
+/// it isn't there.
+#[test]
+fn a_servers_modrinth_pack_is_in_its_status() {
+    let (dir, core, id) = setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let pack = raptr_core::minecraft::modpack::ModpackRef {
+        project_id: "P7dR8mSH".into(),
+        version_id: "aBcD1234".into(),
+        title: "Friends Pack".into(),
+        version_number: "1.4.2".into(),
+        file: None,
+    };
+    let mut config = core.server(&id).unwrap().config;
+    config.modpack = Some(pack.clone());
+    raptr_core::storage::store::save(&paths, &config).unwrap();
+    drop(core);
+
+    let core = raptr_core::Core::new(paths.clone()).unwrap();
+    let _server = Server::start(&core, None).unwrap();
+    let mut client = Client::connect(&paths).unwrap();
+    assert_eq!(
+        client.server_status(&id).unwrap()["modpack"],
+        json!({
+            "project_id": "P7dR8mSH",
+            "version_id": "aBcD1234",
+            "title": "Friends Pack",
+            "version_number": "1.4.2",
+        })
+    );
+
+    let mut config = core.server(&id).unwrap().config;
+    config.modpack = Some(raptr_core::minecraft::modpack::ModpackRef {
+        file: Some("file-abc.mrpack".into()),
+        ..pack
+    });
+    raptr_core::storage::store::save(&paths, &config).unwrap();
+    drop(_server);
+    drop(core);
+    let core = raptr_core::Core::new(paths.clone()).unwrap();
+    let _server = Server::start(&core, None).unwrap();
+    let mut client = Client::connect(&paths).unwrap();
+    assert!(client.server_status(&id).unwrap()["modpack"].is_null());
 }
