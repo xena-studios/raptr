@@ -192,7 +192,9 @@ any crash as an artifact. `fuzz/Cargo.lock` is committed, like the root one.
 Add one only when it's truly needed, pinned to an exact version that was published
 **at least 14 days ago** (check crates.io or npm). The rule is enforced three ways:
 pnpm refuses younger versions (`minimumReleaseAge` in `web/pnpm-workspace.yaml`),
-Renovate waits 14 days (`minimumReleaseAge` in `renovate.json`), and
+Renovate waits 14 days (`minimumReleaseAge` in the studio's Renovate settings,
+[`xena-studios/.github`](https://github.com/xena-studios/.github/blob/main/renovate-config.json),
+which `renovate.json` extends), and
 `scripts/check-lock-age.mjs` fails a pull request whose `Cargo.lock` or `pnpm-lock.yaml`
 adds a younger version. A security fix that can't wait gets the `security-fix` label
 (Renovate adds it to its security PRs), which turns that failure into a warning.
