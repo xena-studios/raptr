@@ -353,6 +353,9 @@ pub struct ServerDetails {
     /// The Java version it needs, when it's missing.
     pub java_needed: Option<u32>,
     pub diagnosis: Option<DiagnosisView>,
+    /// The Modrinth modpack it was made from (modpack_create), so a client can install
+    /// the same pack. Null for other servers and for packs made from a file.
+    pub modpack: Option<super::ServerModpack>,
 }
 
 /// A config file a server's egg names.

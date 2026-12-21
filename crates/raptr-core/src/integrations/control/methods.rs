@@ -1108,6 +1108,17 @@ pub fn details(core: &Core, s: &ServerInfo) -> p::ServerDetails {
         features: recipe.as_ref().map(features).unwrap_or_default(),
         java_needed: s.java_hint,
         diagnosis: s.diagnosis.as_deref().map(diagnosis_view),
+        modpack: s
+            .config
+            .modpack
+            .as_ref()
+            .filter(|m| m.file.is_none())
+            .map(|m| p::ServerModpack {
+                project_id: m.project_id.clone(),
+                version_id: m.version_id.clone(),
+                title: m.title.clone(),
+                version_number: m.version_number.clone(),
+            }),
     }
 }
 

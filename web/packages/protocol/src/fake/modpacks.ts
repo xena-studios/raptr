@@ -110,8 +110,8 @@ export function packVersions(project: string): Version[] | null {
     .sort((a, b) => (b.date_published > a.date_published ? 1 : -1));
 }
 
-/** A version's plan, and the egg its server runs. */
-export function packPlan(versionId: string): { plan: Plan; egg: string } | null {
+/** A version's plan, the egg its server runs, and the pack's Modrinth project. */
+export function packPlan(versionId: string): { plan: Plan; egg: string; project?: string } | null {
   for (const pack of FAKE_PACKS) {
     const v = pack.versions.find((v) => v.id === versionId);
     if (!v) continue;
@@ -128,13 +128,14 @@ export function packPlan(versionId: string): { plan: Plan; egg: string } | null 
         client_only: v.client,
       },
       egg: `minecraft/${loader.toLowerCase()}`,
+      project: pack.project_id,
     };
   }
   return null;
 }
 
 /** A .mrpack file's plan: named after the file. */
-export function filePlan(path: string): { plan: Plan; egg: string } {
+export function filePlan(path: string): { plan: Plan; egg: string; project?: string } {
   const name = path.split(/[\\/]/).at(-1) ?? "pack.mrpack";
   if (!/\.mrpack$/i.test(name))
     throw new Error("That isn't a Modrinth modpack (.mrpack): Raptr couldn't open it.");

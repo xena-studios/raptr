@@ -477,6 +477,25 @@ export interface ServerStatusResult {
      */
     details: string[];
   } | null;
+  /**
+   * The Modrinth modpack it was made from (modpack_create), so a client can install
+   * the same pack. Null for other servers and for packs made from a file.
+   */
+  modpack: {
+    /**
+     * Its Modrinth project.
+     */
+    project_id: string;
+    /**
+     * The pack version installed, on Modrinth.
+     */
+    version_id: string;
+    title: string;
+    /**
+     * The pack version's number, like "1.4.2".
+     */
+    version_number: string;
+  } | null;
 }
 
 /** Search every kind of server Raptr can make: the egg library (games and apps, e.g. "paper", "valheim", "redis", "teamspeak", "minecraft proxy") and eggs the user imported. Each entry has its egg id, category, how it runs here ("runs": native on this computer and/or container), whether this computer's CPU can run it, its EULA and its settings (variables), plus matching presets (ready-made Minecraft setups such as "Survival with friends"). Pass an entry's egg to create_server, or a preset's id as "preset". */

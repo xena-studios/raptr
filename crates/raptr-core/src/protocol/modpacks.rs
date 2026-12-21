@@ -98,6 +98,19 @@ pub struct ModpackPlan {
     pub client_only: u64,
 }
 
+/// The Modrinth modpack a server was made from (server_status), so another app can
+/// install the same pack for its players: Marble's invite links carry `version_id`.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct ServerModpack {
+    /// Its Modrinth project.
+    pub project_id: String,
+    /// The pack version installed, on Modrinth.
+    pub version_id: String,
+    pub title: String,
+    /// The pack version's number, like "1.4.2".
+    pub version_number: String,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModpackCreate {

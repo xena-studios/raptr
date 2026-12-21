@@ -461,7 +461,8 @@
           "game_worlds",
           "features",
           "java_needed",
-          "diagnosis"
+          "diagnosis",
+          "modpack"
         ],
         "properties": {
           "id": {
@@ -990,6 +991,36 @@
               "fix",
               "fix_label",
               "details"
+            ]
+          },
+          "modpack": {
+            "description": "The Modrinth modpack it was made from (modpack_create), so a client can install\nthe same pack. Null for other servers and for packs made from a file.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "project_id": {
+                "description": "Its Modrinth project.",
+                "type": "string"
+              },
+              "version_id": {
+                "description": "The pack version installed, on Modrinth.",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "version_number": {
+                "description": "The pack version's number, like \"1.4.2\".",
+                "type": "string"
+              }
+            },
+            "required": [
+              "project_id",
+              "version_id",
+              "title",
+              "version_number"
             ]
           }
         },

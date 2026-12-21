@@ -962,3 +962,49 @@ fn the_app_is_a_client_of_an_engine_the_person_runs() {
         other => panic!("the app should be a client: {other:?}"),
     }
 }
+
+/// The Modrinth pack a server was made from is in its status, for apps that hand the same
+/// pack to players (Marble's invite links). A pack from a file has no Modrinth version, so
+/// it isn't there.
+#[test]
+fn a_servers_modrinth_pack_is_in_its_status() {
+    let (dir, core, id) = setup();
+    let paths = Paths::at(dir.path().to_path_buf());
+    let pack = raptr_core::minecraft::modpack::ModpackRef {
+        project_id: "P7dR8mSH".into(),
+        version_id: "aBcD1234".into(),
+        title: "Friends Pack".into(),
+        version_number: "1.4.2".into(),
+        file: None,
+    };
+    let mut config = core.server(&id).unwrap().config;
+    config.modpack = Some(pack.clone());
+    raptr_core::storage::store::save(&paths, &config).unwrap();
+    drop(core);
+
+    let core = raptr_core::Core::new(paths.clone()).unwrap();
+    let _server = Server::start(&core, None).unwrap();
+    let mut client = Client::connect(&paths).unwrap();
+    assert_eq!(
+        client.server_status(&id).unwrap()["modpack"],
+        json!({
+            "project_id": "P7dR8mSH",
+            "version_id": "aBcD1234",
+            "title": "Friends Pack",
+            "version_number": "1.4.2",
+        })
+    );
+
+    let mut config = core.server(&id).unwrap().config;
+    config.modpack = Some(raptr_core::minecraft::modpack::ModpackRef {
+        file: Some("file-abc.mrpack".into()),
+        ..pack
+    });
+    raptr_core::storage::store::save(&paths, &config).unwrap();
+    drop(_server);
+    drop(core);
+    let core = raptr_core::Core::new(paths.clone()).unwrap();
+    let _server = Server::start(&core, None).unwrap();
+    let mut client = Client::connect(&paths).unwrap();
+    assert!(client.server_status(&id).unwrap()["modpack"].is_null());
+}
