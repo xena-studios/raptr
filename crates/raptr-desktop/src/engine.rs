@@ -114,8 +114,8 @@ impl Engine {
         })
     }
 
-    /// Who runs the servers now.
-    #[cfg(test)]
+    /// Who runs the servers now. Only owner.rs's tests ask, and they run on Unix.
+    #[cfg(all(test, unix))]
     pub fn mode(&self) -> Mode {
         self.mode.borrow().clone()
     }
