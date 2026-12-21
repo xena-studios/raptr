@@ -25,7 +25,7 @@ Usage:
   raptr serve                     Run the engine without a window: owns your servers (control
                                   socket, schedules, sharing) until Ctrl-C. Refuses if the app
                                   or another `raptr serve` already runs.
-  raptr serve --guest <app>       The same, started by another app (Amber) for itself: when the
+  raptr serve --guest <app>       The same, started by another app (Marble) for itself: when the
                                   Raptr app opens, this engine hands its servers over to it.
   raptr mcp [--machine <id>] [--tools core,<group>,… | all]
                                   The MCP server for AI tools: Claude Code, Codex, … (stdio).

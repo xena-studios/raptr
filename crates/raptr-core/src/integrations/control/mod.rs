@@ -815,11 +815,11 @@ impl Drop for Server {
 /// Something the owner does on request, like showing its window.
 pub type Hook = Arc<dyn Fn() + Send + Sync>;
 
-/// An engine another app started for itself (`raptr serve --guest amber`): it owns the
+/// An engine another app started for itself (`raptr serve --guest marble`): it owns the
 /// data folder only until the Raptr app opens, then hands its servers over (`handoff`).
 #[derive(Clone)]
 pub struct Guest {
-    /// The app that started it, shown in `hello` ("amber").
+    /// The app that started it, shown in `hello` ("marble").
     pub name: String,
     /// Called once the servers are stopped and noted: the engine should let go of the
     /// folder (drop its [`Server`]) and exit.

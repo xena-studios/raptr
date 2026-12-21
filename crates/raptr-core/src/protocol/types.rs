@@ -164,7 +164,7 @@ pub struct Hello {
     pub protocol: u32,
     /// The desktop app answers (it has a window); `raptr serve` doesn't.
     pub window: bool,
-    /// The app that started this engine for itself (`raptr serve --guest amber`), when
+    /// The app that started this engine for itself (`raptr serve --guest marble`), when
     /// one did. A guest engine hands its servers over (`handoff`) when the Raptr app opens.
     pub guest: Option<String>,
     pub pid: u32,

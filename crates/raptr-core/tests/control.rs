@@ -802,7 +802,7 @@ fn ai_tools_ask_before_what_hands_out_control() {
     assert!(!asks(err));
 }
 
-/// A guest engine (another app's `raptr serve --guest amber`) hands its servers over when
+/// A guest engine (another app's `raptr serve --guest marble`) hands its servers over when
 /// the Raptr app opens: they stop and save, are noted, the guest lets go of the folder,
 /// and the next owner starts them again.
 #[test]
@@ -813,7 +813,7 @@ fn a_guest_engine_hands_its_servers_over() {
     let guest = Server::start_guest(
         &core,
         Guest {
-            name: "amber".into(),
+            name: "marble".into(),
             on_handoff: std::sync::Arc::new(move || {
                 let _ = told.send(());
             }),
@@ -821,7 +821,7 @@ fn a_guest_engine_hands_its_servers_over() {
     )
     .unwrap();
     let mut client = Client::connect(&paths).unwrap();
-    assert_eq!(client.hello["guest"], "amber");
+    assert_eq!(client.hello["guest"], "marble");
     assert_eq!(client.hello["window"], false);
     client.call("start", json!({ "id": id })).unwrap();
     wait_state(&mut client, &id, "running");
@@ -874,7 +874,7 @@ fn other_engines_never_hand_over() {
     assert!(Client::connect(&paths).is_ok());
 }
 
-/// A guest engine on `paths`, as Amber starts it (`raptr serve --guest amber`): it lets go
+/// A guest engine on `paths`, as Marble starts it (`raptr serve --guest marble`): it lets go
 /// of the folder when it hands over, as `raptr serve` exits then.
 fn start_guest(paths: &Paths) -> raptr_core::Core {
     let core = raptr_core::Core::new(paths.clone()).unwrap();
@@ -883,7 +883,7 @@ fn start_guest(paths: &Paths) -> raptr_core::Core {
     let server = Server::start_guest(
         &core,
         Guest {
-            name: "amber".into(),
+            name: "marble".into(),
             on_handoff: std::sync::Arc::new(move || {
                 let release = release.clone();
                 std::thread::spawn(move || drop(release.lock().unwrap().take()));
@@ -895,7 +895,7 @@ fn start_guest(paths: &Paths) -> raptr_core::Core {
     core
 }
 
-/// The race packaged QA found: the app took the folder over from Amber's guest, and Amber
+/// The race packaged QA found: the app took the folder over from Marble's guest, and Marble
 /// started its guest again before the app owned it. The app asks that one to hand over
 /// too, and owns the folder (it used to stay on "Raptr is still starting").
 #[test]
@@ -906,7 +906,7 @@ fn a_guest_started_again_during_a_take_over_hands_over_too() {
     let app = raptr_core::Core::new(paths.clone()).unwrap();
     let claimed = claim_with(&app, None, |paths| {
         let taken = Client::take_over_from_guest(paths);
-        // Amber saw its engine go and nobody else answer yet: it starts one again.
+        // Marble saw its engine go and nobody else answer yet: it starts one again.
         if guests.len() == 1 {
             guests.push(start_guest(paths));
         }
@@ -939,7 +939,7 @@ fn a_guest_that_keeps_coming_back_gets_the_app_as_a_client() {
     .unwrap();
     assert_eq!(asked, HANDOFFS);
     match claimed {
-        Claim::Client(hello) => assert_eq!(hello["guest"], "amber"),
+        Claim::Client(hello) => assert_eq!(hello["guest"], "marble"),
         other => panic!("the app should be a client: {other:?}"),
     }
     let mut client = Client::connect(&paths).unwrap();

@@ -46,7 +46,7 @@
             "type": "boolean"
           },
           "guest": {
-            "description": "The app that started this engine for itself (`raptr serve --guest amber`), when\none did. A guest engine hands its servers over (`handoff`) when the Raptr app opens.",
+            "description": "The app that started this engine for itself (`raptr serve --guest marble`), when\none did. A guest engine hands its servers over (`handoff`) when the Raptr app opens.",
             "type": [
               "string",
               "null"

@@ -2,7 +2,7 @@
 //! desktop app does (control socket, schedules, playit.gg sharing, servers set to start
 //! with Raptr), until Ctrl-C or SIGTERM, then stops them so they save.
 //!
-//! `serve --guest <app>` is the engine another app (Amber) starts for itself: the same,
+//! `serve --guest <app>` is the engine another app (Marble) starts for itself: the same,
 //! except that it steps aside when the Raptr app opens (`handoff`, decision 0012).
 
 use std::time::Duration;
@@ -172,8 +172,8 @@ mod tests {
 
     #[test]
     fn guest_names_are_short_and_plain() {
-        assert!(is_app_name("amber"));
-        assert!(is_app_name("amber-client"));
+        assert!(is_app_name("marble"));
+        assert!(is_app_name("marble-client"));
         assert!(!is_app_name(""));
         assert!(!is_app_name("--guest"));
         assert!(!is_app_name("a b"));
