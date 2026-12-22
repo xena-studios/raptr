@@ -86,8 +86,10 @@ Usage:
                 | check <path>]   Import, export (as Pterodactyl JSON) or check an egg
   raptr blueprint [check [path] | lock [path] [--update]
                 | apply <server> <folder> [path] [--locked] [--dry-run] [--take <file>]...
+                  [--profile <name>]
                 | init <server-id> <folder> [--link] [--only-changes]
                 | test [server] [path] [--accept-eula] [--dummy-secrets] [--timeout <minutes>]
+                  [--profile <name>]
                 | schema]       Servers described in Git (raptr-blueprint.toml): check one,
                                   lock its plugins, put one of its servers into a folder,
                                   save one of yours as a blueprint, or boot-test it

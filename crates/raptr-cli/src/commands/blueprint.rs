@@ -15,6 +15,7 @@ raptr blueprint lock [path] [--update]
                                    Pin every plugin to an exact file in raptr-blueprint.lock;
                                    --update looks for newer versions of each
 raptr blueprint apply <server> <folder> [path] [--locked] [--dry-run] [--take <file>]...
+                 [--profile <name>]
                                    Put one of its servers into a folder: copies, merges,
                                    plugins and filled-in templates (values from the
                                    environment, or the folder's .env)
@@ -24,16 +25,20 @@ raptr blueprint init <server-id> <folder> [--link] [--only-changes]
                                    --only-changes keeps only settings changed from the
                                    defaults (starts a throwaway copy once to compare)
 raptr blueprint test [server] [path] [--accept-eula] [--dummy-secrets] [--timeout <minutes>]
+                [--profile <name>]
                                    Boot a throwaway copy of each server (or one) with the
                                    blueprint applied, and check it starts (its `check` lines);
                                    secrets from the environment or .env
+
+--profile <name> uses one of the blueprint's [profiles]: what differs on some machines
+(memory, heap, JVM flags, variables, port). Without it, the blueprint as written.
 raptr blueprint schema             The JSON Schema, for editors
 
 [path] is the repo or the blueprint file; default: here. The blueprint is looked for at
 the top, then in server/ and deploy/.";
 
 /// Flags followed by a value (`--take <file>`, `--timeout <minutes>`).
-const VALUE_FLAGS: &[&str] = &["--take", "--timeout"];
+const VALUE_FLAGS: &[&str] = &["--take", "--timeout", "--profile"];
 
 /// The arguments after the subcommand that aren't flags or a flag's value.
 fn positional(args: &[String]) -> Vec<&String> {
@@ -54,6 +59,10 @@ fn positional(args: &[String]) -> Vec<&String> {
 
 pub(crate) fn blueprint(args: &[String]) -> Result<()> {
     let rest = positional(args);
+    let profile = args
+        .windows(2)
+        .find(|w| w[0] == "--profile")
+        .map(|w| w[1].as_str());
     match args.first().map(String::as_str) {
         Some("check") => check(rest.first().map(|s| s.as_str())),
         Some("lock") => lock_cmd(
@@ -78,6 +87,7 @@ pub(crate) fn blueprint(args: &[String]) -> Result<()> {
                 args.iter().any(|a| a == "--locked"),
                 args.iter().any(|a| a == "--dry-run"),
                 take,
+                profile,
             )
         }
         Some("init") => {
@@ -113,6 +123,7 @@ pub(crate) fn blueprint(args: &[String]) -> Result<()> {
                 args.iter().any(|a| a == "--accept-eula"),
                 args.iter().any(|a| a == "--dummy-secrets"),
                 std::time::Duration::from_secs(timeout * 60),
+                profile,
             )
         }
         Some("schema") => {
@@ -127,6 +138,11 @@ pub(crate) fn blueprint(args: &[String]) -> Result<()> {
 }
 
 fn load(path: Option<&str>) -> Result<Loaded> {
+    load_as(path, None)
+}
+
+/// [`load`], as a link with this profile sees the blueprint.
+fn load_as(path: Option<&str>, profile: Option<&str>) -> Result<Loaded> {
     let start = PathBuf::from(path.unwrap_or("."));
     let file = blueprint::find(&start).with_context(|| {
         format!(
@@ -135,7 +151,7 @@ fn load(path: Option<&str>) -> Result<Loaded> {
             start.display()
         )
     })?;
-    Ok(Loaded::read(&file)?)
+    Ok(Loaded::read(&file)?.use_profile(profile)?)
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -161,6 +177,10 @@ fn check(path: Option<&str>) -> Result<()> {
         b.plugins.len(),
         if b.plugins.len() == 1 { "" } else { "s" },
     );
+    if !b.profiles.is_empty() {
+        let names: Vec<&str> = b.profiles.keys().map(String::as_str).collect();
+        println!("Profiles: {}", names.join(", "));
+    }
     let mut stale = Vec::new();
     for (name, server) in &b.servers {
         let (_, fit) = loaded.fit(name);
@@ -226,8 +246,9 @@ fn apply_cmd(
     locked: bool,
     dry_run: bool,
     take: BTreeSet<String>,
+    profile: Option<&str>,
 ) -> Result<()> {
-    let loaded = load(path)?;
+    let loaded = load_as(path, profile)?;
     std::fs::create_dir_all(folder).with_context(|| format!("making {}", folder.display()))?;
     let folder = folder.canonicalize()?;
     let state_path = folder.join(STATE_FILE);
@@ -407,9 +428,10 @@ fn test(
     accept_eula: bool,
     dummy_secrets: bool,
     timeout: std::time::Duration,
+    profile: Option<&str>,
 ) -> Result<()> {
     use raptr_core::{Event, NewServer, ServerState};
-    let loaded = load(path)?;
+    let loaded = load_as(path, profile)?;
     let names: Vec<String> = match only {
         Some(name) => {
             if !loaded.blueprint.servers.contains_key(name) {
@@ -692,6 +714,8 @@ mod tests {
         ]);
         assert_eq!(positional(&a), ["smp", "out/", "repo/"]);
         let a = args(&["test", "--timeout", "5", "smp", "--accept-eula"]);
+        assert_eq!(positional(&a), ["smp"]);
+        let a = args(&["test", "--profile", "local", "smp"]);
         assert_eq!(positional(&a), ["smp"]);
     }
 }

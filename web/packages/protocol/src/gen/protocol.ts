@@ -8407,7 +8407,7 @@ export interface CrashDismissResult {
   message: string;
 }
 
-/** What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Its servers, plugins, eggs from the repo, and whether its servers could run in containers here. Fetches the repo. */
+/** What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Its servers, plugins, eggs from the repo, its profiles (what differs on some machines), and whether its servers could run in containers here. Fetches the repo. */
 export interface BlueprintServersParams {
   /**
    * A Git address (https://github.com/owner/repo, owner/repo, git@…) or a folder on
@@ -8451,9 +8451,15 @@ export interface BlueprintServersResult {
    * servers in containers. Without one, making its servers needs trusted.
    */
   containers: boolean;
+  /**
+   * Its profiles, by name (local, production): what differs on some machines
+   * (memory, heap, JVM flags, variables, port). Pass one as profile when linking or
+   * making its servers; empty when it has none.
+   */
+  profiles: string[];
 }
 
-/** Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. Blueprints bring plugins (code): ask the user first and pass confirm. A server on this computer only syncs from a blueprint the user trusts (trusted, their own choice). */
+/** Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. When the blueprint has profiles, ask the user which one this machine uses (or none) and pass it as profile. Blueprints bring plugins (code): ask the user first and pass confirm. A server on this computer only syncs from a blueprint the user trusts (trusted, their own choice). */
 export interface BlueprintLinkParams {
   /**
    * The server's id, from list_servers.
@@ -8486,6 +8492,11 @@ export interface BlueprintLinkParams {
    * Only ever the user's own choice; never set it for them.
    */
   trusted?: boolean;
+  /**
+   * One of the blueprint's profiles (from blueprint_servers), for what differs on
+   * this machine; empty: the blueprint as written.
+   */
+  profile?: string | null;
   /**
    * Must be true when an AI tool calls this. Ask the user first.
    */
@@ -8584,6 +8595,10 @@ export interface BlueprintLinkResult {
    * plugins run as the user. Untrusted, it can't sync until it's trusted.
    */
   runs_here: boolean;
+  /**
+   * The blueprint's profiles, by name: what blueprint_settings' profile can be.
+   */
+  profiles: string[];
 }
 
 /** Stop syncing a server from its blueprint. Its files stay as they are. */
@@ -8662,6 +8677,10 @@ export interface BlueprintStatusResult {
    * sync new commits by itself.
    */
   trusted: boolean;
+  /**
+   * The blueprint's profile it uses, for what differs on this machine.
+   */
+  profile: string | null;
   /**
    * The blueprint's databases this server uses, as of its last sync.
    *
@@ -8795,6 +8814,10 @@ export interface BlueprintPreviewResult {
    * plugins run as the user. Untrusted, it can't sync until it's trusted.
    */
   runs_here: boolean;
+  /**
+   * The blueprint's profiles, by name: what blueprint_settings' profile can be.
+   */
+  profiles: string[];
 }
 
 /** Sync a linked server from its blueprint. Stopped: now. Running: with restart, it's stopped, synced, started and checked (and put back as it was if it doesn't start); without, it syncs at its next start. Show the user blueprint_preview first and pass confirm. */
@@ -9012,6 +9035,10 @@ export interface BlueprintPinResult {
    */
   trusted: boolean;
   /**
+   * The blueprint's profile it uses, for what differs on this machine.
+   */
+  profile: string | null;
+  /**
    * The blueprint's databases this server uses, as of its last sync.
    *
    * Items: One of the blueprint's databases a linked server uses.
@@ -9110,6 +9137,10 @@ export interface BlueprintPromoteResult {
    */
   trusted: boolean;
   /**
+   * The blueprint's profile it uses, for what differs on this machine.
+   */
+  profile: string | null;
+  /**
    * The blueprint's databases this server uses, as of its last sync.
    *
    * Items: One of the blueprint's databases a linked server uses.
@@ -9142,7 +9173,7 @@ export interface BlueprintPromoteResult {
   }[];
 }
 
-/** Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Show the user what blueprint_servers says it brings first. Unless the user trusts the blueprint (trusted, their own choice), its servers run in containers; with no container engine, nothing is made. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm. */
+/** Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Show the user what blueprint_servers says it brings first, and when it has profiles, ask which one this machine uses (or none). Unless the user trusts the blueprint (trusted, their own choice), its servers run in containers; with no container engine, nothing is made. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm. */
 export interface BlueprintCreateParams {
   /**
    * A Git address (https://github.com/owner/repo, owner/repo, git@…) or a folder on
@@ -9171,6 +9202,11 @@ export interface BlueprintCreateParams {
    * container engine here, nothing is made. Only ever the user's own choice.
    */
   trusted?: boolean;
+  /**
+   * One of the blueprint's profiles (from blueprint_servers), used by every server
+   * made, for what differs on this machine; empty: the blueprint as written.
+   */
+  profile?: string | null;
   /**
    * Must be true when an AI tool calls this. Ask the user first.
    */
@@ -9300,6 +9336,10 @@ export interface BlueprintDevResult {
    */
   trusted: boolean;
   /**
+   * The blueprint's profile it uses, for what differs on this machine.
+   */
+  profile: string | null;
+  /**
    * The blueprint's databases this server uses, as of its last sync.
    *
    * Items: One of the blueprint's databases a linked server uses.
@@ -9332,7 +9372,7 @@ export interface BlueprintDevResult {
   }[];
 }
 
-/** Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only). */
+/** Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only), and which of the blueprint's profiles it uses (its memory, heap, JVM flags, variables and port change at the next sync). */
 export interface BlueprintSettingsParams {
   /**
    * The server's id, from list_servers.
@@ -9346,6 +9386,11 @@ export interface BlueprintSettingsParams {
    * What happens when its branch gets new commits (next_start only when trusted).
    */
   auto?: ("off" | "notify" | "next_start") | null;
+  /**
+   * The blueprint's profile it uses from its next sync on (from blueprint_servers);
+   * "" for the blueprint as written. Left out: unchanged.
+   */
+  profile?: string | null;
 }
 
 /**
@@ -9401,6 +9446,10 @@ export interface BlueprintSettingsResult {
    * sync new commits by itself.
    */
   trusted: boolean;
+  /**
+   * The blueprint's profile it uses, for what differs on this machine.
+   */
+  profile: string | null;
   /**
    * The blueprint's databases this server uses, as of its last sync.
    *
@@ -9503,6 +9552,10 @@ export interface BlueprintTrustResult {
    * sync new commits by itself.
    */
   trusted: boolean;
+  /**
+   * The blueprint's profile it uses, for what differs on this machine.
+   */
+  profile: string | null;
   /**
    * The blueprint's databases this server uses, as of its last sync.
    *

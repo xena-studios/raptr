@@ -45,6 +45,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                 once: s.once,
                 local: s.local,
                 containers: s.containers,
+                profiles: s.profiles,
             })
         }
         "blueprint_link" => {
@@ -73,6 +74,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                         latest: None,
                         dev: false,
                         trusted: q.trusted,
+                        profile: q.profile,
                     },
                 )
                 .await?;
@@ -195,6 +197,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                     q.servers,
                     q.accept_eula,
                     q.trusted,
+                    q.profile,
                 )
                 .await?;
             reply(p::BlueprintCreated { ids })
@@ -244,7 +247,13 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
         "blueprint_settings" => {
             let q: p::BlueprintSettings = parse(params)?;
             server(core, &q.id)?;
-            core.blueprint_settings(&q.id, q.sync_before_start, q.auto.map(Into::into), None)?;
+            core.blueprint_settings(
+                &q.id,
+                q.sync_before_start,
+                q.auto.map(Into::into),
+                None,
+                q.profile,
+            )?;
             reply(status(core, &q.id)?)
         }
         "blueprint_trust" => {
@@ -256,7 +265,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                     "This trusts the server's blueprint: it can then sync into a server on this computer, where its plugins run as you, and sync new commits by itself.",
                 )?;
             }
-            core.blueprint_settings(&q.id, None, None, Some(q.trusted))?;
+            core.blueprint_settings(&q.id, None, None, Some(q.trusted), None)?;
             reply(status(core, &q.id)?)
         }
         _ => Err(RpcError::new(
@@ -285,6 +294,7 @@ fn status(core: &Core, id: &str) -> Result<p::BlueprintStatus, RpcError> {
             trusted: false,
             behind: false,
             databases: Vec::new(),
+            profile: None,
         },
         Some(l) => p::BlueprintStatus {
             linked: true,
@@ -301,6 +311,7 @@ fn status(core: &Core, id: &str) -> Result<p::BlueprintStatus, RpcError> {
             },
             dev: l.dev,
             trusted: l.trusted,
+            profile: l.profile,
             pinned: l.pinned,
             auto: l.auto.into(),
             latest: l.latest,
@@ -373,6 +384,7 @@ fn preview_view(p: Preview) -> p::BlueprintPreview {
         once: p.once,
         trusted: p.trusted,
         runs_here: p.runs_here,
+        profiles: p.profiles,
         databases: p
             .databases
             .into_iter()

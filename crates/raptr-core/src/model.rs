@@ -135,6 +135,10 @@ pub struct BlueprintLink {
     /// by itself. Off by default.
     #[serde(default)]
     pub trusted: bool,
+    /// The blueprint's profile this server uses (`local`), for what differs on this
+    /// machine: memory, heap, JVM flags, variables, port. None: the blueprint as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 /// What a linked server does about new commits on its branch.

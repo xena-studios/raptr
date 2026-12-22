@@ -99,6 +99,7 @@ fn network() -> (tempfile::TempDir, Core) {
                 latest: None,
                 dev: false,
                 trusted: true,
+                profile: None,
             }),
             java: None,
             ask_before_start: false,

@@ -18700,7 +18700,7 @@
       }
     },
     "blueprint_servers": {
-      "description": "What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Its servers, plugins, eggs from the repo, and whether its servers could run in containers here. Fetches the repo.",
+      "description": "What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Its servers, plugins, eggs from the repo, its profiles (what differs on some machines), and whether its servers could run in containers here. Fetches the repo.",
       "readOnly": true,
       "destructive": false,
       "permission": "status",
@@ -18741,7 +18741,8 @@
           "repo_eggs",
           "once",
           "local",
-          "containers"
+          "containers",
+          "profiles"
         ],
         "properties": {
           "servers": {
@@ -18776,13 +18777,20 @@
           "containers": {
             "description": "A container engine answers here: a blueprint the user doesn't trust runs its\nservers in containers. Without one, making its servers needs trusted.",
             "type": "boolean"
+          },
+          "profiles": {
+            "description": "Its profiles, by name (local, production): what differs on some machines\n(memory, heap, JVM flags, variables, port). Pass one as profile when linking or\nmaking its servers; empty when it has none.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "type": "object"
       }
     },
     "blueprint_link": {
-      "description": "Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. Blueprints bring plugins (code): ask the user first and pass confirm. A server on this computer only syncs from a blueprint the user trusts (trusted, their own choice).",
+      "description": "Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. When the blueprint has profiles, ask the user which one this machine uses (or none) and pass it as profile. Blueprints bring plugins (code): ask the user first and pass confirm. A server on this computer only syncs from a blueprint the user trusts (trusted, their own choice).",
       "readOnly": false,
       "destructive": false,
       "permission": "settings",
@@ -18834,6 +18842,14 @@
             "type": "boolean",
             "default": false
           },
+          "profile": {
+            "description": "One of the blueprint's profiles (from blueprint_servers), for what differs on\nthis machine; empty: the blueprint as written.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
           "confirm": {
             "description": "Must be true when an AI tool calls this. Ask the user first.",
             "type": "boolean",
@@ -18853,7 +18869,8 @@
           "databases",
           "once",
           "trusted",
-          "runs_here"
+          "runs_here",
+          "profiles"
         ],
         "properties": {
           "commit": {
@@ -19001,6 +19018,13 @@
           "runs_here": {
             "description": "The server runs on this computer, not in a container: the blueprint's jars and\nplugins run as the user. Untrusted, it can't sync until it's trusted.",
             "type": "boolean"
+          },
+          "profiles": {
+            "description": "The blueprint's profiles, by name: what blueprint_settings' profile can be.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "description": "What a sync would do now.",
@@ -19074,6 +19098,7 @@
           "behind",
           "dev",
           "trusted",
+          "profile",
           "databases"
         ],
         "properties": {
@@ -19182,6 +19207,13 @@
             "description": "The user trusts the blueprint: it may sync into a server on this computer, and\nsync new commits by itself.",
             "type": "boolean"
           },
+          "profile": {
+            "description": "The blueprint's profile it uses, for what differs on this machine.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "databases": {
             "description": "The blueprint's databases this server uses, as of its last sync.",
             "type": "array",
@@ -19266,7 +19298,8 @@
           "databases",
           "once",
           "trusted",
-          "runs_here"
+          "runs_here",
+          "profiles"
         ],
         "properties": {
           "commit": {
@@ -19414,6 +19447,13 @@
           "runs_here": {
             "description": "The server runs on this computer, not in a container: the blueprint's jars and\nplugins run as the user. Untrusted, it can't sync until it's trusted.",
             "type": "boolean"
+          },
+          "profiles": {
+            "description": "The blueprint's profiles, by name: what blueprint_settings' profile can be.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "description": "What a sync would do now.",
@@ -19732,6 +19772,7 @@
           "behind",
           "dev",
           "trusted",
+          "profile",
           "databases"
         ],
         "properties": {
@@ -19839,6 +19880,13 @@
           "trusted": {
             "description": "The user trusts the blueprint: it may sync into a server on this computer, and\nsync new commits by itself.",
             "type": "boolean"
+          },
+          "profile": {
+            "description": "The blueprint's profile it uses, for what differs on this machine.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "databases": {
             "description": "The blueprint's databases this server uses, as of its last sync.",
@@ -19933,6 +19981,7 @@
           "behind",
           "dev",
           "trusted",
+          "profile",
           "databases"
         ],
         "properties": {
@@ -20041,6 +20090,13 @@
             "description": "The user trusts the blueprint: it may sync into a server on this computer, and\nsync new commits by itself.",
             "type": "boolean"
           },
+          "profile": {
+            "description": "The blueprint's profile it uses, for what differs on this machine.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "databases": {
             "description": "The blueprint's databases this server uses, as of its last sync.",
             "type": "array",
@@ -20095,7 +20151,7 @@
       }
     },
     "blueprint_create": {
-      "description": "Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Show the user what blueprint_servers says it brings first. Unless the user trusts the blueprint (trusted, their own choice), its servers run in containers; with no container engine, nothing is made. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm.",
+      "description": "Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Show the user what blueprint_servers says it brings first, and when it has profiles, ask which one this machine uses (or none). Unless the user trusts the blueprint (trusted, their own choice), its servers run in containers; with no container engine, nothing is made. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm.",
       "readOnly": false,
       "destructive": false,
       "permission": "admin",
@@ -20144,6 +20200,14 @@
             "description": "The user trusts this blueprint: its servers run as their server types prefer\n(on this computer, usually). Otherwise they run in containers, and with no\ncontainer engine here, nothing is made. Only ever the user's own choice.",
             "type": "boolean",
             "default": false
+          },
+          "profile": {
+            "description": "One of the blueprint's profiles (from blueprint_servers), used by every server\nmade, for what differs on this machine; empty: the blueprint as written.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           },
           "confirm": {
             "description": "Must be true when an AI tool calls this. Ask the user first.",
@@ -20323,6 +20387,7 @@
           "behind",
           "dev",
           "trusted",
+          "profile",
           "databases"
         ],
         "properties": {
@@ -20430,6 +20495,13 @@
           "trusted": {
             "description": "The user trusts the blueprint: it may sync into a server on this computer, and\nsync new commits by itself.",
             "type": "boolean"
+          },
+          "profile": {
+            "description": "The blueprint's profile it uses, for what differs on this machine.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "databases": {
             "description": "The blueprint's databases this server uses, as of its last sync.",
@@ -20485,7 +20557,7 @@
       }
     },
     "blueprint_settings": {
-      "description": "Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only).",
+      "description": "Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only), and which of the blueprint's profiles it uses (its memory, heap, JVM flags, variables and port change at the next sync).",
       "readOnly": false,
       "destructive": false,
       "permission": "settings",
@@ -20537,6 +20609,14 @@
               }
             ],
             "default": null
+          },
+          "profile": {
+            "description": "The blueprint's profile it uses from its next sync on (from blueprint_servers);\n\"\" for the blueprint as written. Left out: unchanged.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           }
         }
       },
@@ -20556,6 +20636,7 @@
           "behind",
           "dev",
           "trusted",
+          "profile",
           "databases"
         ],
         "properties": {
@@ -20663,6 +20744,13 @@
           "trusted": {
             "description": "The user trusts the blueprint: it may sync into a server on this computer, and\nsync new commits by itself.",
             "type": "boolean"
+          },
+          "profile": {
+            "description": "The blueprint's profile it uses, for what differs on this machine.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "databases": {
             "description": "The blueprint's databases this server uses, as of its last sync.",
@@ -20762,6 +20850,7 @@
           "behind",
           "dev",
           "trusted",
+          "profile",
           "databases"
         ],
         "properties": {
@@ -20869,6 +20958,13 @@
           "trusted": {
             "description": "The user trusts the blueprint: it may sync into a server on this computer, and\nsync new commits by itself.",
             "type": "boolean"
+          },
+          "profile": {
+            "description": "The blueprint's profile it uses, for what differs on this machine.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "databases": {
             "description": "The blueprint's databases this server uses, as of its last sync.",

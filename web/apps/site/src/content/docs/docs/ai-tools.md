@@ -338,7 +338,7 @@ one's full description and parameters.
 | `blueprint_network` | blueprints | The servers here following the same blueprint as this one (its network), in start order, with their state. |  |
 | `blueprint_network_power` | blueprints | Start, stop, restart or sync every server of a blueprint's network, one at a time in start order (stop in reverse), each waiting for the one before; a restarting server's players wait on the network's fallback server. | yes |
 | `blueprint_dev` | blueprints | Dev mode for a server linked to a blueprint in a folder on this computer: its plugins come from your own builds (their dev paths), and a change to them or the blueprint's files syncs by itself (restarting it when it runs). |  |
-| `blueprint_settings` | blueprints | Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only). |  |
+| `blueprint_settings` | blueprints | Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only), and which of the blueprint's profiles it uses (its memory, heap, JVM flags, variables and port change at the next sync). |  |
 | `blueprint_trust` | blueprints | Trust a linked server's blueprint, or stop trusting it: a trusted blueprint can sync into a server on this computer (where its plugins run as the user) and sync new commits by itself. | yes |
 <!-- end: tools -->
 

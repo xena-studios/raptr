@@ -175,6 +175,15 @@ impl Loaded {
         out
     }
 
+    /// This blueprint as a link with `profile` sees it ([`Blueprint::with_profile`]).
+    pub fn use_profile(mut self, profile: Option<&str>) -> Result<Loaded> {
+        self.blueprint = self
+            .blueprint
+            .with_profile(profile)
+            .map_err(Error::InvalidState)?;
+        Ok(self)
+    }
+
     pub fn lock_path(&self) -> PathBuf {
         self.file.with_file_name(LOCK_FILE)
     }

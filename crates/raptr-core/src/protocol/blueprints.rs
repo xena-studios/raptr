@@ -34,6 +34,10 @@ pub struct BlueprintServers {
     /// A container engine answers here: a blueprint the user doesn't trust runs its
     /// servers in containers. Without one, making its servers needs trusted.
     pub containers: bool,
+    /// Its profiles, by name (local, production): what differs on some machines
+    /// (memory, heap, JVM flags, variables, port). Pass one as profile when linking or
+    /// making its servers; empty when it has none.
+    pub profiles: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -60,6 +64,10 @@ pub struct BlueprintLinkParams {
     /// Only ever the user's own choice; never set it for them.
     #[serde(default)]
     pub trusted: bool,
+    /// One of the blueprint's profiles (from blueprint_servers), for what differs on
+    /// this machine; empty: the blueprint as written.
+    #[serde(default)]
+    pub profile: Option<String>,
     /// Must be true when an AI tool calls this. Ask the user first.
     #[serde(default)]
     pub confirm: bool,
@@ -92,6 +100,8 @@ pub struct BlueprintStatus {
     /// The user trusts the blueprint: it may sync into a server on this computer, and
     /// sync new commits by itself.
     pub trusted: bool,
+    /// The blueprint's profile it uses, for what differs on this machine.
+    pub profile: Option<String>,
     /// The blueprint's databases this server uses, as of its last sync.
     pub databases: Vec<BlueprintDatabase>,
 }
@@ -237,6 +247,8 @@ pub struct BlueprintPreview {
     /// The server runs on this computer, not in a container: the blueprint's jars and
     /// plugins run as the user. Untrusted, it can't sync until it's trusted.
     pub runs_here: bool,
+    /// The blueprint's profiles, by name: what blueprint_settings' profile can be.
+    pub profiles: Vec<String>,
 }
 
 /// One database change of a sync.
@@ -301,6 +313,10 @@ pub struct BlueprintSettings {
     /// What happens when its branch gets new commits (next_start only when trusted).
     #[serde(default)]
     pub auto: Option<BlueprintAuto>,
+    /// The blueprint's profile it uses from its next sync on (from blueprint_servers);
+    /// "" for the blueprint as written. Left out: unchanged.
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -379,6 +395,10 @@ pub struct BlueprintCreate {
     /// container engine here, nothing is made. Only ever the user's own choice.
     #[serde(default)]
     pub trusted: bool,
+    /// One of the blueprint's profiles (from blueprint_servers), used by every server
+    /// made, for what differs on this machine; empty: the blueprint as written.
+    #[serde(default)]
+    pub profile: Option<String>,
     /// Must be true when an AI tool calls this. Ask the user first.
     #[serde(default)]
     pub confirm: bool,

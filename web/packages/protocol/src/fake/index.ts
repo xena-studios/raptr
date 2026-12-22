@@ -119,6 +119,9 @@ interface FakeServer {
 /** The fake blueprint's branch: its newest commit and the ones before it. */
 const BLUEPRINT_HEAD = "a1b2c3d4e5f6";
 
+/** The fake blueprint's profiles: what differs on some machines. */
+const BLUEPRINT_PROFILES = ["local", "production"];
+
 /** A blueprint whose repo is called …network shares a LuckPerms database between its
  *  servers: `[databases.luckperms]` with `plugins = ["luckperms"]`, listed by each. */
 function blueprintDatabases(
@@ -1379,6 +1382,7 @@ export class FakeEngine implements Transport {
       behind: false,
       dev: false,
       trusted: false,
+      profile: null,
       databases: [],
     };
   }
@@ -1461,6 +1465,7 @@ export class FakeEngine implements Transport {
       once: synced === commit ? [] : ["lp group default permission set essentials.home true"],
       trusted: s.blueprint?.trusted ?? false,
       runs_here: !s.inContainer,
+      profiles: BLUEPRINT_PROFILES,
       databases: blueprintDatabases(s.blueprint?.repo).flatMap((d) =>
         this.databases.blueprintPreview(
           blueprintTitle(s.blueprint?.repo ?? ""),
@@ -3327,9 +3332,15 @@ export class FakeEngine implements Transport {
         once: true,
         local: repo.startsWith("/") || repo.startsWith("~"),
         containers: true,
+        profiles: BLUEPRINT_PROFILES,
       };
     },
-    blueprint_link: ({ id, repo, ref, path, server, sync_before_start, trusted }) => {
+    blueprint_link: ({ id, repo, ref, path, server, sync_before_start, trusted, profile }) => {
+      if (profile && !BLUEPRINT_PROFILES.includes(profile))
+        throw new RpcError(
+          ErrorCode.Failed,
+          `The blueprint has no profile "${profile}"; it has ${BLUEPRINT_PROFILES.join(", ")}.`,
+        );
       const s = this.server(id);
       if (!["game", "proxy"].includes(server))
         throw new RpcError(
@@ -3351,6 +3362,7 @@ export class FakeEngine implements Transport {
         behind: false,
         dev: false,
         trusted: trusted ?? false,
+        profile: profile || null,
         databases: [],
       };
       return this.blueprintPreview(s);
@@ -3432,6 +3444,7 @@ export class FakeEngine implements Transport {
           behind: false,
           dev: false,
           trusted: true,
+          profile: null,
           databases: [],
         };
       if (link) s.blueprintSecrets = { ...s.blueprintSecrets, DB_PASSWORD: "kept" };
@@ -3451,9 +3464,10 @@ export class FakeEngine implements Transport {
         linked: !!link,
       };
     },
-    blueprint_settings: ({ id, sync_before_start, auto }) => {
+    blueprint_settings: ({ id, sync_before_start, auto, profile }) => {
       const s = this.linked(id);
       const link = s.blueprint as NonNullable<FakeServer["blueprint"]>;
+      if (profile != null) link.profile = profile.trim() || null;
       if (sync_before_start != null) link.sync_before_start = sync_before_start;
       if (auto === "next_start" && !link.trusted)
         throw new RpcError(
@@ -3473,7 +3487,7 @@ export class FakeEngine implements Transport {
       }
       return this.blueprintStatus(s);
     },
-    blueprint_create: ({ repo, ref, path, servers, accept_eula, trusted }) => {
+    blueprint_create: ({ repo, ref, path, servers, accept_eula, trusted, profile }) => {
       if (repo.includes("missing"))
         throw new RpcError(ErrorCode.Failed, "Git: repository not found");
       if (!accept_eula)
@@ -3511,6 +3525,7 @@ export class FakeEngine implements Transport {
           behind: false,
           dev: false,
           trusted: trusted ?? false,
+          profile: profile || null,
           databases: [],
         };
         s.inContainer = !trusted;

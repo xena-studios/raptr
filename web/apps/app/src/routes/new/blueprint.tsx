@@ -6,7 +6,7 @@ import type { BlueprintServersResult } from "@raptr/protocol";
 import { useMutation } from "@tanstack/react-query";
 import { ChevronRight, ShieldAlert } from "lucide-react";
 import { useState } from "react";
-import { CheckRow, Field } from "@/components/form";
+import { CheckRow, Field, Select } from "@/components/form";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -34,6 +34,7 @@ export function FromBlueprintDialog({ onClose }: { onClose: () => void }) {
   const [picked, setPicked] = useState<string[]>([]);
   const [eula, setEula] = useState(false);
   const [trusted, setTrusted] = useState(false);
+  const [profile, setProfile] = useState("");
   const where = { repo: repo.trim(), ref: ref.trim() || null, path: path.trim() || null };
 
   const find = useMutation({
@@ -41,6 +42,7 @@ export function FromBlueprintDialog({ onClose }: { onClose: () => void }) {
     onSuccess: (r) => {
       setFound(r);
       setPicked(r.servers);
+      setProfile("");
       // A folder on this computer is most likely the user's own.
       setTrusted(r.local);
     },
@@ -53,6 +55,7 @@ export function FromBlueprintDialog({ onClose }: { onClose: () => void }) {
         servers: picked.length === servers?.length ? [] : picked,
         accept_eula: eula,
         trusted,
+        profile: profile || null,
         confirm: true,
       }),
     onSuccess: (r) => {
@@ -186,6 +189,26 @@ export function FromBlueprintDialog({ onClose }: { onClose: () => void }) {
                 </span>
               </CheckRow>
               {found && <Brings found={found} />}
+              {found && found.profiles.length > 0 && (
+                <Field
+                  label="Profile"
+                  htmlFor="bp-new-profile"
+                  help="What differs on this machine: memory, Java settings, port. The blueprint says what each profile changes."
+                >
+                  <Select
+                    id="bp-new-profile"
+                    value={profile}
+                    onChange={(e) => setProfile(e.target.value)}
+                  >
+                    <option value="">None: the blueprint as written</option>
+                    {found.profiles.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
               <CheckRow checked={trusted} onChange={setTrusted}>
                 <span>I trust this blueprint</span>
               </CheckRow>

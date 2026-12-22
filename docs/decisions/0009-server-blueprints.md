@@ -93,6 +93,46 @@ Everything a server can have:
 | `port` | The port it wants. When it's taken on this computer, Raptr picks one and fills it in wherever it's used (below). |
 | `databases` | Databases it uses, by label, from `[databases]`: made once for the blueprint and shared (decision 0010). |
 
+### Profiles: what differs on some machines
+
+Added 2026-12-22. A blueprint has one `memory`, one heap and one set of JVM flags for
+each server, and the same blueprint runs on more than one machine: a laptop with a
+quarter of production's memory, a test network that mustn't carry production's flags (a
+proxy's `-Dmojang.sessionserver=…` for a listing service, say). A profile is those
+differences, named, in the file:
+
+```toml
+[servers.survival]
+memory = 12800
+java = { heap = "10240" }
+
+[profiles.local.servers.survival]
+memory = 4096
+java = { heap = "3072" }
+
+[profiles.local.servers.proxy]
+java = { flags = "" }                 # none of production's flags
+```
+
+- **What a profile may change:** `memory`, `java` (`heap` and `flags`, each by itself;
+  `flags = ""` takes the server's away), `variables` (set over the server's) and `port`.
+  Nothing else: files, plugins, the egg and its version are what make it the same
+  server everywhere, and a profile that could swap them would be a second blueprint.
+- **A link names at most one profile**, picked when a server is linked or a blueprint's
+  servers are made, and changeable later. No profile is the blueprint as written, so a
+  blueprint's own values should be production's, and profiles the exceptions.
+- **It's applied when the blueprint is read**, before anything else looks at it. The
+  preview, the sync, `${MEMORY}` in templates and a new server's first settings all see
+  one server, already as this machine gets it. Changing a link's profile shows up in the
+  next preview as settings changes like any other.
+- **A link whose profile the blueprint no longer has doesn't sync**: it says which
+  profiles there are. Falling back to the blueprint as written would silently give a
+  laptop production's memory.
+- **In Git, not on the machine.** The other way was overrides kept with each link. They
+  need no format change, but nothing would review or test them, and "why does it run
+  with 4 GB here?" would have no answer in the repo. `raptr blueprint test --profile
+  local` boots what a machine with that profile runs.
+
 ### Files: copy, merge, seed
 
 Files come in layers. A layer is a list, defined once and used by name, so servers that
