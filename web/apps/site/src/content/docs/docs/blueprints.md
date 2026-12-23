@@ -304,6 +304,10 @@ border. A changed file runs again, once. The sync's preview lists the commands i
     dummy-secrets: true
 ```
 
+A repo that builds its own plugins tests them in the same workflow: build them, leave
+each jar at its plugin's `dev` path, and add `args: --dev`. Without it a `github` plugin
+comes from a finished Actions run, which the run that's still going isn't.
+
 From a terminal:
 
 ```sh
@@ -311,5 +315,6 @@ raptr blueprint check                      # the file and its lock, no network
 raptr blueprint lock --update              # pin the newest plugins
 raptr blueprint test --accept-eula         # boot each server and wait for its check lines
 raptr blueprint test --profile local       # the same, as a machine with that profile runs it
+raptr blueprint test --dev                 # with the plugins this checkout just built (their `dev` paths)
 raptr blueprint apply survival ./server    # put one server into a folder (outside Raptr)
 ```

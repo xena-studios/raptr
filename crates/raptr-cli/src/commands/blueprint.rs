@@ -15,7 +15,7 @@ raptr blueprint lock [path] [--update]
                                    Pin every plugin to an exact file in raptr-blueprint.lock;
                                    --update looks for newer versions of each
 raptr blueprint apply <server> <folder> [path] [--locked] [--dry-run] [--take <file>]...
-                 [--profile <name>]
+                 [--profile <name>] [--dev]
                                    Put one of its servers into a folder: copies, merges,
                                    plugins and filled-in templates (values from the
                                    environment, or the folder's .env)
@@ -25,13 +25,15 @@ raptr blueprint init <server-id> <folder> [--link] [--only-changes]
                                    --only-changes keeps only settings changed from the
                                    defaults (starts a throwaway copy once to compare)
 raptr blueprint test [server] [path] [--accept-eula] [--dummy-secrets] [--timeout <minutes>]
-                [--profile <name>]
+                [--profile <name>] [--dev]
                                    Boot a throwaway copy of each server (or one) with the
                                    blueprint applied, and check it starts (its `check` lines);
                                    secrets from the environment or .env
 
 --profile <name> uses one of the blueprint's [profiles]: what differs on some machines
 (memory, heap, JVM flags, variables, port). Without it, the blueprint as written.
+--dev takes each plugin that has a `dev` path from that file when it exists, as dev mode
+does: for testing plugins this checkout has just built, before they're published.
 raptr blueprint schema             The JSON Schema, for editors
 
 [path] is the repo or the blueprint file; default: here. The blueprint is looked for at
@@ -88,6 +90,7 @@ pub(crate) fn blueprint(args: &[String]) -> Result<()> {
                 args.iter().any(|a| a == "--dry-run"),
                 take,
                 profile,
+                args.iter().any(|a| a == "--dev"),
             )
         }
         Some("init") => {
@@ -124,6 +127,7 @@ pub(crate) fn blueprint(args: &[String]) -> Result<()> {
                 args.iter().any(|a| a == "--dummy-secrets"),
                 std::time::Duration::from_secs(timeout * 60),
                 profile,
+                args.iter().any(|a| a == "--dev"),
             )
         }
         Some("schema") => {
@@ -239,6 +243,7 @@ fn lock_cmd(path: Option<&str>, update: bool) -> Result<()> {
 /// What a folder applied by the CLI remembers between runs.
 const STATE_FILE: &str = ".raptr-blueprint.json";
 
+#[allow(clippy::too_many_arguments)]
 fn apply_cmd(
     server: &str,
     folder: &Path,
@@ -247,6 +252,7 @@ fn apply_cmd(
     dry_run: bool,
     take: BTreeSet<String>,
     profile: Option<&str>,
+    dev: bool,
 ) -> Result<()> {
     let loaded = load_as(path, profile)?;
     std::fs::create_dir_all(folder).with_context(|| format!("making {}", folder.display()))?;
@@ -295,7 +301,7 @@ fn apply_cmd(
             github_token: token,
             commit: checkout_commit(&loaded.root),
             locked,
-            dev: false,
+            dev,
             take,
             values: Some(&values),
             known: Default::default(),
@@ -429,6 +435,7 @@ fn test(
     dummy_secrets: bool,
     timeout: std::time::Duration,
     profile: Option<&str>,
+    dev: bool,
 ) -> Result<()> {
     use raptr_core::{Event, NewServer, ServerState};
     let loaded = load_as(path, profile)?;
@@ -470,17 +477,21 @@ fn test(
             if let Some(memory) = server.memory {
                 values.insert("MEMORY".to_string(), memory.to_string());
             }
-            let id = core.create(NewServer {
-                name: name.clone(),
-                recipe: recipe.id.clone(),
-                version: server.version.clone().unwrap_or_default(),
-                values,
-                eula_accepted: accept_eula,
-                backend: None,
-                modpack: None,
-                loader_version: None,
-                trust_native: false,
-            })?;
+            // From the egg, so one that only runs in a container is set up for that.
+            let id = core.create_from_egg(
+                &egg,
+                NewServer {
+                    name: name.clone(),
+                    recipe: recipe.id.clone(),
+                    version: server.version.clone().unwrap_or_default(),
+                    values,
+                    eula_accepted: accept_eula,
+                    backend: None,
+                    modpack: None,
+                    loader_version: None,
+                    trust_native: false,
+                },
+            )?;
             print!("Installing… ");
             wait(
                 &core,
@@ -547,7 +558,7 @@ fn test(
                     github_token: lock::github_token(),
                     commit: checkout_commit(&loaded.root),
                     locked: false,
-                    dev: false,
+                    dev,
                     take: BTreeSet::new(),
                     values: Some(&values),
                     known: Default::default(),
