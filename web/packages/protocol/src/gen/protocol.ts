@@ -28,7 +28,7 @@ export interface HelloResult {
    */
   window: boolean;
   /**
-   * The app that started this engine for itself (`raptr serve --guest marble`), when
+   * The app that started this engine for itself (`raptr serve --guest swoop`), when
    * one did. A guest engine hands its servers over (`handoff`) when the Raptr app opens.
    */
   guest: string | null;

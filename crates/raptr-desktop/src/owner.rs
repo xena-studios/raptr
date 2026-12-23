@@ -4,7 +4,7 @@
 //!
 //! [`start`] claims the folder ([`control::claim`]): it takes it over from a guest
 //! engine, more than once if the guest's app starts it again in the moment between (the
-//! race packaged QA found with Marble), and otherwise becomes a client of the owner. While
+//! race packaged QA found with Swoop), and otherwise becomes a client of the owner. While
 //! a client, losing the owner (it quit, or handed over) claims the folder again, so the
 //! app owns it once nobody else does. The window never waits on a claim that went
 //! nowhere: calls fail with what's wrong, and once there's an engine the window is told
@@ -326,7 +326,7 @@ mod tests {
                 let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
                 let (id, method) = (&request["id"], request["method"].as_str().unwrap());
                 let result = match method {
-                    "hello" => json!({ "app": "raptr", "guest": "marble" }),
+                    "hello" => json!({ "app": "raptr", "guest": "swoop" }),
                     "list_servers" => json!([]),
                     _ => json!({}),
                 };

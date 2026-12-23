@@ -99,7 +99,7 @@ pub struct ModpackPlan {
 }
 
 /// The Modrinth modpack a server was made from (server_status), so another app can
-/// install the same pack for its players: Marble's invite links carry `version_id`.
+/// install the same pack for its players: Swoop's invite links carry `version_id`.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct ServerModpack {
     /// Its Modrinth project.

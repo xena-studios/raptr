@@ -2,7 +2,7 @@
 //!
 //! The app takes the folder over from a guest engine (decision 0012), but the guest's app
 //! may start a guest again in the moment between the old one letting go and the app
-//! owning the folder (Marble did, in packaged QA). Rather than stop there, [`claim`] asks
+//! owning the folder (Swoop did, in packaged QA). Rather than stop there, [`claim`] asks
 //! the new guest to hand over too, and after [`HANDOFFS`] of those, or when the owner
 //! isn't a guest, settles for being a client of whoever owns the folder.
 
@@ -47,7 +47,7 @@ pub fn claim(core: &Core, on_show: Option<Hook>) -> Result<Claim, StartError> {
 }
 
 /// [`claim`], taking over from a guest with `take_over` (tests use it to start another
-/// guest right after one lets go, as Marble did).
+/// guest right after one lets go, as Swoop did).
 #[doc(hidden)]
 pub fn claim_with(
     core: &Core,
