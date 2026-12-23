@@ -6,6 +6,10 @@ and [Conventional Commits](https://www.conventionalcommits.org).
 ## [Unreleased]
 
 ### Added
+
+- `raptr blueprint test --dev` and `apply --dev` take each plugin that has a `dev` path from
+  that file when it exists, as dev mode does. A repo that builds its own plugins can now
+  boot-test them in the workflow that built them, before any artifact is published.
 - **Blueprint profiles:** a blueprint can say what differs on some machines.
   `[profiles.local.servers.survival]` gives a server its own `memory`, `java` heap and
   flags, `variables` and `port`, and a link picks one profile (when linking, making
@@ -20,6 +24,9 @@ and [Conventional Commits](https://www.conventionalcommits.org).
   the same pack.
 
 ### Fixed
+
+- `raptr blueprint test` can boot a server whose egg only runs in a container (NanoLimbo):
+  it stopped with "Pick what kind of server to make."
 - **Raptr stuck on "Raptr is still starting":** when Marble started its guest engine again
   just as the app took its servers over, the app never got the data folder. It now asks
   that guest to hand over too, and otherwise works as a client of whichever engine owns
