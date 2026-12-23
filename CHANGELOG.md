@@ -5,6 +5,10 @@ and [Conventional Commits](https://www.conventionalcommits.org).
 
 ## [Unreleased]
 
+## [0.1.1]
+
+[Release notes](docs/releases/v0.1.1.md).
+
 ### Added
 
 - The blueprint action downloads a released raptr instead of compiling it when
@@ -106,5 +110,6 @@ notes](docs/releases/v0.1.0.md).
 - The phone app's safe areas on iOS aren't checked on a device yet.
 - A Windows computer can't be reached as another machine (no service yet).
 
-[Unreleased]: https://github.com/xena-studios/raptr/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/xena-studios/raptr/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/xena-studios/raptr/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/xena-studios/raptr/releases/tag/v0.1.0
