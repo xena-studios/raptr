@@ -7,6 +7,10 @@ and [Conventional Commits](https://www.conventionalcommits.org).
 
 ### Added
 
+- The blueprint action downloads a released raptr instead of compiling it when
+  `raptr-version` is a release tag (`v0.2.0`), and checks it against the release's
+  `SHA256SUMS`. A branch or commit still compiles. A boot test in CI drops from about
+  twenty minutes of building to seconds.
 - `raptr blueprint test --dev` and `apply --dev` take each plugin that has a `dev` path from
   that file when it exists, as dev mode does. A repo that builds its own plugins can now
   boot-test them in the workflow that built them, before any artifact is published.
