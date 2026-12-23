@@ -23,16 +23,13 @@ inputs:
     description: More arguments for the command (e.g. --update, --timeout 15)
     default: ""
   raptr-version:
-    description: The Raptr to use (a branch, or a tag like v1.0.0)
+    description: "The Raptr to use: a tag like v1.0.0 (downloaded ready-made, in seconds) or a branch (compiled, which takes many minutes the first time)"
     default: main
 runs:
   using: composite
   steps:
-    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
-      with:
-        toolchain: stable
-    # A branch moves, so it's pinned to its newest commit: the cached raptr is reused only
-    # while the branch hasn't changed. A tag stays put.
+    # A branch moves, so it's pinned to its newest commit: the compiled raptr is reused
+    # only while the branch hasn't changed. A tag stays put.
     - name: Which raptr
       id: which
       shell: bash
@@ -47,12 +44,60 @@ runs:
             if [ -z "$sha" ]; then echo "no branch or tag $VERSION in xena-studios/raptr" >&2; exit 1; fi
             echo "key=$sha" >> "$GITHUB_OUTPUT" ;;
         esac
+    # A release has the `raptr` command ready-made for Linux and macOS: seconds to
+    # download, where compiling takes many minutes. Its checksum is checked against the
+    # release's SHA256SUMS. Anything else (a branch, Windows, a release without the
+    # file) is compiled below.
+    - name: Download raptr
+      id: download
+      shell: bash
+      env:
+        KEY: ${{ steps.which.outputs.key }}
+      run: |
+        set -euo pipefail
+        case "$KEY" in v[0-9]*) ;; *) exit 0 ;; esac
+        case "$RUNNER_OS" in Linux) os=linux ;; macOS) os=macos ;; *) exit 0 ;; esac
+        case "$RUNNER_ARCH" in X64) arch=x64 ;; ARM64) arch=arm64 ;; *) exit 0 ;; esac
+        asset="raptr-cli-$os-$arch.tar.gz"
+        base="https://github.com/xena-studios/raptr/releases/download/$KEY"
+        dir="$RUNNER_TEMP/raptr-$KEY"
+        mkdir -p "$dir"
+        cd "$dir"
+        for file in "$asset" SHA256SUMS; do
+          # Some curl builds exit 0 on a 404 when retrying, so the file
+          # arriving is the test, not the exit code.
+          rm -f "$file"
+          curl -fsSL --retry 3 -o "$file" "$base/$file" || true
+          if [ ! -s "$file" ]; then
+            echo "$KEY has no $file to download: compiling instead"
+            exit 0
+          fi
+        done
+        want="$(awk -v f="$asset" '$2 == f { print $1 }' SHA256SUMS)"
+        if command -v sha256sum >/dev/null; then
+          have="$(sha256sum "$asset" | cut -d' ' -f1)"
+        else
+          have="$(shasum -a 256 "$asset" | cut -d' ' -f1)"
+        fi
+        if [ -z "$want" ] || [ "$want" != "$have" ]; then
+          echo "$asset doesn't match the checksum in $KEY's SHA256SUMS" >&2
+          exit 1
+        fi
+        tar -xzf "$asset"
+        echo "$dir" >> "$GITHUB_PATH"
+        echo "done=true" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master 2026-11-15
+      if: steps.download.outputs.done != 'true'
+      with:
+        toolchain: stable
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      if: steps.download.outputs.done != 'true'
       with:
         shared-key: raptr-${{ steps.which.outputs.key }}
         cache-bin: "true"
         cache-targets: "false"
-    - name: Install raptr
+    - name: Compile raptr
+      if: steps.download.outputs.done != 'true'
       shell: bash
       env:
         KEY: ${{ steps.which.outputs.key }}
