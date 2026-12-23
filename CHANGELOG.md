@@ -24,7 +24,7 @@ and [Conventional Commits](https://www.conventionalcommits.org).
   servers from a blueprint, or later in Settings → Blueprint). So one blueprint runs on
   a laptop and on the production machine. `raptr blueprint apply` and `test` take
   `--profile <name>`.
-- **Guest engines:** `raptr serve --guest <app>` is an engine another app (Marble) starts
+- **Guest engines:** `raptr serve --guest <app>` is an engine another app (Swoop) starts
   for itself. When the Raptr app opens, it takes the servers over (`handoff`): they stop
   to save and start again in the app, instead of the app saying "already running".
 - **Which pack a server came from:** `server_status` has `modpack`, the Modrinth pack a
@@ -35,7 +35,7 @@ and [Conventional Commits](https://www.conventionalcommits.org).
 
 - `raptr blueprint test` can boot a server whose egg only runs in a container (NanoLimbo):
   it stopped with "Pick what kind of server to make."
-- **Raptr stuck on "Raptr is still starting":** when Marble started its guest engine again
+- **Raptr stuck on "Raptr is still starting":** when Swoop started its guest engine again
   just as the app took its servers over, the app never got the data folder. It now asks
   that guest to hand over too, and otherwise works as a client of whichever engine owns
   the folder (also `raptr serve`, where it used to say "already running" and quit),

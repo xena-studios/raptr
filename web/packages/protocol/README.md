@@ -21,7 +21,7 @@ See [decision 0007](../../../docs/decisions/0007-stack.md).
 
 ## From another app
 
-Other apps that drive Raptr's engine (Marble, decision 0012) use the package straight from
+Other apps that drive Raptr's engine (Swoop, decision 0012) use the package straight from
 Git, pinned to a commit: pnpm takes the folder, and the TypeScript is compiled by the
 app's own Vite and `tsc` (it exports `.ts`, so the app's tsconfig needs
 `allowImportingTsExtensions` and `moduleResolution: "Bundler"`, like `tsconfig.base.json`).
