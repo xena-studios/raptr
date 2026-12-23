@@ -9,7 +9,9 @@ base=$1
 head=$2
 fail=0
 
-for sha in $(git rev-list --no-merges "$base..$head"); do
+# On its own line, so a range git can't read fails the check: inside the loop it would pass.
+commits=$(git rev-list --no-merges "$base..$head")
+for sha in $commits; do
   author=$(git show -s --format='%an <%ae>' "$sha")
   case "$author" in
     *"[bot] <"* | *"[bot]@users.noreply.github.com>")
