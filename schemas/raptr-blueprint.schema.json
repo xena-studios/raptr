@@ -68,6 +68,13 @@
         "$ref": "#/$defs/Database"
       },
       "default": {}
+    },
+    "profiles": {
+      "description": "What differs on some machines, by name (`local`, `production`): a server linked\nwith a profile gets its values over the blueprint's own.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Profile"
+      }
     }
   },
   "additionalProperties": false,
@@ -591,6 +598,69 @@
             "type": "string"
           },
           "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "Profile": {
+      "description": "What differs where a blueprint runs with this profile: a laptop with less memory,\na test machine without production's JVM flags. A link names at most one profile.",
+      "type": "object",
+      "properties": {
+        "servers": {
+          "description": "The servers it changes, by name (from `[servers]`).",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ProfileServer"
+          },
+          "default": {}
+        }
+      },
+      "additionalProperties": false
+    },
+    "ProfileServer": {
+      "description": "One server's values in a profile. What it leaves out stays as the blueprint has it.",
+      "type": "object",
+      "properties": {
+        "memory": {
+          "description": "Memory in MiB.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "default": null
+        },
+        "java": {
+          "description": "The heap and JVM flags, each replacing the server's when given. `flags = \"\"`\ntakes the server's flags away.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Java"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "variables": {
+          "description": "The egg's variables, set over the server's.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "port": {
+          "description": "The port it wants.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": null
         }
       },
       "additionalProperties": false

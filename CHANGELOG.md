@@ -6,6 +6,12 @@ and [Conventional Commits](https://www.conventionalcommits.org).
 ## [Unreleased]
 
 ### Added
+- **Blueprint profiles:** a blueprint can say what differs on some machines.
+  `[profiles.local.servers.survival]` gives a server its own `memory`, `java` heap and
+  flags, `variables` and `port`, and a link picks one profile (when linking, making
+  servers from a blueprint, or later in Settings → Blueprint). So one blueprint runs on
+  a laptop and on the production machine. `raptr blueprint apply` and `test` take
+  `--profile <name>`.
 - **Guest engines:** `raptr serve --guest <app>` is an engine another app (Marble) starts
   for itself. When the Raptr app opens, it takes the servers over (`handoff`): they stop
   to save and start again in the app, instead of the app saying "already running".

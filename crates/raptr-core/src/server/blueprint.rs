@@ -49,6 +49,8 @@ pub struct Preview {
     /// The server runs on this computer (not in a container), so the blueprint's jars
     /// and plugins run as the user.
     pub runs_here: bool,
+    /// The blueprint's profiles, by name.
+    pub profiles: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -75,6 +77,8 @@ pub struct Summary {
     /// A container engine answers here, so an untrusted blueprint's servers can run in
     /// containers.
     pub containers: bool,
+    /// Its profiles, by name: what differs on some machines.
+    pub profiles: Vec<String>,
 }
 
 /// How a sync ended.
@@ -320,7 +324,7 @@ fn fetch(paths: &crate::storage::paths::Paths, link: &BlueprintLink) -> Result<F
             ))
         })?,
     };
-    let loaded = Loaded::read_in(&file, root)?;
+    let loaded = Loaded::read_in(&file, root)?.use_profile(link.profile.as_deref())?;
     Ok(Fetched {
         commit,
         subject,
@@ -980,6 +984,10 @@ impl Core {
         link.repo = normalize_repo(&link.repo);
         link.synced = None;
         link.sync_at_next_start = false;
+        link.profile = link
+            .profile
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
         let paths = inner.paths.clone();
         let probe = link.clone();
         let fetched = blocking(move || fetch(&paths, &probe)).await?;
@@ -1044,6 +1052,7 @@ impl Core {
             latest: None,
             dev: false,
             trusted: false,
+            profile: None,
         };
         let local = local_folder(&link.repo).is_some();
         let fetched = blocking(move || fetch(&paths, &link)).await?;
@@ -1052,6 +1061,7 @@ impl Core {
             == crate::runtime::docker::DockerStatus::Running;
         Ok(Summary {
             servers: b.servers.keys().cloned().collect(),
+            profiles: b.profiles.keys().cloned().collect(),
             plugins: b.plugins.keys().cloned().collect(),
             repo_eggs: b
                 .servers
@@ -1114,6 +1124,7 @@ impl Core {
         let config = inner.config(id)?;
         Ok(Preview {
             once,
+            profiles: fetched.loaded.blueprint.profiles.keys().cloned().collect(),
             trusted: link.trusted,
             runs_here: config.backend == crate::model::BackendKind::Native,
             databases,
@@ -1159,12 +1170,19 @@ impl Core {
         sync_before_start: Option<bool>,
         auto: Option<crate::model::AutoSync>,
         trusted: Option<bool>,
+        profile: Option<String>,
     ) -> Result<()> {
         use crate::model::AutoSync;
         self.inner.modify_config(id, |c| {
             let link = c.blueprint.as_mut().ok_or_else(|| {
                 Error::InvalidState("This server isn't linked to a blueprint.".into())
             })?;
+            // Its values reach the server at the next sync, which says so if the
+            // blueprint has no such profile. Empty: the blueprint as written.
+            if let Some(profile) = profile {
+                let profile = profile.trim().to_string();
+                link.profile = (!profile.is_empty()).then_some(profile);
+            }
             if let Some(on) = sync_before_start {
                 link.sync_before_start = on;
             }
@@ -1969,6 +1987,7 @@ impl Core {
                     dev: false,
                     // The user's own folder, just written from their own server.
                     trusted: true,
+                    profile: None,
                 });
                 Ok(())
             })?;
@@ -2507,6 +2526,7 @@ impl Core {
     /// grouped under its name, with free ports, and synced once installed. Returns their
     /// ids. A blueprint the user doesn't trust runs its servers in containers; with no
     /// container engine here, it needs `trusted` (the user's "I trust this blueprint").
+    #[allow(clippy::too_many_arguments)]
     pub async fn blueprint_create(
         &self,
         repo: &str,
@@ -2515,6 +2535,7 @@ impl Core {
         only: Vec<String>,
         accept_eula: bool,
         trusted: bool,
+        profile: Option<String>,
     ) -> Result<Vec<String>> {
         use crate::model::BackendKind;
         let inner = self.inner.clone();
@@ -2531,6 +2552,7 @@ impl Core {
             latest: None,
             dev: false,
             trusted,
+            profile: profile.filter(|p| !p.trim().is_empty()),
         };
         let paths = inner.paths.clone();
         let probe = link.clone();

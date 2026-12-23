@@ -1371,13 +1371,13 @@ pub static METHODS: &[Method] = &[
     .needs(Permission::Admin),
     method::<BlueprintRepo, BlueprintServers>(
         "blueprint_servers",
-        "What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Its servers, plugins, eggs from the repo, and whether its servers could run in containers here. Fetches the repo.",
+        "What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Its servers, plugins, eggs from the repo, its profiles (what differs on some machines), and whether its servers could run in containers here. Fetches the repo.",
     )
     .read_only()
     .needs(Permission::Status),
     method::<BlueprintLinkParams, BlueprintPreview>(
         "blueprint_link",
-        "Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. Blueprints bring plugins (code): ask the user first and pass confirm. A server on this computer only syncs from a blueprint the user trusts (trusted, their own choice).",
+        "Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. Returns what a first sync would change; nothing changes until blueprint_sync. When the blueprint has profiles, ask the user which one this machine uses (or none) and pass it as profile. Blueprints bring plugins (code): ask the user first and pass confirm. A server on this computer only syncs from a blueprint the user trusts (trusted, their own choice).",
     )
     .ask_first()
     .needs(Permission::Settings),
@@ -1424,7 +1424,7 @@ pub static METHODS: &[Method] = &[
     .needs(Permission::Settings),
     method::<BlueprintCreate, BlueprintCreated>(
         "blueprint_create",
-        "Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Show the user what blueprint_servers says it brings first. Unless the user trusts the blueprint (trusted, their own choice), its servers run in containers; with no container engine, nothing is made. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm.",
+        "Make a blueprint's servers here (all of them, or the ones named): each linked to it, grouped under its name, with free ports, and synced once installed. Show the user what blueprint_servers says it brings first, and when it has profiles, ask which one this machine uses (or none). Unless the user trusts the blueprint (trusted, their own choice), its servers run in containers; with no container engine, nothing is made. If they have a EULA, show it to the user and only pass accept_eula when they agree. Blueprints bring plugins (code): ask the user first and pass confirm.",
     )
     .ask_first()
     .needs(Permission::Admin),
@@ -1446,7 +1446,7 @@ pub static METHODS: &[Method] = &[
     )
     .needs(Permission::Admin)
     .local_only(),
-    method::<BlueprintSettings, BlueprintStatus>("blueprint_settings", "Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only).")
+    method::<BlueprintSettings, BlueprintStatus>("blueprint_settings", "Change how a linked server syncs: before every start, what it does when its branch gets new commits (off, notify, or sync at the next start, for a trusted blueprint only), and which of the blueprint's profiles it uses (its memory, heap, JVM flags, variables and port change at the next sync).")
     .needs(Permission::Settings),
     method::<BlueprintTrust, BlueprintStatus>(
         "blueprint_trust",

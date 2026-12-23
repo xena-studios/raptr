@@ -149,6 +149,39 @@ databases = ["luckperms"]
   `LUCKPERMS_DB_PASSWORD` in the environment (or `.env`), and `raptr blueprint test` gives
   them stand-in values (no database is made for a test).
 
+## Profiles
+
+One blueprint often runs on more than one machine: your own computer, with less memory,
+and the machine players join. A **profile** is what differs on some of them:
+
+```toml
+[servers.survival]
+egg = "minecraft/paper"
+memory = 12800                    # what production gets
+java = { heap = "10240" }
+
+[profiles.local.servers.survival]
+memory = 4096                     # what a machine with the "local" profile gets
+java = { heap = "3072" }
+
+[profiles.local.servers.proxy]
+java = { flags = "" }             # without the proxy's production flags
+```
+
+- A profile can change a server's `memory`, `java` (`heap` and `flags`, each by itself;
+  `flags = ""` takes the server's flags away), `variables` and `port`. What it leaves
+  out stays as the blueprint has it. Files, plugins and the server type are the same
+  everywhere.
+- Pick the profile when you link a server or make servers **From a blueprint…**, and
+  change it later in **Settings** → **Blueprint** → **Profile**. The sync preview shows
+  what changes ("Memory: 12800 → 4096 MB").
+- **None** is the blueprint as written, so write the blueprint for production and make
+  profiles the exceptions.
+- If a server's profile is removed from the blueprint, its syncs stop and say which
+  profiles there are, rather than quietly running it with other values.
+- From a terminal, `raptr blueprint apply` and `raptr blueprint test` take
+  `--profile <name>`, and `raptr blueprint check` lists a blueprint's profiles.
+
 ## Dev mode
 
 Link a server to your own checkout (a folder on this computer), trust it, and turn on
@@ -277,5 +310,6 @@ From a terminal:
 raptr blueprint check                      # the file and its lock, no network
 raptr blueprint lock --update              # pin the newest plugins
 raptr blueprint test --accept-eula         # boot each server and wait for its check lines
+raptr blueprint test --profile local       # the same, as a machine with that profile runs it
 raptr blueprint apply survival ./server    # put one server into a folder (outside Raptr)
 ```

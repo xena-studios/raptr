@@ -87,6 +87,7 @@ fn a_server_links_previews_and_syncs_from_git() {
         latest: None,
         dev: false,
         trusted: true,
+        profile: None,
     };
     assert!(
         core.block_on(core.blueprint_link(&id, link("nope")))
@@ -157,7 +158,7 @@ fn a_server_links_previews_and_syncs_from_git() {
     // Sync before every start: the start syncs first.
     write(&repo, "server/files/motd.txt", "hello again\n");
     git(&repo, &["commit", "--quiet", "-am", "motd"]);
-    core.blueprint_settings(&id, Some(true), None, None)
+    core.blueprint_settings(&id, Some(true), None, None, None)
         .unwrap();
     core.start(&id).unwrap();
     let mut console = Vec::new();
@@ -198,6 +199,7 @@ fn a_folder_on_this_computer_syncs_as_it_is() {
         latest: None,
         dev: false,
         trusted: true,
+        profile: None,
     };
     let preview = core.block_on(core.blueprint_link(&id, link)).unwrap();
     assert_eq!(preview.commit, "folder");
@@ -207,6 +209,74 @@ fn a_folder_on_this_computer_syncs_as_it_is() {
         std::fs::read_to_string(core.paths().server(&id).join("a.txt")).unwrap(),
         "uncommitted\n"
     );
+}
+
+/// A profile gives a machine its own memory, heap and flags over the blueprint's, and
+/// changing the link's profile changes them at the next sync.
+#[test]
+fn a_links_profile_sets_what_differs_on_this_machine() {
+    let (dir, core, id) = setup();
+    let repo = dir.path().join("checkout");
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        r#"format = 1
+[servers.game]
+egg = "minecraft/paper"
+memory = 8192
+java = { heap = "6000", flags = "-Dprod=1" }
+
+[profiles.local.servers.game]
+memory = 2048
+java = { heap = "1500", flags = "" }
+"#,
+    );
+    let summary = core
+        .block_on(core.blueprint_servers(&repo.display().to_string(), None, None))
+        .unwrap();
+    assert_eq!(summary.profiles, ["local"]);
+
+    let mut link = link_to(&repo, "game");
+    link.profile = Some("staging".into());
+    let err = core
+        .block_on(core.blueprint_link(&id, link.clone()))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("no profile \"staging\""), "{err}");
+
+    link.profile = Some("local".into());
+    let preview = core.block_on(core.blueprint_link(&id, link)).unwrap();
+    assert!(
+        preview.settings.iter().any(|s| s.contains("2048 MB")),
+        "{:?}",
+        preview.settings
+    );
+    core.block_on(core.blueprint_sync(&id, vec![], false))
+        .unwrap();
+    let config = core.server(&id).unwrap().config;
+    assert_eq!(config.values["MEMORY"], "2048");
+    let java = config.java.unwrap();
+    assert_eq!(java.heap_mb, Some(1500));
+    assert!(java.flags.is_empty(), "{:?}", java.flags);
+
+    // Back to the blueprint as written.
+    core.blueprint_settings(&id, None, None, None, Some(String::new()))
+        .unwrap();
+    assert_eq!(
+        core.server(&id).unwrap().config.blueprint.unwrap().profile,
+        None
+    );
+    let preview = core.block_on(core.blueprint_preview(&id)).unwrap();
+    assert!(
+        preview.settings.iter().any(|s| s.contains("8192 MB")),
+        "{:?}",
+        preview.settings
+    );
+    core.block_on(core.blueprint_sync(&id, vec![], false))
+        .unwrap();
+    let config = core.server(&id).unwrap().config;
+    assert_eq!(config.values["MEMORY"], "8192");
+    assert_eq!(config.java.unwrap().flags, ["-Dprod=1"]);
 }
 
 #[test]
@@ -232,6 +302,7 @@ fn a_sync_that_breaks_the_server_is_undone() {
         latest: None,
         dev: false,
         trusted: true,
+        profile: None,
     };
     core.block_on(core.blueprint_link(&id, link)).unwrap();
     core.block_on(core.blueprint_sync(&id, vec![], false))
@@ -348,6 +419,7 @@ fn releases_pins_promotion_and_new_commits() {
         latest: None,
         dev: false,
         trusted: true,
+        profile: None,
     };
     let preview = core
         .block_on(core.blueprint_link(&dev, link.clone()))
@@ -454,6 +526,7 @@ fn link_to(repo: &Path, server: &str) -> BlueprintLink {
         latest: None,
         dev: false,
         trusted: true,
+        profile: None,
     }
 }
 
@@ -766,14 +839,15 @@ fn an_untrusted_blueprint_never_syncs_into_a_server_on_this_computer() {
             &id,
             None,
             Some(raptr_core::model::AutoSync::NextStart),
-            None
+            None,
+            None,
         )
         .is_err()
     );
     assert!(core.blueprint_dev(&id, true).is_err());
 
     // Trusted, it syncs.
-    core.blueprint_settings(&id, None, None, Some(true))
+    core.blueprint_settings(&id, None, None, Some(true), None)
         .unwrap();
     core.block_on(core.blueprint_sync(&id, vec![], false))
         .unwrap();

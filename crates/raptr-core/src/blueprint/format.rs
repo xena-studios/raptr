@@ -40,6 +40,39 @@ pub struct Blueprint {
     /// for the blueprint and links it to the servers that list it.
     #[serde(default)]
     pub databases: BTreeMap<String, Database>,
+    /// What differs on some machines, by name (`local`, `production`): a server linked
+    /// with a profile gets its values over the blueprint's own.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profiles: BTreeMap<String, Profile>,
+}
+
+/// What differs where a blueprint runs with this profile: a laptop with less memory,
+/// a test machine without production's JVM flags. A link names at most one profile.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    /// The servers it changes, by name (from `[servers]`).
+    #[serde(default)]
+    pub servers: BTreeMap<String, ProfileServer>,
+}
+
+/// One server's values in a profile. What it leaves out stays as the blueprint has it.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileServer {
+    /// Memory in MiB.
+    #[serde(default)]
+    pub memory: Option<u64>,
+    /// The heap and JVM flags, each replacing the server's when given. `flags = ""`
+    /// takes the server's flags away.
+    #[serde(default)]
+    pub java: Option<Java>,
+    /// The egg's variables, set over the server's.
+    #[serde(default)]
+    pub variables: BTreeMap<String, String>,
+    /// The port it wants.
+    #[serde(default)]
+    pub port: Option<u16>,
 }
 
 /// A database the blueprint's servers use. Its password never goes in Git: servers
@@ -401,6 +434,51 @@ impl std::fmt::Display for Problem {
 }
 
 impl Blueprint {
+    /// The blueprint as a link with this profile sees it: each server's memory, heap,
+    /// flags, variables and port taken from the profile where it gives them. `None`
+    /// is the blueprint as written.
+    pub fn with_profile(mut self, profile: Option<&str>) -> Result<Blueprint, String> {
+        let Some(name) = profile.filter(|p| !p.is_empty()) else {
+            return Ok(self);
+        };
+        let Some(chosen) = self.profiles.get(name).cloned() else {
+            let has: Vec<&str> = self.profiles.keys().map(String::as_str).collect();
+            return Err(if has.is_empty() {
+                format!("The blueprint has no profile {name:?} (it has none).")
+            } else {
+                format!(
+                    "The blueprint has no profile {name:?}; it has {}.",
+                    has.join(", ")
+                )
+            });
+        };
+        for (server, over) in chosen.servers {
+            let Some(s) = self.servers.get_mut(&server) else {
+                continue;
+            };
+            if over.memory.is_some() {
+                s.memory = over.memory;
+            }
+            if over.port.is_some() {
+                s.port = over.port;
+            }
+            if let Some(java) = over.java {
+                let base = s.java.get_or_insert(Java {
+                    heap: None,
+                    flags: None,
+                });
+                if java.heap.is_some() {
+                    base.heap = java.heap;
+                }
+                if java.flags.is_some() {
+                    base.flags = java.flags;
+                }
+            }
+            s.variables.extend(over.variables);
+        }
+        Ok(self)
+    }
+
     /// Reads a blueprint's text. A syntax error or an unknown key says where (line and
     /// column).
     pub fn parse(text: &str) -> Result<Blueprint, Problem> {
@@ -628,6 +706,45 @@ impl Blueprint {
                         format!("{at}.after"),
                         format!("{other:?} isn't one of the servers"),
                     );
+                }
+            }
+        }
+        for (profile, def) in &self.profiles {
+            if !is_name(profile) {
+                problem(
+                    format!("profiles.{profile}"),
+                    "names use lowercase letters, digits, - and _".into(),
+                );
+            }
+            for (name, over) in &def.servers {
+                let at = format!("profiles.{profile}.servers.{name}");
+                if !self.servers.contains_key(name) {
+                    problem(at.clone(), format!("{name:?} isn't one of the servers"));
+                }
+                if over.memory == Some(0) {
+                    problem(format!("{at}.memory"), "can't be 0".into());
+                }
+                if let Some(heap) = over.java.as_ref().and_then(|j| j.heap.as_deref())
+                    && parse_heap(heap).is_none()
+                {
+                    problem(
+                        format!("{at}.java.heap"),
+                        format!("{heap:?} isn't a share (\"80%\") or MiB (\"4096\")"),
+                    );
+                }
+                for key in over.variables.keys() {
+                    if !is_env_name(key) {
+                        problem(
+                            format!("{at}.variables.{key}"),
+                            "variable names are letters, digits and _".into(),
+                        );
+                    }
+                    if self.secrets.contains_key(key) {
+                        problem(
+                            format!("{at}.variables.{key}"),
+                            "is a secret: list it in secrets, not variables".into(),
+                        );
+                    }
                 }
             }
         }

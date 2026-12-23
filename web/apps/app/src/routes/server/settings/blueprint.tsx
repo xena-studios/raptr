@@ -22,6 +22,7 @@ import {
   RefreshCw,
   RotateCw,
   ShieldCheck,
+  SlidersHorizontal,
   Square,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -65,6 +66,7 @@ const UNLINKED: BlueprintStatusResult = {
   behind: false,
   dev: false,
   trusted: false,
+  profile: null,
   databases: [],
 };
 
@@ -109,7 +111,13 @@ export function BlueprintPart({ server }: { server: ServerDetails }) {
       {!b ? (
         <div className="h-16 rounded-lg border bg-card" />
       ) : b.linked ? (
-        <Linked server={server} b={b} secrets={preview.data?.secrets ?? []} onSync={openSync} />
+        <Linked
+          server={server}
+          b={b}
+          secrets={preview.data?.secrets ?? []}
+          profiles={preview.data?.profiles ?? []}
+          onSync={openSync}
+        />
       ) : (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border bg-card px-4 py-3.5">
           <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
@@ -162,11 +170,14 @@ function Linked({
   server,
   b,
   secrets,
+  profiles,
   onSync,
 }: {
   server: ServerDetails;
   b: BlueprintStatusResult;
   secrets: { name: string; ask: string | null; generate: boolean; set: boolean }[];
+  /** The blueprint's profiles, as of the last look at it. */
+  profiles: string[];
   /** Opens the sync preview, looking at the blueprint again. */
   onSync: () => void;
 }) {
@@ -180,6 +191,21 @@ function Linked({
     failed: "Couldn't change it",
     onDone: (r) => queryClient.setQueryData(q.blueprint(id).queryKey, r),
   });
+  // Another profile changes what a sync brings (memory, Java settings, port), so the
+  // preview opens.
+  const profile = useAction({
+    run: (name: string) => raptr.call("blueprint_settings", { id, profile: name }),
+    failed: "Couldn't change it",
+    onDone: (r) => {
+      queryClient.setQueryData(q.blueprint(id).queryKey, r);
+      void queryClient.invalidateQueries({ queryKey: ["blueprint", id] });
+      onSync();
+    },
+  });
+  // The link's own profile stays in the list even when the blueprint dropped it, so
+  // it can be seen and changed.
+  const profileChoices =
+    b.profile && !profiles.includes(b.profile) ? [b.profile, ...profiles] : profiles;
   // Pinning or following again changes what a sync brings, so the preview opens.
   const pin = useAction({
     run: (commit: string | null) => raptr.call("blueprint_pin", { id, commit }),
@@ -344,6 +370,28 @@ function Linked({
             aria-label="Sync before every start"
           />
         </Row>
+        {profileChoices.length > 0 && (
+          <Row
+            icon={<SlidersHorizontal className="size-4" />}
+            label={<label htmlFor={`bp-profile-${id}`}>Profile</label>}
+            help="What differs on this machine: memory, Java settings, port. The blueprint says what each profile changes."
+          >
+            <Select
+              id={`bp-profile-${id}`}
+              className="w-auto"
+              value={b.profile ?? ""}
+              disabled={profile.isPending}
+              onChange={(e) => profile.mutate(e.target.value)}
+            >
+              <option value="">None</option>
+              {profileChoices.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </Select>
+          </Row>
+        )}
         <Row
           icon={<ShieldCheck className="size-4" />}
           label="I trust this blueprint"
@@ -789,6 +837,8 @@ function LinkDialog({
   const [servers, setServers] = useState<string[] | null>(null);
   const [server, setServer] = useState("");
   const [trusted, setTrusted] = useState(false);
+  const [profiles, setProfiles] = useState<string[]>([]);
+  const [profile, setProfile] = useState("");
   const where = { repo: repo.trim(), ref: ref.trim() || null, path: path.trim() || null };
 
   const find = useMutation({
@@ -796,13 +846,22 @@ function LinkDialog({
     onSuccess: (r) => {
       setServers(r.servers);
       setServer(r.servers.length === 1 ? (r.servers[0] as string) : "");
+      setProfiles(r.profiles);
+      setProfile("");
       // A folder on this computer is most likely the user's own.
       setTrusted(r.local);
     },
   });
   const link = useMutation({
     mutationFn: () =>
-      raptr.call("blueprint_link", { id, ...where, server, trusted, confirm: true }),
+      raptr.call("blueprint_link", {
+        id,
+        ...where,
+        server,
+        trusted,
+        profile: profile || null,
+        confirm: true,
+      }),
     onSuccess: (p) => {
       queryClient.setQueryData(q.blueprintPreview(id, true).queryKey, p);
       void queryClient.invalidateQueries({ queryKey: ["blueprint", id], exact: true });
@@ -909,6 +968,26 @@ function LinkDialog({
             <p role="alert" className="text-xs text-danger-text">
               {message(error)}
             </p>
+          )}
+          {servers && server && profiles.length > 0 && (
+            <Field
+              label="Profile"
+              htmlFor="bp-link-profile"
+              help="What differs on this machine: memory, Java settings, port. The blueprint says what each profile changes."
+            >
+              <Select
+                id="bp-link-profile"
+                value={profile}
+                onChange={(e) => setProfile(e.target.value)}
+              >
+                <option value="">None: the blueprint as written</option>
+                {profiles.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </Select>
+            </Field>
           )}
           {servers && server && (
             <>

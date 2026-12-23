@@ -509,6 +509,109 @@ fn unknown_keys_say_where() {
 }
 
 #[test]
+fn a_profile_changes_only_what_it_names() {
+    let text = r#"
+format = 1
+[servers.game]
+egg = "minecraft/paper"
+memory = 8192
+port = 25565
+java = { heap = "80%", flags = "-Dprod=1" }
+variables = { A = "1", B = "2" }
+
+[servers.proxy]
+egg = "minecraft/velocity"
+java = { flags = "-Dauth=prod" }
+
+[profiles.local.servers.game]
+memory = 2048
+java = { heap = "1024" }
+variables = { B = "local" }
+
+[profiles.local.servers.proxy]
+java = { flags = "" }
+port = 25577
+"#;
+    let b = Blueprint::parse(text).unwrap();
+    assert!(b.check(Path::new("."), egg_exists).is_empty());
+
+    // No profile: as written.
+    let plain = b.clone().with_profile(None).unwrap();
+    assert_eq!(plain.servers["game"].memory, Some(8192));
+
+    let local = b.clone().with_profile(Some("local")).unwrap();
+    let game = &local.servers["game"];
+    assert_eq!(game.memory, Some(2048));
+    assert_eq!(game.port, Some(25565), "left out: the blueprint's");
+    let java = game.java.as_ref().unwrap();
+    assert_eq!(java.heap.as_deref(), Some("1024"));
+    assert_eq!(
+        java.flags.as_deref(),
+        Some("-Dprod=1"),
+        "flags left out stay"
+    );
+    assert_eq!(game.variables["A"], "1");
+    assert_eq!(game.variables["B"], "local");
+    let proxy = &local.servers["proxy"];
+    assert_eq!(proxy.port, Some(25577));
+    assert_eq!(
+        proxy.java.as_ref().unwrap().flags.as_deref(),
+        Some(""),
+        "empty flags take the server's away"
+    );
+
+    let err = b.with_profile(Some("staging")).unwrap_err();
+    assert!(
+        err.contains("no profile \"staging\"") && err.contains("local"),
+        "{err}"
+    );
+}
+
+#[test]
+fn profiles_are_checked() {
+    let text = r#"
+format = 1
+[servers.game]
+egg = "minecraft/paper"
+secrets = ["KEY"]
+
+[secrets]
+KEY = { generate = true }
+
+[profiles.Local.servers.game]
+memory = 0
+java = { heap = "lots" }
+variables = { KEY = "x", "bad name" = "y" }
+
+[profiles.other.servers.nope]
+memory = 1024
+"#;
+    let b = Blueprint::parse(text).unwrap();
+    let problems: Vec<String> = b
+        .check(Path::new("."), egg_exists)
+        .iter()
+        .map(|p| p.to_string())
+        .collect();
+    let has = |needle: &str| {
+        assert!(
+            problems.iter().any(|p| p.contains(needle)),
+            "no {needle:?} in {problems:#?}"
+        );
+    };
+    has("profiles.Local: names use lowercase");
+    has("profiles.Local.servers.game.memory: can't be 0");
+    has("profiles.Local.servers.game.java.heap: \"lots\" isn't a share");
+    has("profiles.Local.servers.game.variables.KEY: is a secret");
+    has("variable names are letters");
+    has("profiles.other.servers.nope: \"nope\" isn't one of the servers");
+    // An unknown key in a profile is refused like any other.
+    assert!(
+        Blueprint::parse("format = 1\n[servers.a]\negg = \"minecraft/paper\"\n[profiles.p.servers.a]\nversion = \"1\"\n")
+            .is_err()
+    );
+}
+
+#[test]
 fn circles_in_after_are_found() {
     let b = Blueprint::parse(
         "format = 1\n[servers.a]\negg = \"minecraft/paper\"\nafter = [\"b\"]\n[servers.b]\negg = \"minecraft/paper\"\nafter = [\"a\"]\n",
