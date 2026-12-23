@@ -4303,7 +4303,7 @@ dependencies = [
 
 [[package]]
 name = "raptr-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4319,7 +4319,7 @@ dependencies = [
 
 [[package]]
 name = "raptr-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -4380,7 +4380,7 @@ dependencies = [
 
 [[package]]
 name = "raptr-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -4412,7 +4412,7 @@ dependencies = [
 
 [[package]]
 name = "raptr-relay"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "raw-window-handle"
