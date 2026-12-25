@@ -4,6 +4,8 @@ use std::path::Path;
 use super::apply::{self, ChangeKind, Options, State, Target, What};
 use super::*;
 
+mod templates;
+
 fn write(root: &Path, rel: &str, text: &str) {
     let path = root.join(rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -150,6 +152,7 @@ fn a_blueprint_applies_resyncs_and_undoes() {
         "spawn-limits:\n  monsters: 10\n"
     );
     assert_eq!(read(&folder, "plugins/Core/config.yml"), "db: 'hunter2'\n");
+    assert!(!folder.join("plugins/Core/config.yml.tmpl").exists());
     assert_eq!(
         read(&folder, "plugins/WorldEdit/schematics/spawn.schem"),
         "schematic"

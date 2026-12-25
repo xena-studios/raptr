@@ -1,4 +1,4 @@
-//! `.tmpl` files: `${NAME}` is filled in from the server's values, `${NAME:-default}`
+//! What's in `.tmpl` files: `${NAME}` is filled in from the server's values, `${NAME:-default}`
 //! falls back to a default (when it's unset or empty), and `$${` writes a literal `${`. A linked database's
 //! details are `{{db.luckperms.host}}` (as in eggs' config files), the same as
 //! `${db.luckperms.host}`. Nothing else: no conditionals, no loops. A name that isn't

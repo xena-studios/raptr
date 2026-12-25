@@ -16,6 +16,7 @@
 
 pub mod apply;
 pub mod databases;
+mod files;
 pub mod format;
 pub mod lock;
 pub mod merge;

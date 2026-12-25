@@ -5,6 +5,18 @@ and [Conventional Commits](https://www.conventionalcommits.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- A blueprint's templates stay in the blueprint: a sync puts only the filled-in
+  `config.yml` in the server, not `config.yml.tmpl` beside it. Templates left by earlier
+  syncs are removed at the next one, unless they were changed on the server.
+- A `.tmpl` file used in a blueprint's `merge` is filled in before it's merged; the server
+  got the text `${NAME}` before.
+- A `.tmpl` file used in `seed` is written once and then left to the server, like any
+  other seed. Later syncs said it had left the blueprint.
+- A blueprint's preview no longer says filled-in files will be removed while a secret
+  they need isn't set.
+
 ## [0.1.1]
 
 [Release notes](docs/releases/v0.1.1.md).

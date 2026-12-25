@@ -250,7 +250,9 @@ Editors that read `#:schema` (VS Code with Even Better TOML, IntelliJ) complete 
 - **`seed`**: written only when missing, then left to the server (maps, first configs).
 - **`remove`**: files removed once, for moving a hand-made server over.
 
-A file ending in `.tmpl` is filled in from what the blueprint declares for the server: its
+A file ending in `.tmpl`, in `copy`, `merge` or `seed`, is a template: the server gets the
+finished file, without `.tmpl` in its name, and the template stays in the repo. It's filled
+in from what the blueprint declares for the server: its
 `variables` and `secrets` as `${NAME}` (or `${NAME:-default}`; an optional secret left
 unset is empty), its `databases`' details as `{{db.luckperms.password}}`, and
 `${SERVER_NAME}`, `${PORT}`, `${MEMORY}` and the network's `${servers.*}`. Values go in

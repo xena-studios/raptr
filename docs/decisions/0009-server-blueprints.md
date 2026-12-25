@@ -166,8 +166,8 @@ Three ways to put a file in:
 - **`seed`**: written only when it's missing, then never touched again. For files the
   game changes itself: a map, a first `whitelist.json`, a starting config.
 
-A file ending in `.tmpl` is filled in before every start, and the filled copy only exists
-in the server's folder (below). `remove = ["plugins/OldThing.jar"]` removes files the
+A file ending in `.tmpl` (in `copy`, `merge` or `seed`) is filled in at each sync. The
+server's folder gets only the filled copy, and the repo only the template (below). `remove = ["plugins/OldThing.jar"]` removes files the
 blueprint doesn't own, once, for moving a hand-made server over.
 
 **From whole files to overlays.** "Make overlays from this server" compares each config
