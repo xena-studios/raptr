@@ -7,20 +7,18 @@
 //!    is copied there first, and [`undo`] puts it all back.
 //!
 //! Raptr owns only what it put there (the [`State`]): copies, plugins and filled-in
-//! templates. Files it merged into belong to the server. What leaves the blueprint
+//! templates. Files it merged into, and seeds, belong to the server. What leaves the blueprint
 //! leaves the server, unless it was changed on the server since.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 
-use super::format::{Blueprint, Files, Format, Source, glob_match, is_settings, plain_relative};
+use super::files::{Building, file_name, join};
+use super::format::{Blueprint, Source, glob_match, is_settings, plain_relative};
 use super::lock::{self, Fit, Lock};
-use super::merge;
-use super::template;
 use crate::{Error, Result};
 
 /// What Raptr put in a server from its blueprint, kept between syncs.
@@ -121,13 +119,13 @@ pub struct Change {
 }
 
 #[derive(Debug, Clone)]
-enum Content {
+pub(super) enum Content {
     Bytes(Vec<u8>),
     File(PathBuf),
 }
 
 impl Content {
-    fn read(&self) -> Result<Vec<u8>> {
+    pub(super) fn read(&self) -> Result<Vec<u8>> {
         match self {
             Content::Bytes(b) => Ok(b.clone()),
             Content::File(p) => std::fs::read(p).map_err(Error::io("read", p)),
@@ -143,9 +141,9 @@ impl Content {
 }
 
 #[derive(Debug, Clone)]
-struct Desired {
-    content: Content,
-    what: What,
+pub(super) struct Desired {
+    pub content: Content,
+    pub what: What,
 }
 
 /// What a sync will do. Nothing is written until it's [`apply`]d.
@@ -170,7 +168,7 @@ impl Plan {
     }
 }
 
-fn file_sha256(path: &Path) -> Result<String> {
+pub(super) fn file_sha256(path: &Path) -> Result<String> {
     let mut file = std::fs::File::open(path).map_err(Error::io("open", path))?;
     let mut hasher = sha2::Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -182,191 +180,6 @@ fn file_sha256(path: &Path) -> Result<String> {
         hasher.update(&buf[..n]);
     }
     Ok(hex::encode(hasher.finalize()))
-}
-
-/// `into` + a relative path, as a server path with `/`.
-fn join(into: &str, rel: &str) -> String {
-    let into = into.trim_matches('/');
-    let rel = rel.trim_start_matches("./");
-    if into.is_empty() {
-        rel.to_string()
-    } else if rel.is_empty() {
-        into.to_string()
-    } else {
-        format!("{into}/{rel}")
-    }
-}
-
-/// The server's own file, as bytes; `None` when it isn't there.
-fn current(folder: &Path, rel: &str) -> Option<Vec<u8>> {
-    let path = folder.join(rel);
-    std::fs::symlink_metadata(&path)
-        .ok()
-        .filter(|m| m.is_file())
-        .and_then(|_| std::fs::read(&path).ok())
-}
-
-/// The files of `files`, in order, onto `desired`.
-/// A plan as it's being built.
-#[derive(Default)]
-struct Building {
-    desired: IndexMap<String, Desired>,
-    deletes: Vec<String>,
-    removed: BTreeSet<String>,
-    notes: Vec<String>,
-}
-
-fn add_files(
-    root: &Path,
-    files: &Files,
-    folder: &Path,
-    old: &State,
-    b: &mut Building,
-) -> Result<()> {
-    let Building {
-        desired,
-        deletes,
-        removed,
-        notes,
-    } = b;
-    for entry in files.copy.list() {
-        let src = inside_repo(root, &entry.file)?;
-        if src.is_dir() {
-            for item in walkdir::WalkDir::new(&src)
-                .follow_links(false)
-                .sort_by_file_name()
-            {
-                let item = item.map_err(|e| Error::Other(e.to_string()))?;
-                if item.file_type().is_symlink() {
-                    return Err(Error::InvalidState(format!(
-                        "{} is a symlink; blueprints copy real files only.",
-                        item.path().display()
-                    )));
-                }
-                if !item.file_type().is_file() || item.file_name() == ".DS_Store" {
-                    continue;
-                }
-                let rel = item
-                    .path()
-                    .strip_prefix(&src)
-                    .map_err(|e| Error::Other(e.to_string()))?
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                put(
-                    desired,
-                    join(&entry.into, &rel),
-                    Content::File(item.path().into()),
-                    What::Copy,
-                )?;
-            }
-        } else {
-            let to = if entry.into.is_empty() || entry.into.ends_with('/') {
-                join(&entry.into, &file_name(&entry.file))
-            } else {
-                entry.into.clone()
-            };
-            put(desired, to, Content::File(src), What::Copy)?;
-        }
-    }
-    for m in &files.merge {
-        let format = m
-            .format
-            .or_else(|| Format::of(&m.into))
-            .ok_or_else(|| Error::InvalidState(format!("Can't tell {}'s format.", m.into)))?;
-        let overlay_path = inside_repo(root, &m.file)?;
-        let overlay =
-            std::fs::read_to_string(&overlay_path).map_err(Error::io("read", &overlay_path))?;
-        let base = match desired.get(&m.into) {
-            Some(d) => Some(d.content.read()?),
-            None => current(folder, &m.into),
-        };
-        let Some(base) = base.or_else(|| m.create.then(Vec::new)) else {
-            notes.push(format!(
-                "{} isn't there yet: it's merged at the first sync after the server makes it.",
-                m.into
-            ));
-            continue;
-        };
-        let base = String::from_utf8(base)
-            .map_err(|_| Error::InvalidState(format!("{} isn't a text file.", m.into)))?;
-        let merged = merge::merge(format, &base, &overlay)
-            .map_err(|e| Error::InvalidState(format!("Merging {} into {}: {e}", m.file, m.into)))?;
-        if merged.comments_lost {
-            notes.push(format!(
-                "{} was written again without its comments (it's too unusual to edit by line).",
-                m.into
-            ));
-        }
-        // A merge into a file the blueprint copies stays the blueprint's.
-        let what = match desired.get(&m.into).map(|d| &d.what) {
-            Some(What::Copy) => What::Copy,
-            _ => What::Merge,
-        };
-        put(
-            desired,
-            m.into.clone(),
-            Content::Bytes(merged.text.into_bytes()),
-            what,
-        )?;
-    }
-    for entry in files.seed.list() {
-        let src = inside_repo(root, &entry.file)?;
-        let mut items = Vec::new();
-        if src.is_dir() {
-            for item in walkdir::WalkDir::new(&src).follow_links(false) {
-                let item = item.map_err(|e| Error::Other(e.to_string()))?;
-                if item.file_type().is_file() {
-                    let rel = item
-                        .path()
-                        .strip_prefix(&src)
-                        .map_err(|e| Error::Other(e.to_string()))?
-                        .to_string_lossy()
-                        .replace('\\', "/");
-                    items.push((join(&entry.into, &rel), item.path().to_path_buf()));
-                }
-            }
-        } else {
-            let to = if entry.into.is_empty() || entry.into.ends_with('/') {
-                join(&entry.into, &file_name(&entry.file))
-            } else {
-                entry.into.clone()
-            };
-            items.push((to, src));
-        }
-        for (to, src) in items {
-            if !folder.join(&to).exists() && !desired.contains_key(&to) {
-                put(desired, to, Content::File(src), What::Seed)?;
-            }
-        }
-    }
-    for path in &files.remove {
-        if !old.removed.contains(path) {
-            if folder.join(path).is_file() {
-                deletes.push(path.clone());
-            }
-            removed.insert(path.clone());
-        }
-    }
-    Ok(())
-}
-
-fn file_name(path: &str) -> String {
-    path.rsplit('/').next().unwrap_or(path).to_string()
-}
-
-fn put(
-    desired: &mut IndexMap<String, Desired>,
-    rel: String,
-    content: Content,
-    what: What,
-) -> Result<()> {
-    if is_settings(&rel) {
-        return Err(Error::InvalidState(
-            "A blueprint can't write raptr.toml, Raptr's own settings.".into(),
-        ));
-    }
-    desired.insert(rel, Desired { content, what });
-    Ok(())
 }
 
 /// A plugin's file name on the server: one name, no folders, not Raptr's settings.
@@ -455,26 +268,17 @@ pub async fn plan(
         Error::InvalidState(format!("The blueprint has no server {:?}.", target.name))
     })?;
     let folder = target.folder;
-    let mut building = Building {
-        removed: old.removed.clone(),
-        ..Default::default()
-    };
+    let mut building = Building::new(root, folder, old, opts.values, &server.secrets);
     for layer in &server.layers {
         let files = blueprint
             .layers
             .get(layer)
             .ok_or_else(|| Error::InvalidState(format!("There's no layer {layer:?}.")))?;
-        add_files(root, files, folder, old, &mut building)?;
+        building.add(files)?;
     }
     if let Some(files) = &server.files {
-        add_files(root, files, folder, old, &mut building)?;
+        building.add(files)?;
     }
-    let Building {
-        mut desired,
-        mut deletes,
-        removed,
-        mut notes,
-    } = building;
 
     // Plugins: from the repo, the lock, or looked up now.
     let mut resolved = BTreeMap::new();
@@ -574,14 +378,15 @@ pub async fn plan(
             for e in entries.flatten() {
                 let other = e.file_name().to_string_lossy().into_owned();
                 let other_rel = join(&dir, &other);
-                if other != file && glob_match(pattern, &other) && !desired.contains_key(&other_rel)
+                if other != file
+                    && glob_match(pattern, &other)
+                    && !building.desired.contains_key(&other_rel)
                 {
-                    deletes.push(other_rel);
+                    building.deletes.push(other_rel);
                 }
             }
         }
-        put(
-            &mut desired,
+        building.put(
             rel,
             content,
             What::Plugin {
@@ -591,51 +396,26 @@ pub async fn plan(
         )?;
     }
 
-    // Templates: filled in now when the values are known.
-    let mut secret_files = BTreeSet::new();
-    if let Some(values) = opts.values {
-        let mut missing: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let templates: Vec<(String, Content)> = desired
+    let Building {
+        desired,
+        mut deletes,
+        removed,
+        mut notes,
+        waiting,
+        missing,
+        mut secret_files,
+        seeds,
+        ..
+    } = building;
+    if !missing.is_empty() {
+        let list: Vec<String> = missing
             .iter()
-            .filter(|(rel, d)| rel.ends_with(".tmpl") && !matches!(d.what, What::Plugin { .. }))
-            .map(|(rel, d)| (rel.clone(), d.content.clone()))
+            .map(|(name, files)| format!("{name} (for {})", files.join(", ")))
             .collect();
-        for (rel, content) in templates {
-            let text = String::from_utf8(content.read()?)
-                .map_err(|_| Error::InvalidState(format!("{rel} isn't a text file.")))?;
-            let filled_name = rel.trim_end_matches(".tmpl").to_string();
-            // A file filled in with a password or a secret is never saved back into a
-            // blueprint.
-            if template::names(&text).iter().any(|n| {
-                (n.starts_with("db.") && (n.ends_with(".password") || n.ends_with(".url")))
-                    || server.secrets.contains(n)
-            }) {
-                secret_files.insert(filled_name);
-            }
-            match template::render(&text, values) {
-                Ok(filled) => put(
-                    &mut desired,
-                    rel.trim_end_matches(".tmpl").to_string(),
-                    Content::Bytes(filled.into_bytes()),
-                    What::Template,
-                )?,
-                Err(names) => {
-                    for n in names {
-                        missing.entry(n).or_default().push(rel.clone());
-                    }
-                }
-            }
-        }
-        if !missing.is_empty() {
-            let list: Vec<String> = missing
-                .iter()
-                .map(|(name, files)| format!("{name} (for {})", files.join(", ")))
-                .collect();
-            return Err(Error::InvalidState(format!(
-                "These values are needed and not set: {}.",
-                list.join("; ")
-            )));
-        }
+        return Err(Error::InvalidState(format!(
+            "These values are needed and not set: {}.",
+            list.join("; ")
+        )));
     }
 
     // Compare with the folder.
@@ -648,11 +428,7 @@ pub async fn plan(
         once_pending: old.once_pending.clone(),
         check_pending: old.check_pending.clone(),
         databases: old.databases.clone(),
-        secret_files: if opts.values.is_some() {
-            secret_files
-        } else {
-            old.secret_files.clone()
-        },
+        secret_files: BTreeSet::new(),
     };
     for (rel, d) in &desired {
         let now = match std::fs::symlink_metadata(folder.join(rel)) {
@@ -697,9 +473,29 @@ pub async fn plan(
             }
         }
     }
-    // What left the blueprint, and what `remove` and `replaces` name.
+    // Files still waiting for their values: shown, and left as they are for now.
+    for (rel, what) in &waiting {
+        changes.push(Change {
+            path: rel.clone(),
+            change: if folder.join(rel).exists() {
+                ChangeKind::Update
+            } else {
+                ChangeKind::Add
+            },
+            from: what.clone(),
+        });
+        if let Some(was) = old.owned.get(rel) {
+            state.owned.insert(rel.clone(), was.clone());
+        }
+    }
+    // What left the blueprint, and what `remove` and `replaces` name. A seed is the
+    // server's own now, whoever wrote it first.
     for (rel, was) in &old.owned {
-        if desired.contains_key(rel) || is_settings(rel) {
+        if desired.contains_key(rel)
+            || waiting.contains_key(rel)
+            || seeds.contains(rel)
+            || is_settings(rel)
+        {
             continue;
         }
         let path = folder.join(rel);
@@ -728,6 +524,22 @@ pub async fn plan(
             from: What::Remove,
         });
     }
+    // A file that held a secret still does until the blueprint writes all of it again.
+    let rewritten = |rel: &String| {
+        desired
+            .get(rel)
+            .is_some_and(|d| !matches!(d.what, What::Merge | What::Seed))
+            && !changes
+                .iter()
+                .any(|c| c.path == *rel && c.change == ChangeKind::ChangedOnServer)
+    };
+    secret_files.extend(
+        old.secret_files
+            .iter()
+            .filter(|rel| !rewritten(rel) && !deletes.contains(rel) && folder.join(rel).is_file())
+            .cloned(),
+    );
+    state.secret_files = secret_files;
     Ok(Plan {
         changes,
         notes,

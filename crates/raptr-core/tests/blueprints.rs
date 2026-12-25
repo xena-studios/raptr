@@ -125,8 +125,10 @@ fn a_server_links_previews_and_syncs_from_git() {
     let out = core
         .block_on(core.blueprint_sync(&id, vec![], false))
         .unwrap();
-    assert!(out.changed >= 4, "{out:?}");
+    // config.yml, motd.txt and the plugin; the template itself stays in the repo.
+    assert_eq!(out.changed, 3, "{out:?}");
     let folder = core.paths().server(&id);
+    assert!(!folder.join("config.yml.tmpl").exists());
     let config = std::fs::read_to_string(folder.join("config.yml")).unwrap();
     assert!(config.starts_with("db: 'hunter2'\nkey: '"), "{config}");
     assert_eq!(
@@ -380,12 +382,8 @@ fn a_server_saves_as_a_blueprint_and_follows_it() {
         "{:?}",
         preview.secrets
     );
-    // Only the templates themselves arrive: the files they fill in are already right.
-    assert!(
-        preview.changes.iter().all(|c| c.path.ends_with(".tmpl")),
-        "{:?}",
-        preview.changes
-    );
+    // Templates stay in the blueprint, and the files they make are already right.
+    assert!(preview.changes.is_empty(), "{:?}", preview.changes);
 }
 
 #[test]
@@ -615,6 +613,13 @@ FORWARDING_SECRET = { generate = true }
     assert!(
         velocity.contains(&format!("game = \"127.0.0.1:{game_port}\"")),
         "{velocity}"
+    );
+    assert!(
+        !core
+            .paths()
+            .server(&proxy)
+            .join("velocity.toml.tmpl")
+            .exists()
     );
     // One secret for the whole network.
     let secret = read(&game, "secret.txt");
