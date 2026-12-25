@@ -280,6 +280,7 @@ control.sock | control.json   the control endpoint (and its token on Windows)
 settings.toml          app settings (0600: it can hold a webhook address)
 machines.toml          machines reached over SSH (0600)
 link.toml              this machine's link to Raptr Cloud: its key and the pinned Cloud key (0600)
+github.json            this machine's GitHub sign-in: its token, for private repos (0600)
 cloud.toml             the desktop app's Raptr Cloud sign-in: device token, device key, pinned
                        machine keys (0600)
 backup-destinations.json   where backups are copied, with S3 keys and encryption keys (0600);

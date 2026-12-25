@@ -402,10 +402,18 @@ themselves without saying so. So each link has a **trusted** setting, off by def
   and Save as blueprint links the server trusted. Trust someone else's only when you'd
   run their plugins anyway. An AI tool can't trust a blueprint without asking you.
 
-Git runs as the computer's `git`, with hooks turned off, so SSH keys and saved sign-ins
-work for private repos. GitHub releases and Actions artifacts need a token: sign in to
-GitHub once in Raptr's settings, or Raptr uses the `gh` command's sign-in when it's
-there.
+Git runs as the machine's `git`, with hooks turned off and a time limit. Each machine has
+one GitHub sign-in (`github_connect`, `raptr github login`): a pasted token kept in
+`<data>/github.json` (0600), used for Git, releases and Actions artifacts. Git gets it from
+a credential helper that answers for `https://github.com` only and reads it from the
+environment, so it's never on a command line, in an address or in `raptr.toml`. Without
+one, or when it isn't enough, the machine's own Git sign-ins and SSH keys are tried, and
+`gh`'s sign-in is used when it's there. An address with a password in it is refused.
+
+A machine's sign-in reads more than a teammate may, so through Raptr Cloud, without
+machine-wide `admin`, a repo has to be one anyone can read, or one a server they see
+already follows. And an untrusted blueprint can't take a plugin from another owner's
+private repo.
 
 ### The command line and CI
 

@@ -75,6 +75,7 @@ mod databases;
 mod db_health;
 mod eggs;
 mod game;
+pub mod github;
 mod link;
 mod machines;
 mod manage;

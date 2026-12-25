@@ -13,6 +13,7 @@ mod blueprints;
 mod database_browser;
 mod databases;
 mod db_health;
+mod github;
 mod link;
 mod machines;
 mod manage;
@@ -32,6 +33,7 @@ pub use blueprints::*;
 pub use database_browser::*;
 pub use databases::*;
 pub use db_health::*;
+pub use github::*;
 pub use link::*;
 pub use machines::*;
 pub use manage::*;
@@ -1369,6 +1371,21 @@ pub static METHODS: &[Method] = &[
     .needs(Permission::Admin),
     method::<NoParams, Done>("crash_dismiss", "Stop showing the crash notice.").not_a_tool()
     .needs(Permission::Admin),
+    method::<NoParams, GitHubStatus>(
+        "github_status",
+        "Whether the machine is signed in to GitHub for blueprints and plugins in private repos, as whom, and when that ends. To connect it, the user does it in the app or with `raptr github login`: never ask for a token.",
+    )
+    .read_only()
+    .needs(Permission::Admin),
+    method::<GitHubConnect, GitHubStatus>(
+        "github_connect",
+        "Sign this machine in to GitHub with a personal access token, checked with GitHub and kept on the machine.",
+    )
+    .not_a_tool()
+    .needs(Permission::Admin),
+    method::<NoParams, GitHubStatus>("github_disconnect", "Forget this machine's GitHub sign-in.")
+        .not_a_tool()
+        .needs(Permission::Admin),
     method::<BlueprintRepo, BlueprintServers>(
         "blueprint_servers",
         "What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Its servers, plugins, eggs from the repo, its profiles (what differs on some machines), and whether its servers could run in containers here. Fetches the repo.",

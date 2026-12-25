@@ -155,7 +155,7 @@ pub fn tool_group(name: &str) -> ToolGroup {
         ToolGroup::Games
     } else if name.starts_with("db_host") || name.starts_with("database") {
         ToolGroup::Databases
-    } else if name.starts_with("blueprint_") {
+    } else if name.starts_with("blueprint_") || name == "github_status" {
         ToolGroup::Blueprints
     } else if NETWORK.contains(&name) || name.starts_with("playit_") {
         ToolGroup::Network

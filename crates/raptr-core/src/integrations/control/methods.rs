@@ -777,6 +777,7 @@ pub(super) async fn dispatch(
         m if super::blueprints::METHODS.contains(&m) => {
             super::blueprints::dispatch(core, m, params).await
         }
+        m if super::github::METHODS.contains(&m) => super::github::dispatch(core, m, params).await,
         m if super::transfer::METHODS.contains(&m) => {
             super::transfer::dispatch(ctx, caller, m, params).await
         }
@@ -826,6 +827,25 @@ async fn scoped_checks(
             return forbidden(
                 "Through Raptr Cloud, a blueprint comes from a Git address (https://… or \
                  git@…), not a folder on the computer.",
+            );
+        }
+    }
+    // This machine's sign-ins read repos the caller may not: without machine-wide
+    // `admin`, only a repo anyone can read, or one a server they see already follows.
+    if matches!(method, "blueprint_servers" | "blueprint_link") && !caller.is_machine_admin() {
+        use crate::server::blueprint::same_repo;
+        let repo = params.get("repo").and_then(Value::as_str).unwrap_or("");
+        let followed = core.servers().iter().any(|s| {
+            s.config
+                .blueprint
+                .as_ref()
+                .is_some_and(|l| same_repo(&l.repo, repo))
+                && caller.allows_on(core, p::Permission::Status, &s.config.id)
+        });
+        if !followed && !core.repo_is_public(repo).await? {
+            return forbidden(
+                "Raptr couldn't read this repo without the machine's own sign-in. If it's \
+                 private, ask someone with the admin permission to link a server to it first.",
             );
         }
     }

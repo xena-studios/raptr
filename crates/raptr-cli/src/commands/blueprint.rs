@@ -158,6 +158,14 @@ fn load_as(path: Option<&str>, profile: Option<&str>) -> Result<Loaded> {
     Ok(Loaded::read(&file)?.use_profile(profile)?)
 }
 
+/// This machine's GitHub sign-in (`raptr github login`), or the environment's token.
+fn github_token() -> Option<String> {
+    match raptr_core::storage::paths::Paths::default_location() {
+        Ok(paths) => raptr_core::integrations::github::token(&paths),
+        Err(_) => lock::github_token(),
+    }
+}
+
 fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -282,7 +290,7 @@ fn apply_cmd(
     };
     let (plugin_dir, fit) = loaded.fit(server);
     let cache = std::env::temp_dir().join("raptr-blueprint-cache");
-    let token = lock::github_token();
+    let token = github_token();
     let http = http()?;
     let plan = runtime()?.block_on(apply::plan(
         &http,
@@ -555,7 +563,7 @@ fn test(
                 &State::default(),
                 &Options {
                     cache: std::env::temp_dir().join("raptr-blueprint-cache"),
-                    github_token: lock::github_token(),
+                    github_token: github_token(),
                     commit: checkout_commit(&loaded.root),
                     locked: false,
                     dev,

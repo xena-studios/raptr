@@ -16,6 +16,10 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 
+use super::blueprint_git::{
+    fetch_into, git, has_password, is_public, local_folder, ls_remote, shellexpand_home,
+};
+pub use super::blueprint_git::{is_remote_repo, normalize_repo, same_repo, without_password};
 use super::update::{Fail, START_TIMEOUT, WATCH, start_and_watch, stop_and_wait};
 use super::{Core, Inner, blocking};
 use crate::blueprint::apply::{self, Change, Options, State, Target};
@@ -98,124 +102,15 @@ struct Fetched {
     loaded: Loaded,
 }
 
-fn no_hooks(paths: &crate::storage::paths::Paths) -> PathBuf {
-    paths.repos().join(".no-hooks")
-}
-
-/// Runs `git`, never asking for a password in a terminal and never running hooks.
-fn git(paths: &crate::storage::paths::Paths, dir: Option<&Path>, args: &[&str]) -> Result<String> {
-    let hooks = no_hooks(paths);
-    let _ = std::fs::create_dir_all(&hooks);
-    let mut cmd = Command::new("git");
-    cmd.arg("-c")
-        .arg(format!("core.hooksPath={}", hooks.display()))
-        .args(["-c", "protocol.file.allow=user"])
-        // A folder's own `.git/config` can name programs to run; none of them run.
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "log.showSignature=false",
-        ])
-        // A blueprint's files arrive as committed, whatever this computer's git does
-        // to line endings (Git for Windows turns on `core.autocrlf`).
-        .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "")
-        .stdin(std::process::Stdio::null());
-    if let Some(dir) = dir {
-        cmd.current_dir(dir);
+/// Refuses an address with a password or token in it for a new link.
+fn check_address(repo: &str) -> Result<()> {
+    if has_password(repo) {
+        return Err(Error::InvalidState(
+            "Leave the password or token out of the address: it would be saved with the server's settings, where the server can read it. Connect GitHub instead (here in the app, or with `raptr github login`)."
+                .into(),
+        ));
     }
-    let out = cmd.output().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            Error::InvalidState(
-                "Git isn't installed. On a Mac, run `xcode-select --install`; elsewhere, install git."
-                    .into(),
-            )
-        } else {
-            Error::Other(format!("couldn't run git: {e}"))
-        }
-    })?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let err = err
-            .lines()
-            .rfind(|l| !l.trim().is_empty())
-            .unwrap_or("")
-            .trim();
-        let hint = if err.contains("Authentication failed")
-            || err.contains("could not read Username")
-            || err.contains("Permission denied (publickey)")
-            || err.contains("Repository not found")
-        {
-            " If it's private, check you can clone it with git on this computer (an SSH key or a saved sign-in)."
-        } else {
-            ""
-        };
-        return Err(Error::InvalidState(format!("Git: {err}{hint}")));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-/// A folder on this computer (rather than a Git address).
-fn local_folder(repo: &str) -> Option<PathBuf> {
-    let looks_remote = repo.contains("://") || (repo.contains('@') && repo.contains(':'));
-    let path = PathBuf::from(shellexpand_home(repo));
-    (!looks_remote && path.is_dir()).then_some(path)
-}
-
-fn shellexpand_home(path: &str) -> String {
-    match (path.strip_prefix("~/"), std::env::var("HOME")) {
-        (Some(rest), Ok(home)) => format!("{home}/{rest}"),
-        _ => path.to_string(),
-    }
-}
-
-/// Whether a repo is a Git address on another computer (`https://`, `http://`, `ssh://`,
-/// `git://`, `user@host:path`, or `owner/repo` for GitHub): never a folder here, nor a
-/// `file://` or other local address, so fetching it can't read this computer's files.
-pub fn is_remote_repo(repo: &str) -> bool {
-    let repo = repo.trim();
-    if repo.is_empty() || local_folder(repo).is_some() {
-        return false;
-    }
-    let url = normalize_repo(repo);
-    let lower = url.to_ascii_lowercase();
-    if ["https://", "http://", "ssh://", "git://"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
-    {
-        return true;
-    }
-    // `user@host:path`, as scp writes it.
-    match url.split_once(':') {
-        Some((login, path)) => login.split_once('@').is_some_and(|(user, host)| {
-            !user.is_empty()
-                && !host.is_empty()
-                && !host.starts_with('-')
-                && !login.contains('/')
-                && !path.is_empty()
-                && !path.starts_with(':')
-        }),
-        None => false,
-    }
-}
-
-/// `github.com/owner/repo` and `owner/repo` become full addresses.
-pub fn normalize_repo(repo: &str) -> String {
-    let repo = repo.trim().trim_end_matches('/');
-    if local_folder(repo).is_some() || repo.contains("://") || repo.contains('@') {
-        return repo.to_string();
-    }
-    if let Some(rest) = repo.strip_prefix("github.com/") {
-        return format!("https://github.com/{rest}");
-    }
-    let parts: Vec<&str> = repo.split('/').collect();
-    if parts.len() == 2 && parts.iter().all(|p| !p.is_empty() && !p.contains('.')) {
-        return format!("https://github.com/{repo}");
-    }
-    repo.to_string()
+    Ok(())
 }
 
 /// Fetches the link's commit and reads the blueprint in it.
@@ -254,19 +149,7 @@ fn fetch(paths: &crate::storage::paths::Paths, link: &BlueprintLink) -> Result<F
                 .or(link.r#ref.as_deref())
                 .filter(|r| !r.is_empty())
                 .unwrap_or("HEAD");
-            git(
-                paths,
-                Some(&store),
-                &[
-                    "fetch",
-                    "--quiet",
-                    "--depth=1",
-                    "--no-tags",
-                    "--",
-                    &url,
-                    wanted,
-                ],
-            )?;
+            fetch_into(paths, &store, &url, wanted)?;
             let commit = git(paths, Some(&store), &["rev-parse", "FETCH_HEAD"])?;
             let subject = git(paths, Some(&store), &["log", "-1", "--format=%s", &commit])
                 .unwrap_or_default();
@@ -729,11 +612,73 @@ impl Inner {
         self.plan_fetched(id, fetched, take, fill).await
     }
 
+    /// Notes that the server's repo can't be read, or (`None`) that it can again. A new
+    /// problem goes in the activity log, once.
+    fn repo_problem(&self, id: &str, problem: Option<String>) {
+        let mut all = super::lock(&self.repo_problems);
+        let Some(problem) = problem else {
+            all.remove(id);
+            return;
+        };
+        if all.insert(id.to_string(), problem.clone()).is_none() {
+            drop(all);
+            self.log(
+                id,
+                Activity::new(
+                    Kind::Install,
+                    format!("Couldn't look for changes to its blueprint. {problem}"),
+                )
+                .event("blueprint_unreadable"),
+            );
+        }
+    }
+
+    /// Refuses an untrusted blueprint a private repo of someone else's: the machine's
+    /// GitHub sign-in may read it, but whoever wrote the blueprint may not.
+    async fn check_private_plugins(
+        &self,
+        link: &BlueprintLink,
+        loaded: &Loaded,
+        server: &str,
+        token: Option<&str>,
+    ) -> Result<()> {
+        // A folder here is already this computer's own.
+        let trusted = link.trusted || local_folder(&link.repo).is_some();
+        let (false, Some(token), Some(server)) =
+            (trusted, token, loaded.blueprint.servers.get(server))
+        else {
+            return Ok(());
+        };
+        let owner = |repo: &str| repo.split('/').next().unwrap_or("").to_ascii_lowercase();
+        let ours = bp::lock::github_repo_of(&normalize_repo(&link.repo)).map(|r| owner(&r));
+        let mut looked = BTreeSet::new();
+        for name in &server.plugins {
+            let Some(repo) = loaded
+                .blueprint
+                .plugins
+                .get(name)
+                .and_then(|p| p.github.as_deref())
+            else {
+                continue;
+            };
+            if ours.as_deref() == Some(owner(repo).as_str()) || !looked.insert(repo) {
+                continue;
+            }
+            if bp::lock::is_private(&self.http, repo, token).await? {
+                return Err(Error::InvalidState(format!(
+                    "{name} comes from {repo}, a private repo that isn't the blueprint owner's. This machine's GitHub sign-in downloads it only for a blueprint you trust."
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// The linked server's blueprint, fetched; it has to still have the server.
     async fn fetch_linked(&self, id: &str) -> Result<Fetched> {
         let link = self.link(id)?;
         let paths = self.paths.clone();
         let fetched = blocking(move || fetch(&paths, &link)).await?;
+        self.repo_problem(id, None);
         let server = self.link(id)?.server;
         if !fetched.loaded.blueprint.servers.contains_key(&server) {
             return Err(Error::InvalidState(format!(
@@ -759,6 +704,10 @@ impl Inner {
         let (plugin_dir, fit) = fetched.loaded.fit(&server);
         let folder = self.paths.server(id);
         let old = read_state(&self.paths, id)?;
+        let paths = self.paths.clone();
+        let token = blocking(move || Ok(crate::integrations::github::token(&paths))).await?;
+        self.check_private_plugins(&link, &fetched.loaded, &server, token.as_deref())
+            .await?;
         let plan = apply::plan(
             &self.http,
             &fetched.loaded.root,
@@ -773,7 +722,7 @@ impl Inner {
             &old,
             &Options {
                 cache: self.paths.blueprint_cache(),
-                github_token: bp::lock::github_token(),
+                github_token: token,
                 commit: bp::lock::github_repo_of(&normalize_repo(&link.repo)).map(|repo| {
                     bp::lock::Commit {
                         repo,
@@ -981,6 +930,7 @@ impl Core {
     pub async fn blueprint_link(&self, id: &str, mut link: BlueprintLink) -> Result<Preview> {
         let inner = self.inner.clone();
         inner.config(id)?;
+        check_address(&link.repo)?;
         link.repo = normalize_repo(&link.repo);
         link.synced = None;
         link.sync_at_next_start = false;
@@ -1012,15 +962,30 @@ impl Core {
             id,
             Activity::new(
                 Kind::Settings,
-                format!("Linked to the blueprint in {}", link.repo),
+                format!(
+                    "Linked to the blueprint in {}",
+                    without_password(&link.repo)
+                ),
             )
             .event("blueprint_linked"),
         );
         self.blueprint_preview(id).await
     }
 
+    /// Why a linked server's repo couldn't be read when Raptr last looked, if it couldn't.
+    pub fn blueprint_problem(&self, id: &str) -> Option<String> {
+        super::lock(&self.inner.repo_problems).get(id).cloned()
+    }
+
+    /// Whether anyone can read this repo, without this machine's sign-ins.
+    pub(crate) async fn repo_is_public(&self, repo: &str) -> Result<bool> {
+        let (paths, url) = (self.inner.paths.clone(), normalize_repo(repo));
+        blocking(move || Ok(is_public(&paths, &url))).await
+    }
+
     /// Unlinks a server. Its files stay as they are.
     pub fn blueprint_unlink(&self, id: &str) -> Result<()> {
+        self.inner.repo_problem(id, None);
         self.inner.modify_config(id, |c| {
             c.blueprint = None;
             Ok(())
@@ -1038,6 +1003,7 @@ impl Core {
         r#ref: Option<String>,
         path: Option<String>,
     ) -> Result<Summary> {
+        check_address(repo)?;
         let paths = self.inner.paths.clone();
         let link = BlueprintLink {
             repo: normalize_repo(repo),
@@ -1218,7 +1184,14 @@ impl Core {
         }
         let paths = self.inner.paths.clone();
         let (url, r#ref) = (normalize_repo(&link.repo), link.r#ref.clone());
-        let latest = blocking(move || ls_remote(&paths, &url, r#ref.as_deref())).await?;
+        let latest = blocking(move || Ok(ls_remote(&paths, &url, r#ref.as_deref()))).await?;
+        if let Err(e) = &latest
+            && e.access
+        {
+            self.inner.repo_problem(id, Some(e.message.clone()));
+        }
+        let latest = latest?;
+        self.inner.repo_problem(id, None);
         check_latest(&self.inner, id, &latest);
         Ok(latest)
     }
@@ -2128,33 +2101,6 @@ impl SavedDatabases {
 /// How often linked servers' branches are looked at.
 const WATCH_EVERY: Duration = Duration::from_secs(10 * 60);
 
-/// The newest commit on a remote branch, without fetching it.
-fn ls_remote(
-    paths: &crate::storage::paths::Paths,
-    url: &str,
-    r#ref: Option<&str>,
-) -> Result<String> {
-    let wanted = r#ref.filter(|r| !r.is_empty()).unwrap_or("HEAD");
-    let out = git(paths, None, &["ls-remote", "--", url, wanted])?;
-    // A branch is listed before a tag of the same name; HEAD alone for the default.
-    out.lines()
-        .find_map(|l| {
-            let (sha, name) = l.split_once('\t')?;
-            (name == wanted
-                || name == format!("refs/heads/{wanted}")
-                || name == format!("refs/tags/{wanted}"))
-            .then(|| sha.to_string())
-        })
-        .or_else(|| {
-            out.lines()
-                .next()
-                .and_then(|l| l.split('\t').next())
-                .map(str::to_string)
-        })
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| Error::InvalidState(format!("The branch {wanted} isn't there.")))
-}
-
 /// Looks at each linked server's branch for new commits, every few minutes: notes the
 /// newest, and for servers that want it, queues a sync at their next start.
 pub(crate) async fn watcher(inner: Arc<Inner>) {
@@ -2174,12 +2120,23 @@ pub(crate) async fn watcher(inner: Arc<Inner>) {
         for (id, link) in linked {
             let paths = inner.paths.clone();
             let (url, r#ref) = (normalize_repo(&link.repo), link.r#ref.clone());
-            let Ok(Ok(latest)) =
+            let Ok(looked) =
                 tokio::task::spawn_blocking(move || ls_remote(&paths, &url, r#ref.as_deref()))
                     .await
             else {
                 continue;
             };
+            let latest = match looked {
+                Ok(latest) => latest,
+                Err(e) => {
+                    // A sign-in that stopped working is said; no internet passes by itself.
+                    if e.access {
+                        inner.repo_problem(&id, Some(e.message));
+                    }
+                    continue;
+                }
+            };
+            inner.repo_problem(&id, None);
             check_latest(&inner, &id, &latest);
         }
         tokio::time::sleep(WATCH_EVERY).await;
@@ -2538,6 +2495,7 @@ impl Core {
         profile: Option<String>,
     ) -> Result<Vec<String>> {
         use crate::model::BackendKind;
+        check_address(repo)?;
         let inner = self.inner.clone();
         let link = BlueprintLink {
             repo: normalize_repo(repo),

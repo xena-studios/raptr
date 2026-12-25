@@ -172,6 +172,10 @@ Linux or macOS; a Windows machine can't be reached this way yet. See
 [the command line](/docs/cli/#other-machines), and for the app,
 [your servers on another machine](/docs/other-machines/).
 
+For blueprints in private repos, sign the machine in to GitHub: `raptr github login`
+there, or `raptr github login --machine box` from here. A token set in your shell isn't
+seen by the service. See [private repos](/docs/blueprints/#private-repos).
+
 ## Through Raptr Cloud
 
 For a machine you can't reach over SSH (behind a router you don't control, or from a

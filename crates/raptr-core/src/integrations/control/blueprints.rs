@@ -55,7 +55,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                 q.confirm,
                 &format!(
                     "This links the server to the blueprint in {}; syncing puts its files and plugins (code) in the server.",
-                    q.repo
+                    crate::server::blueprint::without_password(&q.repo)
                 ),
             )?;
             let preview = core
@@ -295,10 +295,11 @@ fn status(core: &Core, id: &str) -> Result<p::BlueprintStatus, RpcError> {
             behind: false,
             databases: Vec::new(),
             profile: None,
+            problem: None,
         },
         Some(l) => p::BlueprintStatus {
             linked: true,
-            repo: Some(l.repo),
+            repo: Some(crate::server::blueprint::without_password(&l.repo)),
             r#ref: l.r#ref,
             path: l.path,
             server: Some(l.server),
@@ -312,6 +313,7 @@ fn status(core: &Core, id: &str) -> Result<p::BlueprintStatus, RpcError> {
             dev: l.dev,
             trusted: l.trusted,
             profile: l.profile,
+            problem: core.blueprint_problem(id),
             pinned: l.pinned,
             auto: l.auto.into(),
             latest: l.latest,
