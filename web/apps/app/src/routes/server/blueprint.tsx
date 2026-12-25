@@ -202,7 +202,15 @@ export function SyncDialog({
   }, [open]);
 
   const sync = useAction({
-    run: (restart: boolean) => raptr.call("blueprint_sync", { id, take, restart, confirm: true }),
+    // Exactly the commit shown here, even if the branch has got more since.
+    run: (restart: boolean) =>
+      raptr.call("blueprint_sync", {
+        id,
+        commit: preview.data?.commit ?? null,
+        take,
+        restart,
+        confirm: true,
+      }),
     done: (r) => r.message,
     failed: "Couldn't sync it",
     onDone: () => {

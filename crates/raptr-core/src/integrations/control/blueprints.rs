@@ -68,6 +68,7 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                         server: q.server,
                         sync_before_start: q.sync_before_start,
                         sync_at_next_start: false,
+                        queued: None,
                         synced: None,
                         pinned: None,
                         auto: Default::default(),
@@ -104,7 +105,9 @@ pub(super) async fn dispatch(core: &Core, method: &str, params: &Value) -> RpcRe
                 q.confirm,
                 "This writes the blueprint's files and plugins into the server (and restarts it, with restart).",
             )?;
-            let out = core.blueprint_sync(&q.id, q.take, q.restart).await?;
+            let out = core
+                .blueprint_sync(&q.id, q.commit, q.take, q.restart)
+                .await?;
             reply(p::BlueprintSyncResult {
                 commit: out.commit,
                 changed: out.changed as u32,

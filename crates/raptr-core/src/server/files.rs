@@ -486,6 +486,7 @@ pub(crate) fn untrusted_import(
     if let Some(link) = &mut config.blueprint {
         link.sync_before_start = false;
         link.sync_at_next_start = false;
+        link.queued = None;
     }
     if let Some(installed) = &mut config.installed {
         installed.jvm_flags.clear();

@@ -3509,12 +3509,12 @@ export class FakeEngine implements Transport {
       const s = this.linked(id);
       const link = s.blueprint as NonNullable<FakeServer["blueprint"]>;
       if (profile != null) link.profile = profile.trim() || null;
-      if (sync_before_start != null) link.sync_before_start = sync_before_start;
-      if (auto === "next_start" && !link.trusted)
+      if ((auto === "next_start" || sync_before_start) && !link.trusted)
         throw new RpcError(
           ErrorCode.Failed,
           "Syncing new commits by itself skips the preview, so it's only for a blueprint you trust.",
         );
+      if (sync_before_start != null) link.sync_before_start = sync_before_start;
       if (auto) link.auto = auto;
       return this.blueprintStatus(s);
     },
@@ -3524,6 +3524,7 @@ export class FakeEngine implements Transport {
       link.trusted = trusted;
       if (!trusted) {
         if (link.auto === "next_start") link.auto = "notify";
+        link.sync_before_start = false;
         link.dev = false;
       }
       return this.blueprintStatus(s);

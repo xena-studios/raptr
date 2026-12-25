@@ -17,12 +17,24 @@ and [Conventional Commits](https://www.conventionalcommits.org).
 
 ### Changed
 
+- A blueprint's `port` and a newer `version` now reach servers that already follow it, at
+  their next sync. A port in use is left alone. A version is installed after a backup, is
+  put back if it doesn't work, and never goes down.
+- **Sync before every start** is only for a blueprint you trust, as syncing new commits at
+  the next start already was: both skip the preview.
 - Through Raptr Cloud, only a machine's admins can link its first server to a private repo.
 - A blueprint you don't trust can't bring plugins from another owner's private repo.
 - An address with a password or token in it is refused when linking a blueprint.
 
 ### Fixed
 
+- A blueprint sync brings the commit its preview showed. One that waited for the next start
+  (after a new secret or a database's port change, too) took the branch's newest commit,
+  even from a blueprint you don't trust.
+- Files ticked to replace are replaced when a sync waits for the next start.
+- Servers of a network that sync at the same moment get the same generated secret.
+- A server made from a blueprint in a container gets the blueprint's `version` instead of the
+  newest one.
 - When Git can't read a repo, the message names the machine, the repo and the fix, instead
   of "and the repository exists". A Git command that hangs is ended.
 

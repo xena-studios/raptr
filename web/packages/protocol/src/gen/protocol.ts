@@ -8613,7 +8613,7 @@ export interface BlueprintLinkParams {
    */
   server: string;
   /**
-   * Sync before every start.
+   * Sync before every start. Only for a trusted blueprint: it skips the preview.
    */
   sync_before_start?: boolean;
   /**
@@ -8955,12 +8955,17 @@ export interface BlueprintPreviewResult {
   profiles: string[];
 }
 
-/** Sync a linked server from its blueprint. Stopped: now. Running: with restart, it's stopped, synced, started and checked (and put back as it was if it doesn't start); without, it syncs at its next start. Show the user blueprint_preview first and pass confirm. */
+/** Sync a linked server from its blueprint. Stopped: now. Running: with restart, it's stopped, synced, started and checked (and put back as it was if it doesn't start); without, it syncs at its next start. Show the user blueprint_preview first, and pass its commit and confirm. */
 export interface BlueprintSyncParams {
   /**
    * The server's id, from list_servers.
    */
   id: string;
+  /**
+   * The commit blueprint_preview showed: exactly that one syncs, even when it waits for
+   * the next start. Without it, the newest now.
+   */
+  commit?: string | null;
   /**
    * Files changed on the server since the last sync to replace anyway.
    */
@@ -9529,7 +9534,7 @@ export interface BlueprintSettingsParams {
    */
   id: string;
   /**
-   * Sync before every start.
+   * Sync before every start. Only for a trusted blueprint: it skips the preview.
    */
   sync_before_start?: boolean | null;
   /**
