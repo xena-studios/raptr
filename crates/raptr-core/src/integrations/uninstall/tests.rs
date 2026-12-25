@@ -108,6 +108,10 @@ fn home() -> Home {
         &paths.root().join("cloud.toml"),
         "url = \"http://127.0.0.1:9\"\ntoken = \"rdt_x\"\ndevice_id = \"dev_1\"\n",
     );
+    write(
+        &paths.root().join("github.json"),
+        r#"{"token": "ghp_x", "login": "ada"}"#,
+    );
     Home {
         _dir: dir,
         home,
@@ -178,6 +182,7 @@ async fn data_is_kept_unless_asked_and_only_raptr_goes() {
     // Gone: the link, the sign-in, the service, the login item, the commands, the web
     // view data.
     assert!(!h.paths.root().join("link.toml").exists());
+    assert!(!h.paths.root().join("github.json").exists());
     let cloud = std::fs::read_to_string(h.paths.root().join("cloud.toml")).unwrap();
     assert!(
         !cloud.contains("rdt_x") && !cloud.contains("dev_1"),

@@ -36,8 +36,7 @@ From a terminal: `raptr blueprint init <server> <folder> [--link]`.
 
 **Settings** → **Blueprint** → **Link a blueprint**: a GitHub repo (`owner/repo`), any Git
 link, or a folder on this computer, and optionally a branch. Raptr shows what a first sync
-would change. Private repos work with the sign-in your computer's `git` already has (an
-SSH key, or GitHub's credential helper).
+would change. For a private repo, [connect GitHub](#private-repos) on that machine first.
 
 Each sync:
 
@@ -54,6 +53,31 @@ Each sync:
 A server can also **sync before every start**, and when its branch gets new commits
 (Raptr looks every 10 minutes) it can let you know, or, for a blueprint you trust, sync at
 its next start.
+
+### Private repos
+
+Each machine reads the repo by itself, so each one needs to be able to. Connect GitHub on
+the machine your servers run on, once, for its blueprints and their plugins:
+
+- **In the app**, where you link a blueprint: **Connect GitHub**. For another machine, over
+  SSH or Raptr Cloud, open a server there first: the sign-in goes to that machine.
+- **From a terminal** on the machine: `raptr github login`, or from yours,
+  `raptr github login --machine <host>`.
+
+Both ask for a token. [Make a fine-grained one](https://github.com/settings/personal-access-tokens/new)
+for only the repos it needs, with read-only access to **Contents** and **Actions**. (An
+organisation may have to approve it.) Raptr keeps it in its data folder's `github.json`,
+readable by you only, and sends it only to GitHub: it's never in a server's settings, a log
+or a server's container. When it expires, Raptr says which machine can't read which repo,
+and the servers keep running as they are; connect a new one the same way.
+
+Without a token, Raptr uses the sign-in the machine's `git` already has: an SSH key (a
+deploy key is fine), or a credential helper. That's also how private repos anywhere other
+than GitHub work. Don't put a password or token in the address: Raptr refuses one that has
+it.
+
+In a team, only admins of the machine connect GitHub or link its first server to a private
+repo. A blueprint you don't trust can't bring plugins from someone else's private repo.
 
 ### Trust
 
@@ -267,7 +291,7 @@ cleans up older names.
 `raptr-blueprint.lock` pins Modrinth, Hangar, GeyserMC and URL plugins, each with its
 checksum (one without is refused). Update it in the app, or with
 `raptr blueprint lock --update`, and commit it. GitHub plugins follow the synced commit and
-need a GitHub sign-in for Actions artifacts (`gh auth login` or `GITHUB_TOKEN`): an artifact
+need a [GitHub sign-in](#private-repos) for Actions artifacts (in CI, `GITHUB_TOKEN`): an artifact
 comes from a push run for that commit (or, from another repo, its default branch), never a
 pull request's. The file each one gave is kept with the sync, so rolling back gets the same
 file again.

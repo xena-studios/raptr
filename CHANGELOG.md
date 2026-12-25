@@ -5,6 +5,27 @@ and [Conventional Commits](https://www.conventionalcommits.org).
 
 ## [Unreleased]
 
+### Added
+
+- **Private GitHub repos on every machine:** connect GitHub where you link a blueprint, or
+  with `raptr github login` (`--machine` for another machine), and that machine reads its
+  private blueprints, releases and Actions artifacts with one token. It stays on the
+  machine, and SSH keys and Git sign-ins you already have keep working. A GitHub repo is
+  also tried over SSH when nothing else can read it.
+- A linked server says when its blueprint's repo can't be read any more (an expired token,
+  for one), and what to do about it.
+
+### Changed
+
+- Through Raptr Cloud, only a machine's admins can link its first server to a private repo.
+- A blueprint you don't trust can't bring plugins from another owner's private repo.
+- An address with a password or token in it is refused when linking a blueprint.
+
+### Fixed
+
+- When Git can't read a repo, the message names the machine, the repo and the fix, instead
+  of "and the repository exists". A Git command that hangs is ended.
+
 ## [0.1.1]
 
 [Release notes](docs/releases/v0.1.1.md).

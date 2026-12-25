@@ -1259,3 +1259,62 @@ fn exports_packs_and_logs_through_cloud() {
     let err = call_on(&ctx, &guest, "share_log_preview", json!({ "id": "box" })).unwrap_err();
     assert_eq!(err.code, RpcError::FORBIDDEN);
 }
+
+/// The machine's sign-ins read private repos for its admins, and for the servers that
+/// already follow one; nobody else gets at them, nor at the sign-in itself.
+#[test]
+fn private_repos_need_an_admin_first() {
+    let blueprint = json!({ "repo": "https://127.0.0.1:9/a/b", "server": "x" });
+    let (_dir, _core, ctx) = engine(&[
+        json!({ "id": "box", "name": "Box", "recipe": "nope", "backend": "docker",
+                "blueprint": blueprint }),
+        json!({ "id": "other", "name": "Other", "recipe": "nope", "backend": "docker" }),
+    ]);
+    let code = |caller: &Caller, method: &str, params: Value| {
+        call_on(&ctx, caller, method, params).unwrap_err().code
+    };
+    let followed = json!({ "repo": "https://127.0.0.1:9/a/b" });
+    let unknown = json!({ "repo": "https://127.0.0.1:9/a/c" });
+    let viewer = link(role_claim("viewer"));
+    let only_other = link(json!({ "servers": { "other": ["status", "settings"] } }));
+
+    // Nothing answers there, so an allowed look fails for another reason.
+    assert_ne!(
+        code(&viewer, "blueprint_servers", followed.clone()),
+        RpcError::FORBIDDEN
+    );
+    assert_eq!(
+        code(&viewer, "blueprint_servers", unknown.clone()),
+        RpcError::FORBIDDEN
+    );
+    // A server they can't see following it doesn't count.
+    assert_eq!(
+        code(&only_other, "blueprint_servers", followed),
+        RpcError::FORBIDDEN
+    );
+    let params = json!({ "id": "other", "repo": "https://127.0.0.1:9/a/c", "server": "x" });
+    assert_eq!(
+        code(&only_other, "blueprint_link", params),
+        RpcError::FORBIDDEN
+    );
+    let admin = link(role_claim("admin"));
+    assert_ne!(
+        code(&admin, "blueprint_servers", unknown),
+        RpcError::FORBIDDEN
+    );
+
+    // The sign-in itself is for admins, and its token never comes back in an error.
+    for method in ["github_status", "github_connect", "github_disconnect"] {
+        assert_eq!(code(&viewer, method, json!({})), RpcError::FORBIDDEN);
+    }
+    let e = call_on(
+        &ctx,
+        &admin,
+        "github_connect",
+        json!({ "access_token": ["ghp_secret"] }),
+    )
+    .unwrap_err();
+    assert!(!e.message.contains("ghp_secret"), "{}", e.message);
+    let status = call_on(&ctx, &admin, "github_status", json!({})).unwrap();
+    assert_eq!(status["connected"], false);
+}

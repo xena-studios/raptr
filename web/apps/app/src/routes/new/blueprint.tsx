@@ -7,6 +7,7 @@ import { useMutation } from "@tanstack/react-query";
 import { ChevronRight, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { CheckRow, Field, Select } from "@/components/form";
+import { GitHubSignIn } from "@/components/github-sign-in";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -227,6 +228,7 @@ export function FromBlueprintDialog({ onClose }: { onClose: () => void }) {
             </p>
           )}
         </form>
+        {!servers && <GitHubSignIn onConnected={() => where.repo && find.mutate()} />}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel

@@ -4,6 +4,7 @@
 mod addons;
 pub mod blueprint;
 pub(crate) mod blueprint_databases;
+mod blueprint_git;
 mod config;
 mod create;
 pub mod diagnose;
@@ -126,6 +127,8 @@ pub(crate) struct Inner {
     owner: std::sync::atomic::AtomicBool,
     /// Moving servers to another storage folder (Settings → Storage).
     pub(crate) mover: crate::storage::location::Mover,
+    /// Linked servers whose blueprint's repo couldn't be read when last looked at, and why.
+    repo_problems: Mutex<std::collections::BTreeMap<String, String>>,
 }
 
 /// What the control API's permission checks need to know about a server.
@@ -389,6 +392,7 @@ impl Core {
             config_lock: Mutex::new(()),
             recent: Default::default(),
             mover: Default::default(),
+            repo_problems: Default::default(),
         });
         runtime.spawn(stats::run(inner.clone()));
         runtime.spawn(find_orphan_containers(inner.clone()));

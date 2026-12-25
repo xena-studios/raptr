@@ -547,6 +547,44 @@ fn github_get(http: &reqwest::Client, url: &str, token: Option<&str>) -> reqwest
     }
 }
 
+/// GitHub's answer, or why it wouldn't show `repo`'s `what`.
+fn allowed(response: reqwest::Response, repo: &str, what: &str) -> Result<reqwest::Response> {
+    let used_up = response
+        .headers()
+        .get("x-ratelimit-remaining")
+        .is_some_and(|left| left == "0");
+    match response.status().as_u16() {
+        401 => Err(Error::InvalidState(
+            "GitHub turned down this machine's sign-in: its token may have expired or been deleted. Connect GitHub again (in the app, or with `raptr github login`).".into(),
+        )),
+        403 | 429 if used_up => Err(Error::InvalidState(
+            "GitHub has had too many requests from this machine. Try again in an hour; connecting GitHub (in the app, or with `raptr github login`) allows many more.".into(),
+        )),
+        403 | 404 => Err(Error::InvalidState(format!(
+            "This machine can't read {repo}'s {what} on GitHub. Check the name, and that its GitHub sign-in includes the repo, with read access to Contents and Actions."
+        ))),
+        _ => Ok(response.error_for_status()?),
+    }
+}
+
+/// Whether `token` reads a repo that's private. One it can't read at all isn't: there's
+/// nothing it could give away.
+pub(crate) async fn is_private(http: &reqwest::Client, repo: &str, token: &str) -> Result<bool> {
+    #[derive(Deserialize)]
+    struct Repo {
+        private: bool,
+    }
+    let response = github_get(http, &format!("{GITHUB}/repos/{repo}"), Some(token))
+        .send()
+        .await
+        .map_err(offline("GitHub"))?;
+    if matches!(response.status().as_u16(), 401 | 404) {
+        return Ok(false);
+    }
+    let found: Repo = allowed(response, repo, "details")?.json().await?;
+    Ok(found.private)
+}
+
 async fn github_release(
     http: &reqwest::Client,
     repo: &str,
@@ -572,11 +610,11 @@ async fn github_release(
             format!("GitHub has no release {tag:?} in {repo} that this sign-in can see.")
         } else {
             format!(
-                "GitHub has no release {tag:?} in {repo}. If the repo is private, sign in to GitHub (gh auth login, or set GITHUB_TOKEN)."
+                "GitHub has no release {tag:?} in {repo}. If the repo is private, connect GitHub on this machine (in the app, or with `raptr github login`)."
             )
         }));
     }
-    let release: GitHubRelease = response.error_for_status()?.json().await?;
+    let release: GitHubRelease = allowed(response, repo, "releases")?.json().await?;
     let asset = release
         .assets
         .into_iter()
@@ -680,7 +718,7 @@ async fn github_artifact(
     let name = plugin.artifact.as_deref().unwrap_or_default();
     let Some(token) = token else {
         return Err(Error::InvalidState(
-            "GitHub only gives Actions artifacts to someone signed in: run `gh auth login`, or set GITHUB_TOKEN.".into(),
+            "GitHub only gives Actions artifacts to someone signed in: connect GitHub on this machine (in the app, or with `raptr github login`).".into(),
         ));
     };
     let same_repo = at.filter(|c| c.repo.eq_ignore_ascii_case(repo));
@@ -692,13 +730,11 @@ async fn github_artifact(
             None
         }
         None => {
-            let info: RepoInfo = github_get(http, &format!("{GITHUB}/repos/{repo}"), Some(token))
+            let response = github_get(http, &format!("{GITHUB}/repos/{repo}"), Some(token))
                 .send()
                 .await
-                .map_err(offline("GitHub"))?
-                .error_for_status()?
-                .json()
-                .await?;
+                .map_err(offline("GitHub"))?;
+            let info: RepoInfo = allowed(response, repo, "details")?.json().await?;
             Some(info.default_branch)
         }
     };
@@ -706,13 +742,8 @@ async fn github_artifact(
     if let Some(b) = &branch {
         runs_req = runs_req.query(&[("branch", b)]);
     }
-    let runs: WorkflowRuns = runs_req
-        .send()
-        .await
-        .map_err(offline("GitHub"))?
-        .error_for_status()?
-        .json()
-        .await?;
+    let response = runs_req.send().await.map_err(offline("GitHub"))?;
+    let runs: WorkflowRuns = allowed(response, repo, "Actions runs")?.json().await?;
     for run in runs
         .workflow_runs
         .iter()

@@ -18699,6 +18699,198 @@
         "type": "object"
       }
     },
+    "github_status": {
+      "description": "Whether the machine is signed in to GitHub for blueprints and plugins in private repos, as whom, and when that ends. To connect it, the user does it in the app or with `raptr github login`: never ask for a token.",
+      "readOnly": true,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "machine",
+          "connected",
+          "login",
+          "expires",
+          "expired",
+          "can_write",
+          "other_token"
+        ],
+        "properties": {
+          "machine": {
+            "description": "The machine's name.",
+            "type": "string"
+          },
+          "connected": {
+            "description": "Raptr has a sign-in saved here.",
+            "type": "boolean"
+          },
+          "login": {
+            "description": "The GitHub account it's for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires": {
+            "description": "When the token stops working (RFC 3339), when it does.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expired": {
+            "description": "It has stopped working.",
+            "type": "boolean"
+          },
+          "can_write": {
+            "description": "The token can also change repos: a read-only one is safer.",
+            "type": "boolean"
+          },
+          "other_token": {
+            "description": "Not saved in Raptr, but there's a token in its environment or the gh command's\nsign-in, which it uses.",
+            "type": "boolean"
+          }
+        },
+        "description": "This machine's GitHub sign-in. The token itself is never returned.",
+        "type": "object"
+      }
+    },
+    "github_connect": {
+      "description": "Sign this machine in to GitHub with a personal access token, checked with GitHub and kept on the machine.",
+      "readOnly": false,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": false,
+      "params": {
+        "required": [
+          "access_token"
+        ],
+        "additionalProperties": false,
+        "description": "Sign this machine in to GitHub.",
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "description": "A personal access token that may read the repos (Contents and Actions, read-only).\nIt's kept on this machine, and never shown again. (Not `token`: that's the control\nAPI's own.)",
+            "type": "string"
+          }
+        }
+      },
+      "result": {
+        "required": [
+          "machine",
+          "connected",
+          "login",
+          "expires",
+          "expired",
+          "can_write",
+          "other_token"
+        ],
+        "properties": {
+          "machine": {
+            "description": "The machine's name.",
+            "type": "string"
+          },
+          "connected": {
+            "description": "Raptr has a sign-in saved here.",
+            "type": "boolean"
+          },
+          "login": {
+            "description": "The GitHub account it's for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires": {
+            "description": "When the token stops working (RFC 3339), when it does.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expired": {
+            "description": "It has stopped working.",
+            "type": "boolean"
+          },
+          "can_write": {
+            "description": "The token can also change repos: a read-only one is safer.",
+            "type": "boolean"
+          },
+          "other_token": {
+            "description": "Not saved in Raptr, but there's a token in its environment or the gh command's\nsign-in, which it uses.",
+            "type": "boolean"
+          }
+        },
+        "description": "This machine's GitHub sign-in. The token itself is never returned.",
+        "type": "object"
+      }
+    },
+    "github_disconnect": {
+      "description": "Forget this machine's GitHub sign-in.",
+      "readOnly": false,
+      "destructive": false,
+      "permission": "admin",
+      "localOnly": false,
+      "params": {
+        "additionalProperties": false,
+        "type": "object",
+        "description": "No parameters."
+      },
+      "result": {
+        "required": [
+          "machine",
+          "connected",
+          "login",
+          "expires",
+          "expired",
+          "can_write",
+          "other_token"
+        ],
+        "properties": {
+          "machine": {
+            "description": "The machine's name.",
+            "type": "string"
+          },
+          "connected": {
+            "description": "Raptr has a sign-in saved here.",
+            "type": "boolean"
+          },
+          "login": {
+            "description": "The GitHub account it's for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires": {
+            "description": "When the token stops working (RFC 3339), when it does.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expired": {
+            "description": "It has stopped working.",
+            "type": "boolean"
+          },
+          "can_write": {
+            "description": "The token can also change repos: a read-only one is safer.",
+            "type": "boolean"
+          },
+          "other_token": {
+            "description": "Not saved in Raptr, but there's a token in its environment or the gh command's\nsign-in, which it uses.",
+            "type": "boolean"
+          }
+        },
+        "description": "This machine's GitHub sign-in. The token itself is never returned.",
+        "type": "object"
+      }
+    },
     "blueprint_servers": {
       "description": "What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. Its servers, plugins, eggs from the repo, its profiles (what differs on some machines), and whether its servers could run in containers here. Fetches the repo.",
       "readOnly": true,
@@ -19099,6 +19291,7 @@
           "dev",
           "trusted",
           "profile",
+          "problem",
           "databases"
         ],
         "properties": {
@@ -19209,6 +19402,13 @@
           },
           "profile": {
             "description": "The blueprint's profile it uses, for what differs on this machine.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why its repo couldn't be read when Raptr last looked (a GitHub sign-in that\nexpired, for one), and what to do about it.",
             "type": [
               "string",
               "null"
@@ -19773,6 +19973,7 @@
           "dev",
           "trusted",
           "profile",
+          "problem",
           "databases"
         ],
         "properties": {
@@ -19883,6 +20084,13 @@
           },
           "profile": {
             "description": "The blueprint's profile it uses, for what differs on this machine.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why its repo couldn't be read when Raptr last looked (a GitHub sign-in that\nexpired, for one), and what to do about it.",
             "type": [
               "string",
               "null"
@@ -19982,6 +20190,7 @@
           "dev",
           "trusted",
           "profile",
+          "problem",
           "databases"
         ],
         "properties": {
@@ -20092,6 +20301,13 @@
           },
           "profile": {
             "description": "The blueprint's profile it uses, for what differs on this machine.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why its repo couldn't be read when Raptr last looked (a GitHub sign-in that\nexpired, for one), and what to do about it.",
             "type": [
               "string",
               "null"
@@ -20388,6 +20604,7 @@
           "dev",
           "trusted",
           "profile",
+          "problem",
           "databases"
         ],
         "properties": {
@@ -20498,6 +20715,13 @@
           },
           "profile": {
             "description": "The blueprint's profile it uses, for what differs on this machine.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why its repo couldn't be read when Raptr last looked (a GitHub sign-in that\nexpired, for one), and what to do about it.",
             "type": [
               "string",
               "null"
@@ -20637,6 +20861,7 @@
           "dev",
           "trusted",
           "profile",
+          "problem",
           "databases"
         ],
         "properties": {
@@ -20747,6 +20972,13 @@
           },
           "profile": {
             "description": "The blueprint's profile it uses, for what differs on this machine.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why its repo couldn't be read when Raptr last looked (a GitHub sign-in that\nexpired, for one), and what to do about it.",
             "type": [
               "string",
               "null"
@@ -20851,6 +21083,7 @@
           "dev",
           "trusted",
           "profile",
+          "problem",
           "databases"
         ],
         "properties": {
@@ -20961,6 +21194,13 @@
           },
           "profile": {
             "description": "The blueprint's profile it uses, for what differs on this machine.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "problem": {
+            "description": "Why its repo couldn't be read when Raptr last looked (a GitHub sign-in that\nexpired, for one), and what to do about it.",
             "type": [
               "string",
               "null"

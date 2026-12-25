@@ -1117,6 +1117,15 @@ export class FakeEngine implements Transport {
       (a, b) => Number(b.is_dir) - Number(a.is_dir) || a.name.localeCompare(b.name),
     );
   }
+  private github: Result<"github_status"> = {
+    machine: "This Mac",
+    connected: false,
+    login: null,
+    expires: null,
+    expired: false,
+    can_write: false,
+    other_token: false,
+  };
   private playit: Result<"playit_account"> = { state: "not_linked", url: null, error: null };
   private link: Result<"link_status"> = {
     state: "not_linked",
@@ -1383,6 +1392,7 @@ export class FakeEngine implements Transport {
       dev: false,
       trusted: false,
       profile: null,
+      problem: null,
       databases: [],
     };
   }
@@ -3322,9 +3332,38 @@ export class FakeEngine implements Transport {
       };
     },
     crash_dismiss: () => ({ message: "Dismissed." }),
+    github_status: () => this.github,
+    github_connect: ({ access_token: token }) => {
+      if (!/^(github_pat_|ghp_)/.test(token))
+        throw new RpcError(ErrorCode.Failed, "GitHub doesn't accept that token.");
+      this.github = {
+        ...this.github,
+        connected: true,
+        login: "ada",
+        expires: new Date(Date.now() + 90 * 24 * 60 * 60_000).toISOString(),
+        can_write: token.startsWith("ghp_"),
+      };
+      return this.github;
+    },
+    github_disconnect: () => {
+      this.github = {
+        ...this.github,
+        connected: false,
+        login: null,
+        expires: null,
+        can_write: false,
+      };
+      return this.github;
+    },
     blueprint_servers: ({ repo }) => {
       if (repo.includes("missing"))
         throw new RpcError(ErrorCode.Failed, "Git: repository not found");
+      // A repo called …private needs GitHub connected.
+      if (repo.endsWith("private") && !this.github.connected)
+        throw new RpcError(
+          ErrorCode.Failed,
+          `${this.github.machine} can't read ${repo}. Check the name. If it's private, connect GitHub where you link the blueprint, or run \`raptr github login\` there.`,
+        );
       return {
         servers: ["game", "proxy"],
         plugins: ["viaversion", "luckperms"],
@@ -3363,6 +3402,7 @@ export class FakeEngine implements Transport {
         dev: false,
         trusted: trusted ?? false,
         profile: profile || null,
+        problem: null,
         databases: [],
       };
       return this.blueprintPreview(s);
@@ -3445,6 +3485,7 @@ export class FakeEngine implements Transport {
           dev: false,
           trusted: true,
           profile: null,
+          problem: null,
           databases: [],
         };
       if (link) s.blueprintSecrets = { ...s.blueprintSecrets, DB_PASSWORD: "kept" };
@@ -3526,6 +3567,7 @@ export class FakeEngine implements Transport {
           dev: false,
           trusted: trusted ?? false,
           profile: profile || null,
+          problem: null,
           databases: [],
         };
         s.inContainer = !trusted;

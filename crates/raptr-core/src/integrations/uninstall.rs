@@ -25,7 +25,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::integrations::ai_tools::{self, EntryFile, Removal, ToolDirs};
-use crate::integrations::link;
+use crate::integrations::{github, link};
 use crate::protocol::{
     UninstallItem, UninstallKind, UninstallPlan, UninstallReport, UninstallStep,
 };
@@ -248,6 +248,13 @@ pub fn plan(paths: &Paths, places: &Places) -> UninstallPlan {
             None,
         ));
     }
+    if present(&github::file(paths)) {
+        remove.push(item(
+            UninstallKind::Device,
+            "This machine's GitHub sign-in",
+            None,
+        ));
+    }
     if let Some(file) = places.service_file().filter(|f| present(f)) {
         remove.push(item(
             UninstallKind::Service,
@@ -397,6 +404,13 @@ pub async fn run(
     if !options.installer {
         unlink(paths, link, &mut steps, &mut notes).await;
         sign_out(paths, options.delete_data, &mut steps, &mut notes).await;
+        match github::disconnect(paths) {
+            Ok(false) => {}
+            done => steps.push(
+                "Forgot the GitHub sign-in",
+                done.map(|_| ()).map_err(|e| e.to_string()),
+            ),
+        }
         remove_service(places, &mut steps, &mut notes);
     }
     remove_login_item(places, &mut steps);

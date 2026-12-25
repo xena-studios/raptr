@@ -28,6 +28,7 @@ import {
 import { type ReactNode, useState } from "react";
 import { useConfirm } from "@/components/confirm";
 import { CheckRow, Field, Select } from "@/components/form";
+import { GitHubSignIn } from "@/components/github-sign-in";
 import { StateDot } from "@/components/state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -67,6 +68,7 @@ const UNLINKED: BlueprintStatusResult = {
   dev: false,
   trusted: false,
   profile: null,
+  problem: null,
   databases: [],
 };
 
@@ -249,6 +251,21 @@ function Linked({
 
   return (
     <>
+      {b.problem && (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-lg border border-warn/40 bg-warn-wash px-4 py-3"
+        >
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warn-text" aria-hidden="true" />
+          <p className="min-w-0 flex-1 text-sm text-pretty">
+            Raptr can't look for new changes. {b.problem}
+          </p>
+          <Button variant="outline" size="sm" onClick={onSync}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {/github\.com[/:]/i.test(b.repo ?? "") && <GitHubSignIn onConnected={onSync} />}
       {b.behind && !b.pinned && (
         <div
           role="status"
@@ -1002,6 +1019,7 @@ function LinkDialog({
             </>
           )}
         </form>
+        {!servers && <GitHubSignIn onConnected={() => where.repo && find.mutate()} />}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel

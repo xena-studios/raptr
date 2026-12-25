@@ -102,6 +102,9 @@ pub struct BlueprintStatus {
     pub trusted: bool,
     /// The blueprint's profile it uses, for what differs on this machine.
     pub profile: Option<String>,
+    /// Why its repo couldn't be read when Raptr last looked (a GitHub sign-in that
+    /// expired, for one), and what to do about it.
+    pub problem: Option<String>,
     /// The blueprint's databases this server uses, as of its last sync.
     pub databases: Vec<BlueprintDatabase>,
 }

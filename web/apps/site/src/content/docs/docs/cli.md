@@ -188,6 +188,19 @@ raptr unlink                # forget the link
 [Running headless](/docs/headless/#through-raptr-cloud) for what Raptr Cloud can and
 can't do on the machine.
 
+## GitHub
+
+For blueprints and plugins in private repos, sign the machine in to GitHub with a token
+that can read them. See [private repos](/docs/blueprints/#private-repos).
+
+```sh
+raptr github                       # signed in? as whom, until when (--json too)
+raptr github login                 # asks for the token (it doesn't show)
+raptr github login --machine box   # the same, for another machine over SSH
+raptr github login --with-token < token.txt
+raptr github logout                # forget it
+```
+
 ## For scripts and AI tools
 
 Add `--json` to `versions`, `list`, `doctor`, `tools`, `addons list` and

@@ -49,6 +49,9 @@ Usage:
                                   Link this machine to Raptr Cloud (shows a code to enter
                                   in the app), or show whether it's linked and connected
   raptr unlink                    Unlink this machine from Raptr Cloud
+  raptr github [login [--with-token] | logout]
+                                  Sign this machine in to GitHub, for blueprints and
+                                  plugins in private repos, or show whether it is
 
   raptr versions [egg]            List versions of an egg that runs on this computer
                                   (default: minecraft/paper)
@@ -125,7 +128,7 @@ These drive the running owner (the Raptr app, or `raptr serve`):
                                   Recent console lines; --follow keeps watching
 
 Add --machine <id|ssh host> to the commands above (and list, create, import, players,
-worlds and db) to drive the engine on another machine over SSH.
+worlds, db and github) to drive the engine on another machine over SSH.
 Add --json to versions, list, doctor, tools, addons list/search/info, schedules list,
 players, worlds and the commands above for machine-readable output.
 Set RAPTR_HOME to use a different data folder (by default ~/Library/Application Support/Raptr,
@@ -222,6 +225,7 @@ fn main() -> Result<()> {
         "machines" => return commands::machines::machines(&paths, &args[1..], json_out),
         "link" => return commands::link::link(&paths, &args[1..], json_out),
         "unlink" => return commands::link::unlink(&paths),
+        "github" => return commands::github::github(&paths, &args[1..], json_out),
         _ => {}
     }
 
@@ -359,7 +363,7 @@ fn local_only(args: &[String]) -> Option<String> {
     let sub = args.get(2).map(String::as_str).unwrap_or_default();
     let ok = match command {
         "status" | "start" | "stop" | "restart" | "kill" | "send" | "console" | "list"
-        | "create" | "import" | "players" => true,
+        | "create" | "import" | "players" | "github" => true,
         "worlds" => !matches!(sub, "download" | "upload"),
         "db" => matches!(
             args.get(1).map(String::as_str),

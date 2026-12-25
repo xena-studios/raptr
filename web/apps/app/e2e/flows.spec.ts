@@ -1546,6 +1546,38 @@ test("blueprints: link one, fill in a secret, see the changes and sync", async (
   expect(errors).toEqual([]);
 });
 
+test("blueprints: connect GitHub for a private repo", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/#/servers/valheim/settings");
+  const part = page.getByRole("region", { name: "Blueprint" });
+  await part.getByRole("button", { name: "Link a blueprint" }).click();
+  const link = page.getByRole("dialog", { name: "Link a blueprint" });
+  await link.getByLabel("Blueprint").fill("acme/private");
+  await link.getByRole("button", { name: "Find servers" }).click();
+  await expect(link.getByRole("alert")).toContainText("can't read acme/private");
+
+  const github = link.getByRole("region", { name: "GitHub" });
+  await github.getByRole("button", { name: "Connect GitHub" }).click();
+  await github.getByLabel("GitHub token").fill("nonsense");
+  await github.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByText("GitHub doesn't accept that token.").first()).toBeVisible();
+  // Connected, it looks at the repo again by itself.
+  await github.getByLabel("GitHub token").fill("github_pat_abc");
+  await github.getByLabel("GitHub token").press("Enter");
+  await link.getByLabel("Which server is this?").selectOption("game");
+  await link.getByRole("button", { name: "Link", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Changes from the blueprint" })
+    .getByRole("button", { name: "Cancel" })
+    .click();
+
+  const linked = part.getByRole("region", { name: "GitHub" });
+  await expect(linked).toContainText("signed in to GitHub as ada");
+  await linked.getByRole("button", { name: "Disconnect" }).click();
+  await expect(linked).toContainText("Private repo?");
+  expect(errors).toEqual([]);
+});
+
 test("blueprints: save a server as one and follow it", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/#/servers/valheim/settings");

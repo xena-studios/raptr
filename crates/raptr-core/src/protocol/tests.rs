@@ -234,3 +234,16 @@ fn every_method_has_a_permission_and_says_if_its_local_only() {
         serde_json::json!(names)
     );
 }
+
+/// The connection takes `token` out of every call's parameters (it's how one signs in to
+/// the engine), so a method that used it would never get it.
+#[test]
+fn no_method_uses_the_connections_token() {
+    for m in METHODS.iter().filter(|m| m.name != "hello") {
+        assert!(
+            m.params_schema()["properties"].get("token").is_none(),
+            "{} takes \"token\"",
+            m.name
+        );
+    }
+}

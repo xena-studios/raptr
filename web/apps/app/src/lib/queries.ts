@@ -211,6 +211,9 @@ export function queriesFor(raptr: RaptrClient) {
     engines: () =>
       queryOptions({ queryKey: ["engines"], queryFn: () => raptr.call("container_engines") }),
     doctor: () => queryOptions({ queryKey: ["doctor"], queryFn: () => raptr.call("doctor") }),
+    /** The machine's GitHub sign-in, for private repos. */
+    github: () =>
+      queryOptions({ queryKey: ["github"], queryFn: () => raptr.call("github_status") }),
     /** Whether it's linked to a blueprint, and its last sync. The engine looks for new
      *  changes on its branch every 10 minutes by itself, so this is read again as often
      *  (it's only the engine's note, no fetch). */
@@ -239,7 +242,11 @@ export function queriesFor(raptr: RaptrClient) {
     blueprintPreview: (id: string, linked: boolean) =>
       queryOptions({
         queryKey: ["blueprint", id, "preview"],
-        queryFn: () => raptr.call("blueprint_preview", { id }),
+        // Reading the repo also settles whether it can be read (the status's problem).
+        queryFn: ({ client }) =>
+          raptr
+            .call("blueprint_preview", { id })
+            .finally(() => client.invalidateQueries({ queryKey: ["blueprint", id], exact: true })),
         enabled: linked,
         retry: false,
         staleTime: 5 * 60_000,

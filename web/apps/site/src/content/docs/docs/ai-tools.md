@@ -73,7 +73,7 @@ day to day. The rest come in groups you turn on:
 | `core` | servers, start and stop, console, files, players, add-ons, backups, schedules, settings, updates and crash help (always on) | 36 |
 | `games` | Minecraft worlds, and other games' worlds, mods and Steam Workshop items | 13 |
 | `databases` | database hosts and databases | 55 |
-| `blueprints` | servers described in Git | 16 |
+| `blueprints` | servers described in Git | 17 |
 | `network` | addresses, reachability checks, UPnP and playit.gg sharing | 13 |
 | `advanced` | more file and backup tools, backup destinations, imports and exports, modpacks, eggs, game versions, activity and container engines | 49 |
 <!-- end: tool-groups -->
@@ -324,6 +324,7 @@ one's full description and parameters.
 | `playit_account` | network | Whether a playit.gg account is linked to Raptr. |  |
 | `container_engines` | advanced | The container engines on this computer that answer (Docker, Podman, OrbStack, Colima, Rancher Desktop…) and which one Raptr uses. |  |
 | `doctor` | core | Raptr's checks: what could stop servers working on this computer (containers, Java, ports, the router, disk space), with fixes. |  |
+| `github_status` | blueprints | Whether the machine is signed in to GitHub for blueprints and plugins in private repos, as whom, and when that ends. |  |
 | `blueprint_servers` | blueprints | What a blueprint brings, before anything is made or linked: a raptr-blueprint.toml in a Git repo (or a folder on this computer) describing servers' files, plugins and settings. |  |
 | `blueprint_link` | blueprints | Link a server to one of a blueprint's servers, so its files and plugins can sync from Git. | yes |
 | `blueprint_unlink` | blueprints | Stop syncing a server from its blueprint. |  |
