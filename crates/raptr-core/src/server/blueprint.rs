@@ -17,9 +17,9 @@ use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
 
 use super::blueprint_git::{
-    fetch_into, git, has_password, is_public, local_folder, ls_remote, shellexpand_home,
+    fetch_into, git, holds_sign_in, is_public, local_folder, ls_remote, shellexpand_home,
 };
-pub use super::blueprint_git::{is_remote_repo, normalize_repo, same_repo, without_password};
+pub use super::blueprint_git::{is_remote_repo, normalize_repo, same_repo, shown_address};
 use super::update::{Fail, START_TIMEOUT, WATCH, start_and_watch, stop_and_wait};
 use super::{Core, Inner, blocking};
 use crate::blueprint::apply::{self, Change, Options, State, Target};
@@ -104,7 +104,7 @@ struct Fetched {
 
 /// Refuses an address with a password or token in it for a new link.
 fn check_address(repo: &str) -> Result<()> {
-    if has_password(repo) {
+    if holds_sign_in(repo) {
         return Err(Error::InvalidState(
             "Leave the password or token out of the address: it would be saved with the server's settings, where the server can read it. Connect GitHub instead (here in the app, or with `raptr github login`)."
                 .into(),
@@ -962,10 +962,7 @@ impl Core {
             id,
             Activity::new(
                 Kind::Settings,
-                format!(
-                    "Linked to the blueprint in {}",
-                    without_password(&link.repo)
-                ),
+                format!("Linked to the blueprint in {}", shown_address(&link.repo)),
             )
             .event("blueprint_linked"),
         );

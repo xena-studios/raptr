@@ -214,8 +214,8 @@ fn passwords_in_addresses_are_seen_and_hidden() {
         "https://GITHUB_PAT_abc@github.com/a/b",
         "https://0123456789012345678901234567890123@example.com/a/b",
     ] {
-        assert!(has_password(bad), "{bad}");
-        let shown = without_password(bad);
+        assert!(holds_sign_in(bad), "{bad}");
+        let shown = shown_address(bad);
         assert!(!shown.contains('@') && shown.ends_with("/a/b"), "{shown}");
     }
     for fine in [
@@ -226,8 +226,8 @@ fn passwords_in_addresses_are_seen_and_hidden() {
         "a/b",
         "https://example.com/a@b/c",
     ] {
-        assert!(!has_password(fine), "{fine}");
-        assert_eq!(without_password(fine), fine);
+        assert!(!holds_sign_in(fine), "{fine}");
+        assert_eq!(shown_address(fine), fine);
     }
 }
 

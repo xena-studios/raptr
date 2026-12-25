@@ -168,7 +168,7 @@ mod tests {
     /// Answers one request with `response` and gives back what was asked.
     fn answer(response: &'static str) -> (String, std::thread::JoinHandle<String>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
         let asked = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut got = Vec::new();
@@ -223,7 +223,7 @@ mod tests {
         let http = reqwest::Client::new();
         let (api, _asked) = answer("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n");
         assert!(block(connect_at(&paths, &http, &api, "ghp_abc")).is_err());
-        assert!(block(connect_at(&paths, &http, "http://nowhere", "two words")).is_err());
+        assert!(block(connect_at(&paths, &http, "http://127.0.0.1:9", "two words")).is_err());
         assert!(load(&paths).unwrap().is_none());
     }
 

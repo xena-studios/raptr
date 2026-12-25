@@ -217,7 +217,7 @@ fn last_line(text: &str) -> &str {
 fn explain(paths: &Paths, url: &str, error: &str, signed_in: bool) -> GitError {
     let machine = crate::integrations::machines::this_machine().name;
     let repo = github_repo_of(url);
-    let name = repo.clone().unwrap_or_else(|| without_password(url));
+    let name = repo.clone().unwrap_or_else(|| shown_address(url));
     let lower = error.to_ascii_lowercase();
     if lower.contains("host key verification failed") {
         let host = ssh_host(url).unwrap_or("github.com".into());
@@ -363,7 +363,7 @@ fn user_part(url: &str) -> Option<(usize, &str)> {
 
 /// An address with a password or token in it. It would be saved in the server's
 /// `raptr.toml`, which the server can read, and shown to everyone who sees the link.
-pub(super) fn has_password(url: &str) -> bool {
+pub(super) fn holds_sign_in(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     user_part(&lower).is_some_and(|(_, user)| {
         user.contains(':')
@@ -376,9 +376,9 @@ pub(super) fn has_password(url: &str) -> bool {
 }
 
 /// The address to show: without a password in it.
-pub fn without_password(url: &str) -> String {
+pub fn shown_address(url: &str) -> String {
     match user_part(url) {
-        Some((start, user)) if has_password(url) => {
+        Some((start, user)) if holds_sign_in(url) => {
             format!("{}{}", &url[..start], &url[start + user.len() + 1..])
         }
         _ => url.to_string(),
