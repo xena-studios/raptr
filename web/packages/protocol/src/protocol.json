@@ -19025,7 +19025,7 @@
             "type": "string"
           },
           "sync_before_start": {
-            "description": "Sync before every start.",
+            "description": "Sync before every start. Only for a trusted blueprint: it skips the preview.",
             "type": "boolean",
             "default": false
           },
@@ -19661,7 +19661,7 @@
       }
     },
     "blueprint_sync": {
-      "description": "Sync a linked server from its blueprint. Stopped: now. Running: with restart, it's stopped, synced, started and checked (and put back as it was if it doesn't start); without, it syncs at its next start. Show the user blueprint_preview first and pass confirm.",
+      "description": "Sync a linked server from its blueprint. Stopped: now. Running: with restart, it's stopped, synced, started and checked (and put back as it was if it doesn't start); without, it syncs at its next start. Show the user blueprint_preview first, and pass its commit and confirm.",
       "readOnly": false,
       "destructive": false,
       "permission": "settings",
@@ -19676,6 +19676,14 @@
           "id": {
             "description": "The server's id, from list_servers.",
             "type": "string"
+          },
+          "commit": {
+            "description": "The commit blueprint_preview showed: exactly that one syncs, even when it waits for\nthe next start. Without it, the newest now.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           },
           "take": {
             "description": "Files changed on the server since the last sync to replace anyway.",
@@ -20798,7 +20806,7 @@
             "type": "string"
           },
           "sync_before_start": {
-            "description": "Sync before every start.",
+            "description": "Sync before every start. Only for a trusted blueprint: it skips the preview.",
             "type": [
               "boolean",
               "null"

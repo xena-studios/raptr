@@ -100,7 +100,7 @@ impl UpdateOutcome {
 /// tests (see [`Core::safe_update_with`]).
 pub type InstallFn = Box<dyn FnOnce(&Path) -> Result<()> + Send>;
 
-enum Installer {
+pub(super) enum Installer {
     Download,
     Custom(InstallFn),
 }
@@ -394,7 +394,7 @@ async fn update_claimed(
 }
 
 /// Installs the new build, showing Installing like any install. Stop and Kill cancel it.
-async fn install_new(
+pub(super) async fn install_new(
     inner: &Arc<Inner>,
     id: &str,
     to: &str,
@@ -531,6 +531,21 @@ fn crashed(inner: &Inner, id: &str, what: &str) -> Fail {
     })
 }
 
+/// Puts back every file from the backup made before an update.
+pub(super) async fn restore_before(inner: &Arc<Inner>, id: &str, backup_name: &str) -> Result<()> {
+    let (paths, id, name) = (inner.paths.clone(), id.to_string(), backup_name.to_string());
+    let folder = inner.paths.server(&id);
+    let skip = inner.backup_skip(&id);
+    blocking(move || backup::restore_all(&paths, &id, &name, &folder, &skip))
+        .await
+        .map_err(|e| {
+            Error::Other(format!(
+                "rolling back failed too ({e}). Restore the newest \"Before update\" backup \
+                 from the Backups tab."
+            ))
+        })
+}
+
 /// Puts the backup made before the update back, with the old install record, and
 /// starts the old build again if the server was running (unless the user cancelled).
 async fn rollback(
@@ -550,19 +565,7 @@ async fn rollback(
         Fail::Cancelled => inner.say(id, "Update cancelled. Putting the old build back…".into()),
     }
     stop_and_wait(inner, id).await?;
-    {
-        let (paths, id, name) = (inner.paths.clone(), id.to_string(), backup_name.to_string());
-        let folder = inner.paths.server(&id);
-        let skip = inner.backup_skip(&id);
-        blocking(move || backup::restore_all(&paths, &id, &name, &folder, &skip))
-            .await
-            .map_err(|e| {
-                Error::Other(format!(
-                    "rolling back failed too ({e}). Restore the backup \"Before update to {to}\" \
-                     from the Backups tab."
-                ))
-            })?;
-    }
+    restore_before(inner, id, backup_name).await?;
     // Steam can't install an older build: the game stays new, its saves go back.
     let steam_build = inner.recipe(&before.recipe).and_then(|r| {
         let app = r.steam_app(&before.values)?;

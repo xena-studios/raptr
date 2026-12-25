@@ -338,10 +338,8 @@ pub(crate) fn refill(inner: &Arc<Inner>, host: &str) {
         .collect();
     for server in servers {
         let _ = inner.modify_config(&server, |c| {
-            if let Some(link) = &mut c.blueprint
-                && link.synced.is_some()
-            {
-                link.sync_at_next_start = true;
+            if let Some(link) = &mut c.blueprint {
+                link.refill();
             }
             Ok(())
         });

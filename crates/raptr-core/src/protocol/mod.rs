@@ -1410,7 +1410,7 @@ pub static METHODS: &[Method] = &[
     .needs(Permission::Status),
     method::<BlueprintSync, BlueprintSyncResult>(
         "blueprint_sync",
-        "Sync a linked server from its blueprint. Stopped: now. Running: with restart, it's stopped, synced, started and checked (and put back as it was if it doesn't start); without, it syncs at its next start. Show the user blueprint_preview first and pass confirm.",
+        "Sync a linked server from its blueprint. Stopped: now. Running: with restart, it's stopped, synced, started and checked (and put back as it was if it doesn't start); without, it syncs at its next start. Show the user blueprint_preview first, and pass its commit and confirm.",
     )
     .ask_first()
     .needs(Permission::Settings),

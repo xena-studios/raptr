@@ -310,6 +310,12 @@ Folia 26.3, 2 eggs from the repo".
    failed check is said and logged and marks the release failed, but isn't undone by
    itself (roll back from the history).
 
+**What it syncs** is the commit the preview showed. A sync that waits for the next start
+keeps that commit and the files ticked to replace; a refill (a new secret, a database's
+port) uses the commit last synced. Only a trusted blueprint's opt-ins take the newest.
+The blueprint's `port` applies when it's free, and its `version` only upwards, after a
+backup.
+
 **When it syncs**, each opt-in: by hand, before every start, as a "Sync" schedule step,
 or when new commits are found (Raptr looks every few minutes; a desktop app can't take
 webhooks). Syncing new commits at the next start, and dev mode, skip the preview, so
@@ -396,7 +402,8 @@ themselves without saying so. So each link has a **trusted** setting, off by def
   on this computer.
 - **Linking** a server shows the preview first. A server that runs on this computer only
   syncs from a blueprint you trust; the preview says so, and why.
-- Trusted, a blueprint can also sync new commits at the next start, and use dev mode.
+- Trusted, a blueprint can also sync new commits at the next start or before every start,
+  and use dev mode.
   Untrusted, every change goes through the preview.
 - Your own are easy to trust: the checkbox starts ticked for a folder on this computer,
   and Save as blueprint links the server trusted. Trust someone else's only when you'd

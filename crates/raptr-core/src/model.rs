@@ -114,6 +114,9 @@ pub struct BlueprintLink {
     /// Sync at the next start (a sync asked for while it ran).
     #[serde(default)]
     pub sync_at_next_start: bool,
+    /// What that sync brings. Without it, a trusted blueprint's newest commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued: Option<QueuedSync>,
     /// The last sync.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub synced: Option<Synced>,
@@ -139,6 +142,66 @@ pub struct BlueprintLink {
     /// machine: memory, heap, JVM flags, variables, port. None: the blueprint as written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+}
+
+/// A sync waiting for the server's next start: just what was asked for, whatever its
+/// branch gets meanwhile.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct QueuedSync {
+    /// The commit that was approved (none for a folder, which is used as it is).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    /// Files changed on the server to replace anyway.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub take: Vec<String>,
+}
+
+impl BlueprintLink {
+    /// Whether it syncs before the next start. Before every one is for a blueprint the
+    /// user trusts: it brings new commits without showing them.
+    pub fn due(&self) -> bool {
+        self.sync_at_next_start || (self.sync_before_start && self.trusted)
+    }
+
+    /// Has its files filled in again at the next start (a secret or a database's port
+    /// changed), from the commit it has: never a newer one nobody has looked at.
+    pub fn refill(&mut self) {
+        if let (false, Some(synced)) = (self.sync_at_next_start, &self.synced) {
+            self.queued = Some(QueuedSync {
+                commit: Some(synced.commit.clone()),
+                take: Vec::new(),
+            });
+            self.sync_at_next_start = true;
+        }
+    }
+
+    /// The commit a sync at the next start uses; `Ok(None)` is what the link follows (its
+    /// pin or its branch), only ever for a trusted blueprint. `Err`: nothing was approved.
+    pub fn start_commit(&self) -> crate::Result<Option<String>> {
+        if self.trusted && self.sync_before_start {
+            return Ok(None);
+        }
+        let approved = self
+            .queued
+            .as_ref()
+            .and_then(|q| q.commit.clone())
+            .filter(|_| self.sync_at_next_start);
+        match approved {
+            Some(commit) => Ok(Some(commit)),
+            None if self.trusted => Ok(None),
+            None => match self
+                .synced
+                .as_ref()
+                .map(|s| &s.commit)
+                .or(self.pinned.as_ref())
+            {
+                Some(commit) => Ok(Some(commit.clone())),
+                None => Err(crate::Error::InvalidState(
+"Nobody has looked at its blueprint's changes yet, and it isn't trusted. Check for changes (Settings → Blueprint) and sync it first.".into(),
+)),
+            },
+        }
+    }
 }
 
 /// What a linked server does about new commits on its branch.
@@ -485,4 +548,58 @@ pub struct NewServer {
     /// The user saw and agreed to what an imported egg's `native:` block runs on this
     /// computer (see [`crate::Core::native_egg_warning`]).
     pub trust_native: bool,
+}
+
+#[cfg(test)]
+mod blueprint_link_tests {
+    use super::*;
+
+    fn link(trusted: bool) -> BlueprintLink {
+        let text = format!("repo = \"a/b\"\nserver = \"game\"\ntrusted = {trusted}\n");
+        let mut link: BlueprintLink = toml::from_str(&text).unwrap();
+        link.synced = Some(Synced {
+            commit: "aaaaaaa".into(),
+            subject: String::new(),
+            at: chrono::Local::now(),
+        });
+        link
+    }
+
+    #[test]
+    fn an_untrusted_link_never_starts_on_a_commit_nobody_looked_at() {
+        let mut l = link(false);
+        // Saved by an older Raptr: queued, or before every start, with no commit.
+        l.sync_before_start = true;
+        assert!(!l.due());
+        l.sync_at_next_start = true;
+        assert!(l.due());
+        assert_eq!(l.start_commit().unwrap(), Some("aaaaaaa".into()));
+        l.queued = Some(QueuedSync {
+            commit: Some("bbbbbbb".into()),
+            take: Vec::new(),
+        });
+        assert_eq!(l.start_commit().unwrap(), Some("bbbbbbb".into()));
+        l.queued = None;
+        l.synced = None;
+        assert!(l.start_commit().is_err());
+    }
+
+    #[test]
+    fn a_refill_keeps_the_commit_and_never_replaces_a_waiting_sync() {
+        for trusted in [false, true] {
+            let mut l = link(trusted);
+            l.refill();
+            assert_eq!(l.start_commit().unwrap(), Some("aaaaaaa".into()));
+        }
+        // New commits by themselves (trusted, `next_start`): the newest, still.
+        let mut l = link(true);
+        l.sync_at_next_start = true;
+        l.refill();
+        assert_eq!(l.start_commit().unwrap(), None);
+        // Not synced yet: nothing to fill in.
+        let mut l = link(true);
+        l.synced = None;
+        l.refill();
+        assert!(!l.due());
+    }
 }

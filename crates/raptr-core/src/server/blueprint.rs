@@ -20,11 +20,12 @@ use super::blueprint_git::{
     fetch_into, git, holds_sign_in, is_public, local_folder, ls_remote, shellexpand_home,
 };
 pub use super::blueprint_git::{is_remote_repo, normalize_repo, same_repo, shown_address};
-use super::update::{Fail, START_TIMEOUT, WATCH, start_and_watch, stop_and_wait};
+use super::blueprint_version::{self, Step};
+use super::update::{Fail, Installer, START_TIMEOUT, WATCH, start_and_watch, stop_and_wait};
 use super::{Core, Inner, blocking};
 use crate::blueprint::apply::{self, Change, Options, State, Target};
 use crate::blueprint::{self as bp, Loaded};
-use crate::model::{BlueprintLink, Synced};
+use crate::model::{BlueprintLink, QueuedSync, Synced};
 use crate::storage::activity::{Event as Activity, Kind};
 use crate::{Error, Result, ServerState};
 
@@ -102,6 +103,19 @@ struct Fetched {
     loaded: Loaded,
 }
 
+/// A whole commit id, not a short one or a branch.
+fn is_full_commit(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Something to pin to or sync: a commit id, at least 7 long.
+fn check_commit(commit: &str) -> Result<()> {
+    if (7..=64).contains(&commit.len()) && commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(());
+    }
+    Err(Error::InvalidState("That isn't a commit.".into()))
+}
+
 /// Refuses an address with a password or token in it for a new link.
 fn check_address(repo: &str) -> Result<()> {
     if holds_sign_in(repo) {
@@ -115,6 +129,16 @@ fn check_address(repo: &str) -> Result<()> {
 
 /// Fetches the link's commit and reads the blueprint in it.
 fn fetch(paths: &crate::storage::paths::Paths, link: &BlueprintLink) -> Result<Fetched> {
+    fetch_at(paths, link, None)
+}
+
+/// [`fetch`], at `commit` instead of what the link follows (a folder is always used as
+/// it is).
+fn fetch_at(
+    paths: &crate::storage::paths::Paths,
+    link: &BlueprintLink,
+    commit: Option<&str>,
+) -> Result<Fetched> {
     let (root, commit, subject) = match local_folder(&link.repo) {
         Some(folder) => {
             let is_git = folder.join(".git").exists();
@@ -143,14 +167,25 @@ fn fetch(paths: &crate::storage::paths::Paths, link: &BlueprintLink) -> Result<F
                 std::fs::create_dir_all(&store).map_err(Error::io("create folder", &store))?;
                 git(paths, Some(&store), &["init", "--bare", "--quiet"])?;
             }
-            let wanted = link
-                .pinned
-                .as_deref()
+            let wanted = commit
+                .or(link.pinned.as_deref())
                 .or(link.r#ref.as_deref())
                 .filter(|r| !r.is_empty())
                 .unwrap_or("HEAD");
-            fetch_into(paths, &store, &url, wanted)?;
-            let commit = git(paths, Some(&store), &["rev-parse", "FETCH_HEAD"])?;
+            // A commit that's here already never changes, so it needs no network.
+            let have = is_full_commit(wanted)
+                && git(
+                    paths,
+                    Some(&store),
+                    &["cat-file", "-e", &format!("{wanted}^{{commit}}")],
+                )
+                .is_ok();
+            let commit = if have {
+                wanted.to_string()
+            } else {
+                fetch_into(paths, &store, &url, wanted)?;
+                git(paths, Some(&store), &["rev-parse", "FETCH_HEAD"])?
+            };
             let subject = git(paths, Some(&store), &["log", "-1", "--format=%s", &commit])
                 .unwrap_or_default();
             let snapshot = paths
@@ -313,6 +348,9 @@ fn once_commands(loaded: &Loaded, server: &str) -> Option<(String, Vec<String>)>
     Some((hash, commands))
 }
 
+const ONLY_TRUSTED: &str =
+    "Syncing new commits by itself skips the preview, so it's only for a blueprint you trust.";
+
 /// Why a sync into this server isn't allowed: its blueprint isn't trusted and the
 /// server runs on this computer, where the blueprint's plugins would run as the user.
 fn untrusted_here(config: &crate::ServerConfig) -> Option<String> {
@@ -354,6 +392,9 @@ impl Inner {
             .into_iter()
             .filter_map(|k| Some((k.to_string(), config.values.get(k)?.clone())))
             .collect();
+        // Held from looking at the network's secrets to saving this one's, so two servers
+        // syncing at once can't each make their own.
+        let making = super::lock(&self.blueprint_secrets);
         let mut secrets = read_secrets(&self.paths, id)?;
         let mut made = false;
         let declared = loaded.blueprint.servers.get(server);
@@ -395,6 +436,18 @@ impl Inner {
         if made {
             write_secrets(&self.paths, id, &secrets)?;
         }
+        drop(making);
+        // What this sync changes them to.
+        if let Some(memory) = declared.and_then(|s| s.memory) {
+            values.insert("MEMORY".into(), memory.to_string());
+        }
+        let new_port = match self.port_step(id, loaded, server) {
+            Some((key, Step::Change(port))) => {
+                values.insert(key.into(), port.clone());
+                Some(port)
+            }
+            _ => None,
+        };
         if let Some(port) = values
             .get("PORT")
             .or_else(|| values.get("SERVER_PORT"))
@@ -406,7 +459,9 @@ impl Inner {
         values.insert("SERVER_NAME".into(), config.name.clone());
         // Where the network's servers are: `${servers.survival.port}`.
         for (peer, name) in self.network(id) {
-            if let Some(port) = self.config(&peer).ok().and_then(|c| {
+            let own = new_port.clone().filter(|_| peer == id);
+            if let Some(port) = own.or_else(|| {
+                let c = self.config(&peer).ok()?;
                 c.values
                     .get("PORT")
                     .or_else(|| c.values.get("SERVER_PORT"))
@@ -518,6 +573,10 @@ impl Inner {
                 ));
             }
         }
+        if let Some((key, Step::Change(port))) = self.port_step(id, loaded, server) {
+            let now = config.values.get(key).cloned().unwrap_or_default();
+            out.push((key.into(), port.clone(), format!("Port: {now} → {port}")));
+        }
         for (key, value) in &s.variables {
             let now = config.values.get(key).cloned().unwrap_or_default();
             if now != *value {
@@ -608,7 +667,7 @@ impl Inner {
         take: BTreeSet<String>,
         fill: bool,
     ) -> Result<(Fetched, apply::Plan, Vec<SecretNeed>)> {
-        let fetched = self.fetch_linked(id).await?;
+        let fetched = self.fetch_linked(id, None).await?;
         self.plan_fetched(id, fetched, take, fill).await
     }
 
@@ -674,10 +733,10 @@ impl Inner {
     }
 
     /// The linked server's blueprint, fetched; it has to still have the server.
-    async fn fetch_linked(&self, id: &str) -> Result<Fetched> {
+    async fn fetch_linked(&self, id: &str, commit: Option<String>) -> Result<Fetched> {
         let link = self.link(id)?;
         let paths = self.paths.clone();
-        let fetched = blocking(move || fetch(&paths, &link)).await?;
+        let fetched = blocking(move || fetch_at(&paths, &link, commit.as_deref())).await?;
         self.repo_problem(id, None);
         let server = self.link(id)?.server;
         if !fetched.loaded.blueprint.servers.contains_key(&server) {
@@ -792,6 +851,7 @@ impl Inner {
             }
             if let Some(link) = &mut c.blueprint {
                 link.sync_at_next_start = false;
+                link.queued = None;
                 link.synced = Some(Synced {
                     commit,
                     subject,
@@ -812,8 +872,12 @@ impl Inner {
         undo: &Path,
         state_before: &State,
         config_before: &crate::ServerConfig,
+        backup: Option<&str>,
     ) -> Result<()> {
-        if undo.join(apply::UNDO_LIST).is_file() {
+        // The game version changed: the backup from before has every file.
+        if let Some(name) = backup {
+            blueprint_version::undo(self, id, config_before, name).await?;
+        } else if undo.join(apply::UNDO_LIST).is_file() {
             let folder = self.paths.server(id);
             let undo2 = undo.to_path_buf();
             blocking(move || apply::undo(&folder, &undo2)).await?;
@@ -934,6 +998,10 @@ impl Core {
         link.repo = normalize_repo(&link.repo);
         link.synced = None;
         link.sync_at_next_start = false;
+        link.queued = None;
+        if link.sync_before_start && !link.trusted {
+            return Err(Error::InvalidState(ONLY_TRUSTED.into()));
+        }
         link.profile = link
             .profile
             .map(|p| p.trim().to_string())
@@ -1009,6 +1077,7 @@ impl Core {
             server: String::new(),
             sync_before_start: false,
             sync_at_next_start: false,
+            queued: None,
             synced: None,
             pinned: None,
             auto: Default::default(),
@@ -1072,11 +1141,25 @@ impl Core {
         if secrets.iter().any(|s| !s.set && !s.optional) {
             notes.push("Fill in the secrets it needs; files that use them are made then.".into());
         }
-        let settings = inner
+        let mut settings: Vec<String> = inner
             .setting_changes(id, &fetched.loaded, &link.server)?
             .into_iter()
             .map(|(_, _, words)| words)
             .collect();
+        match inner.version_step(id, &fetched.loaded, &link.server) {
+            Some(Step::Change(to)) => settings.insert(
+                0,
+                format!(
+                    "Version: {} → {to} (backed up first)",
+                    inner.version_now(id)?
+                ),
+            ),
+            Some(Step::Leave(why)) => notes.push(why),
+            None => {}
+        }
+        if let Some((_, Step::Leave(why))) = inner.port_step(id, &fetched.loaded, &link.server) {
+            notes.push(why);
+        }
         let (databases, db_notes) = super::blueprint_databases::words(&inner, id, &db_plan);
         notes.extend(db_notes);
         let once_done = read_state(&inner.paths, id)?.once_done;
@@ -1107,6 +1190,7 @@ impl Core {
         if !bp::format::is_env_name(name) {
             return Err(Error::InvalidState("That isn't a secret's name.".into()));
         }
+        let changing = super::lock(&self.inner.blueprint_secrets);
         let mut secrets = read_secrets(&self.inner.paths, id)?;
         if value.is_empty() {
             secrets.0.remove(name);
@@ -1114,12 +1198,11 @@ impl Core {
             secrets.0.insert(name.to_string(), value.to_string());
         }
         write_secrets(&self.inner.paths, id, &secrets)?;
+        drop(changing);
         // Files filled in with it are made again at the next start.
         self.inner.modify_config(id, |c| {
-            if let Some(link) = &mut c.blueprint
-                && link.synced.is_some()
-            {
-                link.sync_at_next_start = true;
+            if let Some(link) = &mut c.blueprint {
+                link.refill();
             }
             Ok(())
         })
@@ -1146,17 +1229,18 @@ impl Core {
                 let profile = profile.trim().to_string();
                 link.profile = (!profile.is_empty()).then_some(profile);
             }
-            if let Some(on) = sync_before_start {
-                link.sync_before_start = on;
-            }
             if let Some(on) = trusted {
                 link.trusted = on;
             }
+            if let Some(on) = sync_before_start {
+                if on && !link.trusted {
+                    return Err(Error::InvalidState(ONLY_TRUSTED.into()));
+                }
+                link.sync_before_start = on;
+            }
             if let Some(auto) = auto {
                 if auto == AutoSync::NextStart && !link.trusted {
-                    return Err(Error::InvalidState(
-                        "Syncing new commits by itself skips the preview, so it's only for a blueprint you trust.".into(),
-                    ));
+                    return Err(Error::InvalidState(ONLY_TRUSTED.into()));
                 }
                 link.auto = auto;
             }
@@ -1164,6 +1248,7 @@ impl Core {
                 if link.auto == AutoSync::NextStart {
                     link.auto = AutoSync::Notify;
                 }
+                link.sync_before_start = false;
                 link.dev = false;
             }
             Ok(())
@@ -1209,14 +1294,18 @@ impl Core {
                     .into(),
             ));
         }
-        if let Some(c) = &commit
-            && (c.len() < 7 || c.len() > 64 || !c.chars().all(|ch| ch.is_ascii_hexdigit()))
-        {
-            return Err(Error::InvalidState("That isn't a commit.".into()));
+        if let Some(c) = &commit {
+            check_commit(c)?;
         }
         self.inner.modify_config(id, |c| {
             if let Some(link) = &mut c.blueprint {
                 link.pinned = commit.clone();
+                // A sync waiting for the next start was for what it followed before; its
+                // files are still filled in again.
+                if std::mem::take(&mut link.sync_at_next_start) {
+                    link.queued = None;
+                    link.refill();
+                }
             }
             Ok(())
         })
@@ -1245,42 +1334,78 @@ impl Core {
     /// Syncs a linked server. Stopped, it's synced now. Running: with `restart`, it's
     /// stopped, synced, started and watched (and put back as it was if it doesn't
     /// start); without, the sync waits for its next start. `take` names files changed
-    /// on the server to replace anyway.
+    /// on the server to replace anyway. `commit` is the one the preview showed: that's
+    /// what syncs, whatever the branch has got since (without it, the newest).
     pub fn blueprint_sync(
         &self,
         id: &str,
+        commit: Option<String>,
         take: Vec<String>,
         restart: bool,
     ) -> impl std::future::Future<Output = Result<SyncOutcome>> + 'static {
         let inner = self.inner.clone();
         let id = id.to_string();
-        self.spawn(async move { sync(&inner, &id, take.into_iter().collect(), restart).await })
+        self.spawn(async move {
+            let link = inner.link(&id)?;
+            // A folder is used as it is.
+            let commit = commit.filter(|_| local_folder(&link.repo).is_none());
+            if let Some(c) = &commit {
+                check_commit(c)?;
+                if link
+                    .pinned
+                    .as_ref()
+                    .is_some_and(|p| !c.starts_with(p.as_str()) && !p.starts_with(c.as_str()))
+                {
+                    return Err(Error::InvalidState(
+                        "It was pinned to another commit meanwhile. Look at its changes again."
+                            .into(),
+                    ));
+                }
+            }
+            sync(&inner, &id, commit, take.into_iter().collect(), restart).await
+        })
     }
 }
 
 async fn sync(
     inner: &Arc<Inner>,
     id: &str,
+    commit: Option<String>,
     take: BTreeSet<String>,
     restart: bool,
 ) -> Result<SyncOutcome> {
     let running = inner.state(id)?.can_stop();
     if running && !restart {
+        if let Some(why) = untrusted_here(&inner.config(id)?) {
+            return Err(Error::InvalidState(why));
+        }
+        // What it is now is what was asked for, not what it is when it next starts.
+        let commit = match commit {
+            None if local_folder(&inner.link(id)?.repo).is_none() => {
+                Some(inner.fetch_linked(id, None).await?.commit)
+            }
+            given => given,
+        };
+        let queued = QueuedSync {
+            commit: commit.clone(),
+            take: take.into_iter().collect(),
+        };
         inner.modify_config(id, |c| {
             if let Some(link) = &mut c.blueprint {
                 link.sync_at_next_start = true;
+                link.queued = Some(queued);
             }
             Ok(())
         })?;
         return Ok(SyncOutcome {
-            commit: String::new(),
+            commit: commit.unwrap_or_default(),
             changed: 0,
             checked: false,
             message: "It syncs when it next starts.".into(),
         });
     }
     inner.set_busy(id, Some("Syncing its blueprint…".into()))?;
-    let result = sync_claimed(inner, id, take, running).await;
+    let result = sync_claimed(inner, id, commit, take, running).await;
     let _ = inner.set_busy(id, None);
     if let Err(e) = &result {
         inner.say(id, format!("Sync failed: {e}"));
@@ -1296,10 +1421,12 @@ async fn sync(
 async fn sync_claimed(
     inner: &Arc<Inner>,
     id: &str,
+    commit: Option<String>,
     take: BTreeSet<String>,
     running: bool,
 ) -> Result<SyncOutcome> {
-    sync_claimed_with(inner, id, take, running, super::blueprint_databases::make).await
+    let make = super::blueprint_databases::make;
+    sync_claimed_with(inner, id, commit, take, running, make).await
 }
 
 /// [`sync_claimed`], with how a database is made (tests make them without a container
@@ -1307,6 +1434,7 @@ async fn sync_claimed(
 pub(super) async fn sync_claimed_with<F, Fut>(
     inner: &Arc<Inner>,
     id: &str,
+    commit: Option<String>,
     take: BTreeSet<String>,
     running: bool,
     make: F,
@@ -1318,7 +1446,7 @@ where
     if let Some(why) = untrusted_here(&inner.config(id)?) {
         return Err(Error::InvalidState(why));
     }
-    let fetched = inner.fetch_linked(id).await?;
+    let fetched = inner.fetch_linked(id, commit).await?;
     let server = inner.link(id)?.server;
     let missing: Vec<String> = inner
         .needs(id, &fetched.loaded, &server)
@@ -1359,13 +1487,30 @@ where
         id,
         format!("Syncing {} ({})…", fetched.commit, fetched.subject),
     );
+    // A newer game version first: its plugins are for it.
+    let version = match inner.version_step(id, &fetched.loaded, &server) {
+        Some(Step::Change(to)) => {
+            match blueprint_version::change(inner, id, &to, Installer::Download).await {
+                Ok(backup) => Some((to, backup)),
+                Err(e) => {
+                    if running {
+                        let _ = super::update::start_and_wait(inner, id).await;
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        _ => None,
+    };
+    let backup = version.as_ref().map(|(_, name)| name.as_str());
     let undo = inner
         .paths
         .blueprint(id)
         .join("undo")
         .join(chrono::Local::now().format("%Y%m%d-%H%M%S%3f").to_string());
     // A stopped server's `check` waits for its next start.
-    let check_later = (!running && changed > 0 && !check.is_empty()).then(|| check.clone());
+    let check_later = (!running && (changed > 0 || version.is_some()) && !check.is_empty())
+        .then(|| check.clone());
     if let Err(e) = inner
         .apply_sync(id, &fetched, plan, &undo, check_later)
         .await
@@ -1376,7 +1521,7 @@ where
             format!("The sync failed ({e}). Putting it back as it was…"),
         );
         if let Err(back) = inner
-            .put_back(id, &undo, &state_before, &config_before)
+            .put_back(id, &undo, &state_before, &config_before, backup)
             .await
         {
             inner.say(id, format!("Couldn't put everything back: {back}"));
@@ -1387,6 +1532,7 @@ where
         return Err(e);
     }
     super::blueprint_databases::connect_plugins(inner, id, &plugins);
+    refill_peers(inner, id, &config_before);
     let mut checked = false;
     if running {
         let verdict = match start_and_watch(inner, id, WATCH.min(Duration::from_secs(30))).await {
@@ -1398,7 +1544,7 @@ where
             inner.say(id, format!("{why} Putting it back as it was…"));
             let _ = stop_and_wait(inner, id).await;
             inner
-                .put_back(id, &undo, &state_before, &config_before)
+                .put_back(id, &undo, &state_before, &config_before, backup)
                 .await?;
             let _ = super::update::start_and_wait(inner, id).await;
             let message = format!("{why} The sync was undone and the server runs as before.");
@@ -1420,7 +1566,9 @@ where
         checked = true;
         run_once(inner, id).await;
     }
-    let message = if changed == 0 {
+    let message = if let Some((to, _)) = &version {
+        format!("Synced {} and updated it to {to}.", fetched.commit)
+    } else if changed == 0 {
         format!("Already up to date with {}.", fetched.commit)
     } else if !running && !check.is_empty() {
         format!(
@@ -1469,7 +1617,40 @@ pub(crate) fn due(inner: &Inner, id: &str) -> bool {
         .config(id)
         .ok()
         .and_then(|c| c.blueprint)
-        .is_some_and(|l| l.sync_before_start || l.sync_at_next_start)
+        .is_some_and(|l| l.due())
+}
+
+/// The sync before a start: what was approved for it, not whatever the branch has by now.
+async fn sync_queued(inner: &Arc<Inner>, id: &str) -> Result<SyncOutcome> {
+    let link = inner.link(id)?;
+    let commit = if local_folder(&link.repo).is_some() {
+        None
+    } else {
+        link.start_commit()?
+    };
+    let take = link
+        .queued
+        .filter(|_| link.sync_at_next_start)
+        .map(|q| q.take.into_iter().collect())
+        .unwrap_or_default();
+    sync_claimed(inner, id, commit, take, false).await
+}
+
+/// After a sync that changed the server's port: the rest of its network has it in their
+/// files (a proxy's list of servers), so those are filled in again at their next start.
+fn refill_peers(inner: &Inner, id: &str, before: &crate::ServerConfig) {
+    let port = |c: &crate::ServerConfig| ["PORT", "SERVER_PORT"].map(|k| c.values.get(k).cloned());
+    if inner.config(id).is_ok_and(|now| port(&now) == port(before)) {
+        return;
+    }
+    for (peer, _) in inner.network(id).into_iter().filter(|(peer, _)| peer != id) {
+        let _ = inner.modify_config(&peer, |c| {
+            if let Some(link) = &mut c.blueprint {
+                link.refill();
+            }
+            Ok(())
+        });
+    }
 }
 
 /// Syncs, then starts. A failed sync stops the start and says why.
@@ -1477,7 +1658,7 @@ pub(crate) async fn sync_then_start(inner: Arc<Inner>, id: String) {
     let result = async {
         inner.set_busy(&id, Some("Syncing its blueprint…".into()))?;
         inner.say(&id, "Syncing its blueprint before it starts…".into());
-        let synced = sync_claimed(&inner, &id, BTreeSet::new(), false).await;
+        let synced = sync_queued(&inner, &id).await;
         let _ = inner.set_busy(&id, None);
         synced?;
         inner.start(&id)?;
@@ -1950,6 +2131,7 @@ impl Core {
                     server: name.clone(),
                     sync_before_start: false,
                     sync_at_next_start: false,
+                    queued: None,
                     synced: None,
                     pinned: None,
                     auto: Default::default(),
@@ -2159,6 +2341,7 @@ pub(crate) fn check_latest(inner: &Inner, id: &str, latest: &str) {
             // Only a trusted blueprint syncs without the preview.
             if new && l.auto == crate::model::AutoSync::NextStart && l.trusted {
                 l.sync_at_next_start = true;
+                l.queued = None;
             }
         }
         Ok(())
@@ -2460,7 +2643,7 @@ impl Core {
                     }
                     NetworkAction::Sync => {
                         let restart = state.can_stop();
-                        sync(&inner, peer, BTreeSet::new(), restart)
+                        sync(&inner, peer, None, BTreeSet::new(), restart)
                             .await
                             .map_err(|e| Error::InvalidState(format!("{name}: {e}")))?;
                     }
@@ -2501,6 +2684,7 @@ impl Core {
             server: String::new(),
             sync_before_start: false,
             sync_at_next_start: false,
+            queued: None,
             synced: None,
             pinned: None,
             auto: Default::default(),
@@ -2575,6 +2759,12 @@ impl Core {
             if let Some(m) = s.memory {
                 values.insert("MEMORY".to_string(), m.to_string());
             }
+            // In a container, the version is one of the egg's own settings.
+            if let (Some(version), Some(key)) =
+                (&s.version, blueprint_version::version_setting(&recipe))
+            {
+                values.insert(key.to_string(), version.clone());
+            }
             let id = self.create(crate::NewServer {
                 name: format!("{title} {name}"),
                 recipe: recipe.id.clone(),
@@ -2589,6 +2779,11 @@ impl Core {
             let mut linked = link.clone();
             linked.server = name.clone();
             linked.sync_at_next_start = true;
+            // The one just shown, even if it's first synced much later.
+            linked.queued = local_folder(repo).is_none().then(|| QueuedSync {
+                commit: Some(fetched.commit.clone()),
+                take: Vec::new(),
+            });
             let group = title.clone();
             inner.modify_config(&id, |c| {
                 c.blueprint = Some(linked.clone());
@@ -2608,7 +2803,7 @@ impl Core {
                 .await
                 .is_ok()
                 {
-                    let _ = sync_claimed(&inner2, &id2, BTreeSet::new(), false).await;
+                    let _ = sync_queued(&inner2, &id2).await;
                 }
             });
             ids.push(id);
@@ -2746,7 +2941,7 @@ pub(crate) async fn dev_watcher(inner: Arc<Inner>) {
                         pending.remove(&id);
                         let running = inner.state(&id).is_ok_and(|s| s.can_stop());
                         inner.say(&id, "Dev mode: your build changed, syncing…".into());
-                        let _ = sync(&inner, &id, BTreeSet::new(), running).await;
+                        let _ = sync(&inner, &id, None, BTreeSet::new(), running).await;
                     }
                 }
             }

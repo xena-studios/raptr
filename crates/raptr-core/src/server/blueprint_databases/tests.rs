@@ -93,6 +93,7 @@ fn network() -> (tempfile::TempDir, Core) {
                 server: server.into(),
                 sync_before_start: false,
                 sync_at_next_start: false,
+                queued: None,
                 synced: None,
                 pinned: None,
                 auto: Default::default(),
@@ -153,6 +154,7 @@ fn sync(core: &Core, id: &str, made: &AtomicUsize) -> Result<blueprint::SyncOutc
     core.block_on(blueprint::sync_claimed_with(
         &core.inner,
         id,
+        None,
         BTreeSet::new(),
         false,
         fake_make(made),
@@ -188,6 +190,7 @@ fn a_network_makes_one_database_and_shares_it() {
             blueprint::sync_claimed_with(
                 &core.inner,
                 "survival",
+                None,
                 BTreeSet::new(),
                 false,
                 fake_make(&made)
@@ -195,6 +198,7 @@ fn a_network_makes_one_database_and_shares_it() {
             blueprint::sync_claimed_with(
                 &core.inner,
                 "lobby",
+                None,
                 BTreeSet::new(),
                 false,
                 fake_make(&made)

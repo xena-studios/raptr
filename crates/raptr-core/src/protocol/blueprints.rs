@@ -56,7 +56,7 @@ pub struct BlueprintLinkParams {
     pub path: Option<String>,
     /// Which of the blueprint's servers this server is (from blueprint_servers).
     pub server: String,
-    /// Sync before every start.
+    /// Sync before every start. Only for a trusted blueprint: it skips the preview.
     #[serde(default)]
     pub sync_before_start: bool,
     /// The user trusts this blueprint (theirs, or from someone they trust): it may sync
@@ -272,6 +272,10 @@ pub struct BlueprintDbChange {
 pub struct BlueprintSync {
     /// The server's id, from list_servers.
     pub id: String,
+    /// The commit blueprint_preview showed: exactly that one syncs, even when it waits for
+    /// the next start. Without it, the newest now.
+    #[serde(default)]
+    pub commit: Option<String>,
     /// Files changed on the server since the last sync to replace anyway.
     #[serde(default)]
     pub take: Vec<String>,
@@ -310,7 +314,7 @@ pub struct BlueprintSecretSet {
 pub struct BlueprintSettings {
     /// The server's id, from list_servers.
     pub id: String,
-    /// Sync before every start.
+    /// Sync before every start. Only for a trusted blueprint: it skips the preview.
     #[serde(default)]
     pub sync_before_start: Option<bool>,
     /// What happens when its branch gets new commits (next_start only when trusted).

@@ -81,6 +81,7 @@ fn a_server_links_previews_and_syncs_from_git() {
         server: server.into(),
         sync_before_start: false,
         sync_at_next_start: false,
+        queued: None,
         synced: None,
         pinned: None,
         auto: Default::default(),
@@ -108,7 +109,7 @@ fn a_server_links_previews_and_syncs_from_git() {
     assert_eq!(missing, ["DB_PASSWORD"]);
     assert!(preview.settings.iter().any(|s| s.starts_with("Memory")));
     assert!(
-        core.block_on(core.blueprint_sync(&id, vec![], false))
+        core.block_on(core.blueprint_sync(&id, None, vec![], false))
             .is_err()
     );
 
@@ -123,7 +124,7 @@ fn a_server_links_previews_and_syncs_from_git() {
 
     // Synced (it's stopped, so right away).
     let out = core
-        .block_on(core.blueprint_sync(&id, vec![], false))
+        .block_on(core.blueprint_sync(&id, None, vec![], false))
         .unwrap();
     assert!(out.changed >= 4, "{out:?}");
     let folder = core.paths().server(&id);
@@ -146,7 +147,7 @@ fn a_server_links_previews_and_syncs_from_git() {
     assert_eq!(preview.subject, "core v2");
     let changed: Vec<&str> = preview.changes.iter().map(|c| c.path.as_str()).collect();
     assert_eq!(changed, ["plugins/Core.jar"]);
-    core.block_on(core.blueprint_sync(&id, vec![], false))
+    core.block_on(core.blueprint_sync(&id, None, vec![], false))
         .unwrap();
     assert_eq!(
         std::fs::read_to_string(folder.join("plugins/Core.jar")).unwrap(),
@@ -193,6 +194,7 @@ fn a_folder_on_this_computer_syncs_as_it_is() {
         server: "game".into(),
         sync_before_start: false,
         sync_at_next_start: false,
+        queued: None,
         synced: None,
         pinned: None,
         auto: Default::default(),
@@ -203,7 +205,7 @@ fn a_folder_on_this_computer_syncs_as_it_is() {
     };
     let preview = core.block_on(core.blueprint_link(&id, link)).unwrap();
     assert_eq!(preview.commit, "folder");
-    core.block_on(core.blueprint_sync(&id, vec![], false))
+    core.block_on(core.blueprint_sync(&id, None, vec![], false))
         .unwrap();
     assert_eq!(
         std::fs::read_to_string(core.paths().server(&id).join("a.txt")).unwrap(),
@@ -251,7 +253,7 @@ java = { heap = "1500", flags = "" }
         "{:?}",
         preview.settings
     );
-    core.block_on(core.blueprint_sync(&id, vec![], false))
+    core.block_on(core.blueprint_sync(&id, None, vec![], false))
         .unwrap();
     let config = core.server(&id).unwrap().config;
     assert_eq!(config.values["MEMORY"], "2048");
@@ -272,7 +274,7 @@ java = { heap = "1500", flags = "" }
         "{:?}",
         preview.settings
     );
-    core.block_on(core.blueprint_sync(&id, vec![], false))
+    core.block_on(core.blueprint_sync(&id, None, vec![], false))
         .unwrap();
     let config = core.server(&id).unwrap().config;
     assert_eq!(config.values["MEMORY"], "8192");
@@ -296,6 +298,7 @@ fn a_sync_that_breaks_the_server_is_undone() {
         server: "game".into(),
         sync_before_start: false,
         sync_at_next_start: false,
+        queued: None,
         synced: None,
         pinned: None,
         auto: Default::default(),
@@ -305,7 +308,7 @@ fn a_sync_that_breaks_the_server_is_undone() {
         profile: None,
     };
     core.block_on(core.blueprint_link(&id, link)).unwrap();
-    core.block_on(core.blueprint_sync(&id, vec![], false))
+    core.block_on(core.blueprint_sync(&id, None, vec![], false))
         .unwrap();
     let mut console = Vec::new();
     core.start(&id).unwrap();
@@ -315,7 +318,7 @@ fn a_sync_that_breaks_the_server_is_undone() {
     write(&repo, "files/good.txt", "v2\n");
     write(&repo, "files/broken-build", "");
     let err = core
-        .block_on(core.blueprint_sync(&id, vec![], true))
+        .block_on(core.blueprint_sync(&id, None, vec![], true))
         .unwrap_err()
         .to_string();
     assert!(err.contains("undone"), "{err}");
@@ -413,6 +416,7 @@ fn releases_pins_promotion_and_new_commits() {
         server: "game".into(),
         sync_before_start: false,
         sync_at_next_start: false,
+        queued: None,
         synced: None,
         pinned: None,
         auto: Default::default(),
@@ -429,7 +433,7 @@ fn releases_pins_promotion_and_new_commits() {
         "{:?}",
         preview.settings
     );
-    core.block_on(core.blueprint_sync(&dev, vec![], false))
+    core.block_on(core.blueprint_sync(&dev, None, vec![], false))
         .unwrap();
     let java = core.server(&dev).unwrap().config.java.unwrap();
     assert_eq!(
@@ -461,7 +465,7 @@ fn releases_pins_promotion_and_new_commits() {
             .as_deref(),
         Some(latest.as_str())
     );
-    core.block_on(core.blueprint_sync(&dev, vec![], false))
+    core.block_on(core.blueprint_sync(&dev, None, vec![], false))
         .unwrap();
     let releases = core.blueprint_releases(&dev).unwrap();
     assert_eq!(
@@ -474,7 +478,7 @@ fn releases_pins_promotion_and_new_commits() {
 
     // Rolling back: pinned to the first release, it syncs that.
     core.blueprint_pin(&dev, Some(first.clone())).unwrap();
-    core.block_on(core.blueprint_sync(&dev, vec![], false))
+    core.block_on(core.blueprint_sync(&dev, None, vec![], false))
         .unwrap();
     let folder = core.paths().server(&dev);
     assert_eq!(
@@ -482,7 +486,7 @@ fn releases_pins_promotion_and_new_commits() {
         "1\n"
     );
     core.blueprint_pin(&dev, None).unwrap();
-    core.block_on(core.blueprint_sync(&dev, vec![], false))
+    core.block_on(core.blueprint_sync(&dev, None, vec![], false))
         .unwrap();
     assert_eq!(
         std::fs::read_to_string(folder.join("v.txt")).unwrap(),
@@ -520,6 +524,7 @@ fn link_to(repo: &Path, server: &str) -> BlueprintLink {
         server: server.into(),
         sync_before_start: false,
         sync_at_next_start: false,
+        queued: None,
         synced: None,
         pinned: None,
         auto: Default::default(),
@@ -605,7 +610,7 @@ FORWARDING_SECRET = { generate = true }
     assert_eq!(order, ["game", "limbo", "proxy"]);
 
     for id in [&proxy, &game] {
-        core.block_on(core.blueprint_sync(id, vec![], false))
+        core.block_on(core.blueprint_sync(id, None, vec![], false))
             .unwrap();
     }
     let read =
@@ -636,7 +641,7 @@ FORWARDING_SECRET = { generate = true }
     }
     let events = core.events();
     write(&repo, "game/extra.txt", "new\n");
-    core.block_on(core.blueprint_sync(&game, vec![], true))
+    core.block_on(core.blueprint_sync(&game, None, vec![], true))
         .unwrap();
     let mut proxy_console = Vec::new();
     while let Ok(e) = events.try_recv() {
@@ -680,7 +685,7 @@ fn dev_mode_picks_up_a_new_build() {
     core.block_on(core.blueprint_link(&id, link_to(&repo, "game")))
         .unwrap();
     core.blueprint_dev(&id, true).unwrap();
-    core.block_on(core.blueprint_sync(&id, vec![], false))
+    core.block_on(core.blueprint_sync(&id, None, vec![], false))
         .unwrap();
     let jar = core.paths().server(&id).join("plugins/Ours.jar");
     assert_eq!(std::fs::read_to_string(&jar).unwrap(), "build 1");
@@ -769,7 +774,7 @@ PASSWORD = { ask = "The server's password" }
     let mut console = Vec::new();
     core.start(&id).unwrap();
     wait_for(&core, raptr_core::ServerState::Running, &mut console);
-    core.block_on(core.blueprint_sync(&id, vec![], true))
+    core.block_on(core.blueprint_sync(&id, None, vec![], true))
         .unwrap();
     let folder = core.paths().server(&id);
     let config = core.server(&id).unwrap().config;
@@ -794,7 +799,7 @@ PASSWORD = { ask = "The server's password" }
     .unwrap_or_default();
     assert!(activity.contains("one-time command"), "{activity}");
     // Synced again: they don't run again.
-    core.block_on(core.blueprint_sync(&id, vec![], true))
+    core.block_on(core.blueprint_sync(&id, None, vec![], true))
         .unwrap();
     let activity = std::fs::read_to_string(
         core.paths()
@@ -828,7 +833,7 @@ fn an_untrusted_blueprint_never_syncs_into_a_server_on_this_computer() {
     // The preview says so: it runs here, and isn't trusted.
     assert!(preview.runs_here && !preview.trusted);
     let err = core
-        .block_on(core.blueprint_sync(&id, vec![], false))
+        .block_on(core.blueprint_sync(&id, None, vec![], false))
         .unwrap_err()
         .to_string();
     assert!(err.contains("isn't trusted"), "{err}");
@@ -849,7 +854,7 @@ fn an_untrusted_blueprint_never_syncs_into_a_server_on_this_computer() {
     // Trusted, it syncs.
     core.blueprint_settings(&id, None, None, Some(true), None)
         .unwrap();
-    core.block_on(core.blueprint_sync(&id, vec![], false))
+    core.block_on(core.blueprint_sync(&id, None, vec![], false))
         .unwrap();
     assert!(core.paths().server(&id).join("a.txt").exists());
 }
@@ -868,7 +873,7 @@ fn a_sync_that_fails_halfway_is_put_back() {
     write(&repo, "y", "y\n");
     core.block_on(core.blueprint_link(&id, link_to(&repo, "game")))
         .unwrap();
-    let err = core.block_on(core.blueprint_sync(&id, vec![], false));
+    let err = core.block_on(core.blueprint_sync(&id, None, vec![], false));
     assert!(err.is_err(), "{err:?}");
     // Nothing of it is left, and it isn't marked synced.
     assert!(!core.paths().server(&id).join("a").exists());
@@ -902,4 +907,344 @@ fn a_symlinked_folder_in_a_checkout_cant_lead_out_of_it() {
         .to_string();
     assert!(err.contains("outside the repo"), "{err}");
     assert!(!core.paths().server(&id).join("secret.txt").exists());
+}
+
+/// A Git repo with one server, `game`, whose blueprint ends with `more`.
+fn git_repo(dir: &Path, more: &str) -> std::path::PathBuf {
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "--quiet", "-b", "main"]);
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        &format!(
+            "format = 1\n[servers.game]\negg = \"minecraft/paper\"\nfiles = {{ copy = \"files\" }}\n{more}"
+        ),
+    );
+    write(&repo, "files/v.txt", "1\n");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "--quiet", "-m", "one"]);
+    repo
+}
+
+/// Starts the server and waits until it runs (its sync, if one was waiting, is done).
+fn start_and_wait(core: &raptr_core::Core, id: &str) {
+    core.start(id).unwrap();
+    let began = std::time::Instant::now();
+    while core.server(id).unwrap().state != raptr_core::ServerState::Running {
+        assert!(began.elapsed() < std::time::Duration::from_secs(30));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn stop_and_wait(core: &raptr_core::Core, id: &str) {
+    core.stop(id).unwrap();
+    let began = std::time::Instant::now();
+    while core.server(id).unwrap().state != raptr_core::ServerState::Offline {
+        assert!(began.elapsed() < std::time::Duration::from_secs(30));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// What waits for the next start is what was asked for: the commit that was looked at
+/// and the files ticked, whatever the branch gets meanwhile.
+#[test]
+fn a_sync_that_waits_brings_only_what_was_approved() {
+    if Command::new("git").arg("--version").output().is_err() {
+        return;
+    }
+    let (dir, core, id) = setup();
+    let repo = git_repo(
+        dir.path(),
+        "secrets = [\"KEY\"]\n[secrets]\nKEY = { ask = \"A key\" }\n",
+    );
+    write(&repo, "files/key.txt.tmpl", "${KEY}");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "--quiet", "-m", "key"]);
+    let mut link = link_to(&repo, "game");
+    link.repo = format!("file://{}", repo.display());
+    core.block_on(core.blueprint_link(&id, link)).unwrap();
+    core.blueprint_set_secret(&id, "KEY", "a").unwrap();
+    core.block_on(core.blueprint_sync(&id, None, vec![], false))
+        .unwrap();
+    let folder = core.paths().server(&id);
+    let read = |f: &str| std::fs::read_to_string(folder.join(f)).unwrap();
+    let synced = || {
+        let link = core.server(&id).unwrap().config.blueprint.unwrap();
+        (link.synced.unwrap().commit, link.sync_at_next_start)
+    };
+    let (first, _) = synced();
+
+    // A new secret refills the files; the commit pushed meanwhile stays out.
+    write(&repo, "files/v.txt", "2\n");
+    git(&repo, &["commit", "--quiet", "-am", "two"]);
+    core.blueprint_set_secret(&id, "KEY", "b").unwrap();
+    start_and_wait(&core, &id);
+    assert_eq!((read("key.txt"), read("v.txt")), ("b".into(), "1\n".into()));
+    assert_eq!(synced(), (first, false));
+
+    // Looked at commit two, asked for it at the next start and to replace v.txt; then
+    // three was pushed.
+    write(&folder, "v.txt", "mine\n");
+    let two = core.block_on(core.blueprint_preview(&id)).unwrap().commit;
+    core.block_on(core.blueprint_sync(&id, Some(two.clone()), vec!["v.txt".into()], false))
+        .unwrap();
+    write(&repo, "files/v.txt", "3\n");
+    git(&repo, &["commit", "--quiet", "-am", "three"]);
+    stop_and_wait(&core, &id);
+    start_and_wait(&core, &id);
+    assert_eq!(read("v.txt"), "2\n");
+    assert_eq!(synced(), (two.clone(), false));
+    stop_and_wait(&core, &id);
+
+    // The same for a sync right now: what the preview showed, not what came after.
+    write(&repo, "files/v.txt", "4\n");
+    core.block_on(core.blueprint_sync(&id, Some(two.clone()), vec![], false))
+        .unwrap();
+    assert_eq!(synced().0, two);
+    assert!(
+        core.block_on(core.blueprint_sync(&id, Some("--upload-pack=x".into()), vec![], false))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_blueprints_port_reaches_its_servers_and_their_network() {
+    let (dir, core, proxy) = setup();
+    let repo = dir.path().join("net");
+    let (old, new, taken) = (free_port(), free_port(), free_port());
+    let blueprint = |game: u16| {
+        format!(
+            "format = 1\n[servers.proxy]\negg = \"minecraft/velocity\"\nfiles = {{ copy = \"proxy\" }}\n[servers.game]\negg = \"minecraft/paper\"\nport = {game}\nfiles = {{ copy = \"game\" }}\n"
+        )
+    };
+    write(&repo, "raptr-blueprint.toml", &blueprint(old));
+    write(&repo, "proxy/v.toml.tmpl", "${servers.game.port}");
+    write(&repo, "game/own.txt.tmpl", "${PORT} ${servers.game.port}");
+    let game = new_fake(&core, "Game");
+    while core.server(&game).unwrap().state != raptr_core::ServerState::Offline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    for (id, server) in [(&proxy, "proxy"), (&game, "game")] {
+        core.block_on(core.blueprint_link(id, link_to(&repo, server)))
+            .unwrap();
+    }
+    let sync = |id: &str| {
+        core.block_on(core.blueprint_sync(id, None, vec![], false))
+            .unwrap()
+    };
+    sync(&game);
+    sync(&proxy);
+    let read =
+        |id: &str, f: &str| std::fs::read_to_string(core.paths().server(id).join(f)).unwrap();
+    assert_eq!(read(&proxy, "v.toml"), old.to_string());
+
+    // The blueprint moves it: its files have the new port at once, and the proxy's are
+    // filled in again at its next start.
+    write(&repo, "raptr-blueprint.toml", &blueprint(new));
+    let preview = core.block_on(core.blueprint_preview(&game)).unwrap();
+    assert!(
+        preview.settings.contains(&format!("Port: {old} → {new}")),
+        "{:?}",
+        preview.settings
+    );
+    sync(&game);
+    assert_eq!(
+        core.server(&game).unwrap().config.values["PORT"],
+        new.to_string()
+    );
+    assert_eq!(read(&game, "own.txt"), format!("{new} {new}"));
+    let link = core.server(&proxy).unwrap().config.blueprint.unwrap();
+    assert!(link.sync_at_next_start);
+
+    // A port something else uses is left alone, and said.
+    let _busy = std::net::TcpListener::bind(("0.0.0.0", taken)).unwrap();
+    write(&repo, "raptr-blueprint.toml", &blueprint(taken));
+    let preview = core.block_on(core.blueprint_preview(&game)).unwrap();
+    assert!(
+        preview.notes.iter().any(|n| n.contains("another program")),
+        "{:?}",
+        preview.notes
+    );
+    sync(&game);
+    assert_eq!(
+        core.server(&game).unwrap().config.values["PORT"],
+        new.to_string()
+    );
+}
+
+/// A network's servers syncing at the same moment agree on a generated secret.
+#[test]
+fn a_shared_secret_is_made_once() {
+    let (dir, core, a) = setup();
+    let b = new_fake(&core, "Other");
+    while core.server(&b).unwrap().state != raptr_core::ServerState::Offline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let names: Vec<String> = (0..25).map(|i| format!("S{i}")).collect();
+    let list = names
+        .iter()
+        .map(|n| format!("{n:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut text = "format = 1\n".to_string();
+    for s in ["one", "two"] {
+        text.push_str(&format!(
+            "[servers.{s}]\negg = \"minecraft/paper\"\nfiles = {{ copy = \"files\" }}\nsecrets = [{list}]\n"
+        ));
+    }
+    text.push_str("[secrets]\n");
+    let mut template = String::new();
+    for n in &names {
+        text.push_str(&format!("{n} = {{ generate = true }}\n"));
+        template.push_str(&format!("${{{n}}}\n"));
+    }
+    let repo = dir.path().join("net");
+    write(&repo, "raptr-blueprint.toml", &text);
+    write(&repo, "files/s.txt.tmpl", &template);
+    // Both are linked before either makes anything, then both sync at once.
+    for (id, server) in [(&a, "one"), (&b, "two")] {
+        let mut config = core.server(id).unwrap().config;
+        config.blueprint = Some(link_to(&repo, server));
+        raptr_core::storage::store::save(core.paths(), &config).unwrap();
+    }
+    let core = {
+        let paths = core.paths().clone();
+        drop(core);
+        raptr_core::Core::new(paths).unwrap()
+    };
+    let (one, two) = (
+        core.blueprint_sync(&a, None, vec![], false),
+        core.blueprint_sync(&b, None, vec![], false),
+    );
+    core.block_on(async {
+        let (one, two) = tokio::join!(one, two);
+        one.unwrap();
+        two.unwrap();
+    });
+    let read = |id: &str| std::fs::read_to_string(core.paths().server(id).join("s.txt")).unwrap();
+    assert_eq!(read(&a), read(&b));
+}
+
+/// A real Paper server moved up a version by its blueprint, never down, and left as it
+/// was when the version doesn't install.
+fn a_new_version_updates_a_server(backend: raptr_core::BackendKind) {
+    let (dir, core, _) = setup();
+    // Optional: a JDK 21 folder to use instead of downloading one.
+    #[cfg(unix)]
+    if let Some(jdk) = std::env::var_os("RAPTR_TEST_JAVA21") {
+        let runtime = core.paths().java_runtime(21);
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::os::unix::fs::symlink(jdk, runtime.join("jdk")).unwrap();
+    }
+    let repo = dir.path().join("net");
+    let blueprint = |version: &str, check: &str| {
+        format!(
+            "format = 1\n[servers.game]\negg = \"minecraft/paper\"\nversion = \"{version}\"\nfiles = {{ copy = \"files\" }}\ncheck = [\"{check}\"]\n"
+        )
+    };
+    write(&repo, "files/a.txt", "1\n");
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        &blueprint("1.21.10", "Done ("),
+    );
+    let id = core
+        .create_from_egg(
+            "minecraft/paper",
+            raptr_core::NewServer {
+                name: "Paper".into(),
+                recipe: String::new(),
+                version: "1.21.10".into(),
+                values: [
+                    ("PORT".to_string(), free_port().to_string()),
+                    ("MINECRAFT_VERSION".to_string(), "1.21.10".to_string()),
+                ]
+                .into_iter()
+                .filter(|(k, _)| k == "PORT" || backend == raptr_core::BackendKind::Docker)
+                .collect(),
+                eula_accepted: true,
+                backend: Some(backend),
+                modpack: None,
+                loader_version: None,
+                trust_native: true,
+            },
+        )
+        .unwrap();
+    let began = std::time::Instant::now();
+    while core.server(&id).unwrap().state != raptr_core::ServerState::Offline {
+        let now = core.server(&id).unwrap();
+        assert!(
+            now.state != raptr_core::ServerState::InstallFailed
+                && began.elapsed() < std::time::Duration::from_secs(300),
+            "{:?} {:?}",
+            now.state,
+            now.last_error
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    core.block_on(core.blueprint_link(&id, link_to(&repo, "game")))
+        .unwrap();
+    core.block_on(core.blueprint_sync(&id, None, vec![], false))
+        .unwrap();
+    let version = || {
+        let config = core.server(&id).unwrap().config;
+        let own = config.values.get("MINECRAFT_VERSION").cloned();
+        own.unwrap_or(config.version)
+    };
+
+    // A version that isn't there: nothing changes.
+    write(&repo, "raptr-blueprint.toml", &blueprint("1.99", "Done ("));
+    assert!(
+        core.block_on(core.blueprint_sync(&id, None, vec![], false))
+            .is_err()
+    );
+    let now = core.server(&id).unwrap();
+    assert_eq!(version(), "1.21.10");
+    assert!(now.config.installed.is_some() && now.config.install_pending.is_none());
+    assert_eq!(now.state, raptr_core::ServerState::Offline);
+
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        &blueprint("1.21.11", "Done ("),
+    );
+    write(&repo, "files/a.txt", "2\n");
+    let preview = core.block_on(core.blueprint_preview(&id)).unwrap();
+    assert!(
+        preview.settings[0].starts_with("Version: 1.21.10 → 1.21.11"),
+        "{:?}",
+        preview.settings
+    );
+    let out = core
+        .block_on(core.blueprint_sync(&id, None, vec![], false))
+        .unwrap();
+    assert!(out.message.contains("1.21.11"), "{}", out.message);
+    assert_eq!(version(), "1.21.11");
+    start_and_wait(&core, &id);
+
+    // An older version is left alone; the rest still syncs.
+    write(
+        &repo,
+        "raptr-blueprint.toml",
+        &blueprint("1.21.10", "Done ("),
+    );
+    let preview = core.block_on(core.blueprint_preview(&id)).unwrap();
+    assert!(preview.notes.iter().any(|n| n.contains("older than")));
+    core.block_on(core.blueprint_sync(&id, None, vec![], true))
+        .unwrap();
+    assert_eq!(version(), "1.21.11");
+    stop_and_wait(&core, &id);
+}
+
+#[test]
+#[ignore = "downloads Paper and Java"]
+fn a_blueprints_new_version_updates_a_server_on_this_computer() {
+    a_new_version_updates_a_server(raptr_core::BackendKind::Native);
+}
+
+#[test]
+#[ignore = "needs a container engine, and downloads Paper"]
+fn a_blueprints_new_version_updates_a_server_in_a_container() {
+    a_new_version_updates_a_server(raptr_core::BackendKind::Docker);
 }

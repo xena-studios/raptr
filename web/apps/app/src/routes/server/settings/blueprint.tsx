@@ -378,11 +378,15 @@ function Linked({
         <Row
           icon={<RefreshCw className="size-4" />}
           label="Sync before every start"
-          help="Gets the blueprint's newest changes each time the server starts."
+          help={
+            b.trusted
+              ? "Gets the blueprint's newest changes each time the server starts."
+              : "It brings new changes without showing them first, so trust the blueprint to turn it on."
+          }
         >
           <Switch
-            checked={b.sync_before_start}
-            disabled={settings.isPending}
+            checked={b.sync_before_start && b.trusted}
+            disabled={settings.isPending || !b.trusted}
             onCheckedChange={(v) => settings.mutate({ sync_before_start: v })}
             aria-label="Sync before every start"
           />

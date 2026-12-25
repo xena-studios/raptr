@@ -50,9 +50,21 @@ Each sync:
    start: if its `check` lines don't come, Raptr says so and marks the sync failed, and you
    can roll back from **History**.
 
-A server can also **sync before every start**, and when its branch gets new commits
-(Raptr looks every 10 minutes) it can let you know, or, for a blueprint you trust, sync at
-its next start.
+When its branch gets new commits (Raptr looks every 10 minutes), Raptr can let you know.
+For a blueprint you trust, it can also sync at the next start by itself, or **sync before
+every start**.
+
+You get what you looked at: a sync brings the commit its preview showed, even when it waits
+for the next start and the branch has moved on. A changed secret or database port fills the
+files in again from the commit the server already has.
+
+The blueprint's `port` and `version` reach servers you already have, too:
+
+- A port something else on the machine uses is left alone, and the preview says so. When it
+  changes, the rest of the network (a proxy's server list) is filled in at its next start.
+- A newer `version` is installed after a backup; if it doesn't install, or the server was
+  running and doesn't start on it, everything is put back. An older one is never installed:
+  it couldn't open the newer world. Servers made from a modpack keep the pack's version.
 
 ### Private repos
 
