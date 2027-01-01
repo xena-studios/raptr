@@ -46,7 +46,7 @@ minimumReleaseAgeExclude:
   - "undici@8.14.1"
 # monaco-editor pins an older DOMPurify with known template-bypass advisories.
 overrides:
-  dompurify: 3.5.0
+  dompurify: 3.5.1
   # svgo 4.1.0 (via Astro) still asks for css-what ^7; 8.1.0 fixes GHSA CSS injection + stack overflows.
   css-what: 8.1.0
   # miniflare (wrangler, the Workers test pool) pins ws 8.21; 8.23.0 fixes the unbounded
@@ -54,5 +54,5 @@ overrides:
   ws: 8.23.1
 # Two-week rule: these transitive releases were newer than two weeks when Raptr Cloud
 # added them (simplewebauthn and wrangler); hold the previous release until they mature.
-  "@simplewebauthn/server>@levischuck/tiny-cbor": 0.2.11
-  "@types/node-fetch>form-data": 4.0.6
+  "@simplewebauthn/server>@levischuck/tiny-cbor": 0.4.2
+  "@types/node-fetch>form-data": 4.0.7
